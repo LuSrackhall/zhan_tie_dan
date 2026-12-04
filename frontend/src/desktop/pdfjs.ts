@@ -1,65 +1,38 @@
-// 本地 vendored pdf.js（/vendor/pdfjs/pdf.min.js）的最小类型适配。
-// index.html 以 classic script 先加载 UMD 包并暴露全局 pdfjsLib；这里只声明
-// 用到的调用面，不引入 npm 包、不访问 CDN，保持离线单二进制。
-// 未知能力一律按最小接口收敛，禁止 any / ts-ignore。
+// 桌面预览的 pdf.js 装配：与手机端共用同一个 npm 包（pdfjs-dist），
+// 由 Vite 打包进产物，worker 经 worker 管线单独打包（见 ../pdfjs-worker.ts）
+// ——不访问 CDN，保持离线单二进制。版本随 package.json 统一升级。
+//
+// 用 legacy 构建而不是默认的现代构建：6.5.438 现代构建在 worker 的
+// MessageHandler 分发中无条件调用 Promise.try（Safari 18.2+），而 macOS 12
+// 可获得的最高 Safari 是 17.6——手写垫片覆盖不全，legacy 产物内嵌 core-js，
+// 自带 Promise.try 等高版本 API 的降级实现。
+// 垫片仍先于 pdfjs-dist 求值（静态导入按声明顺序求值），兜底旧 WebKit 缺失的
+// Promise.withResolvers。
+import "../polyfills";
+import {
+  GlobalWorkerOptions,
+  getDocument,
+  type PDFDocumentProxy,
+} from "pdfjs-dist/legacy/build/pdf.mjs";
+import { createPdfJsWorker } from "../pdfjs-worker";
 
-export interface PdfViewport {
-  width: number;
-  height: number;
-}
+GlobalWorkerOptions.workerPort = createPdfJsWorker();
 
-export interface PdfRenderTask {
-  promise: Promise<void>;
-  cancel(): void;
-}
+/** 预览组件使用的最小文档面（PDFDocumentProxy 的子集，直接复用官方类型）。 */
+export type PdfDocument = PDFDocumentProxy;
 
-export interface PdfPage {
-  getViewport(params: { scale: number }): PdfViewport;
-  render(params: {
-    canvasContext: CanvasRenderingContext2D;
-    viewport: PdfViewport;
-  }): PdfRenderTask;
-}
-
-export interface PdfDocument {
-  numPages: number;
-  getPage(pageNumber: number): Promise<PdfPage>;
+/** 已加载的 PDF：文档代理 + 释放句柄。pdf.js v6 的销毁入口在加载任务上。 */
+export interface PdfHandle {
+  doc: PdfDocument;
+  /** 释放文档与 worker 传输通道。 */
   destroy(): Promise<void>;
 }
 
-interface PdfJsLib {
-  GlobalWorkerOptions: { workerSrc: string };
-  getDocument(params: { data: Uint8Array }): { promise: Promise<PdfDocument> };
-}
-
-declare global {
-  interface Window {
-    /** /vendor/pdfjs/pdf.min.js 暴露的全局对象；脚本缺失时为 undefined。 */
-    pdfjsLib?: PdfJsLib;
-  }
-}
-
-const WORKER_SRC = "/vendor/pdfjs/pdf.worker.min.js";
-
-/** 取全局 pdf.js；vendor 脚本未加载时返回 null。 */
-export function pdfjs(): PdfJsLib | null {
-  const lib = window.pdfjsLib;
-  if (!lib) {
-    return null;
-  }
-  if (lib.GlobalWorkerOptions.workerSrc === "") {
-    lib.GlobalWorkerOptions.workerSrc = WORKER_SRC;
-  }
-  return lib;
-}
-
 /** 从 PDF 字节加载文档。传入的字节会被复制，调用方可保留原始数据。 */
-export async function loadPdf(data: ArrayBuffer): Promise<PdfDocument> {
-  const lib = pdfjs();
-  if (!lib) {
-    throw new Error("PDF.js 未加载：缺少 /vendor/pdfjs/pdf.min.js");
-  }
+export async function loadPdf(data: ArrayBuffer): Promise<PdfHandle> {
   // pdf.js 可能转移（detach）传入的 buffer，这里复制一份，避免消耗调用方的数据。
   const bytes = new Uint8Array(data.slice(0));
-  return lib.getDocument({ data: bytes }).promise;
+  const task = getDocument({ data: bytes });
+  const doc = await task.promise;
+  return { doc, destroy: () => task.destroy() };
 }

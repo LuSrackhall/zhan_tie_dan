@@ -3,7 +3,9 @@ package store
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -129,6 +131,33 @@ func TestMigrateV1ToV2KeepsOldRows(t *testing.T) {
 	}
 	if newSlip.AmountCents == nil || *newSlip.AmountCents != amount || newSlip.SlipDate == nil {
 		t.Fatalf("升级后新单字段异常：%+v", newSlip)
+	}
+}
+
+// TestOpenRejectsNewerSchema 覆盖迁移守卫：库的 schema 版本高于本程序支持
+// 的迁移数时必须报错，而不是带着未知的表结构继续读写。
+func TestOpenRejectsNewerSchema(t *testing.T) {
+	path := filepath.Join(t.TempDir(), DBFileName)
+
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatalf("打开库: %v", err)
+	}
+	if _, err := db.Exec(fmt.Sprintf("PRAGMA user_version = %d", len(migrations)+1)); err != nil {
+		db.Close()
+		t.Fatalf("写入更高版本号: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("关闭库: %v", err)
+	}
+
+	s, err := OpenFile(path)
+	if err == nil {
+		s.Close()
+		t.Fatal("OpenFile 期望在 schema 版本过高时报错")
+	}
+	if !strings.Contains(err.Error(), "高于本程序支持") {
+		t.Fatalf("err = %v，期望包含「高于本程序支持」", err)
 	}
 }
 
