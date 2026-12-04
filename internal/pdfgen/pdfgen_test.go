@@ -20,7 +20,7 @@ func testGenerator(t *testing.T) *Generator {
 	t.Helper()
 	g, err := New(Options{})
 	if err != nil {
-		t.Skipf("no CJK font available: %v", err)
+		t.Skipf("跳过：本机无可用中文字体，PDF 生成相关断言未执行（%v）；安装中文字体或设置 ZTD_PDF_FONT 后可运行", err)
 	}
 	return g
 }

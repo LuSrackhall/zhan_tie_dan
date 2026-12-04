@@ -44,6 +44,9 @@ type Options struct {
 	LANIP LANIPFunc
 	// LANIPs 为空时使用 netinfo.LANIPv4s；用于向桌面页展示多网卡候选地址。
 	LANIPs LANIPsFunc
+	// Assets 是前端构建产物根 FS（dist 结构）；nil 时使用嵌入式 webassets.Dist。
+	// 测试注入内存 FS，静态路由用例因此不依赖前端是否已构建。
+	Assets fs.FS
 }
 
 // Server 包装 http.Server 与监听生命周期。
@@ -78,16 +81,20 @@ func New(opts Options) *Server {
 		lanIPs = netinfo.LANIPv4s
 	}
 	s := &Server{logger: logger, cfg: opts.Config, store: opts.Store, pdf: opts.PDF, desktop: opts.Desktop, lanIP: lanIP, lanIPs: lanIPs}
+	assets := opts.Assets
+	if assets == nil {
+		assets = webassets.Dist
+	}
 
 	mux := http.NewServeMux()
-	mux.Handle("GET /app/", newStaticHandler("/app/", "dist/desktop"))
-	mux.Handle("GET /m/", newStaticHandler("/m/", "dist/mobile"))
+	mux.Handle("GET /app/", newStaticHandler("/app/", assets, "dist/desktop"))
+	mux.Handle("GET /m/", newStaticHandler("/m/", assets, "dist/mobile"))
 	// 两个入口共用 Vite 输出的 assets/ 包；入口页里的 ../assets/ 相对引用
 	// 解析到站点根，所以共享包挂在 /assets/ 下。
-	mux.Handle("GET /assets/", newAssetHandler("/assets/", "dist/assets"))
-	// Vite public/ 原样复制的第三方浏览器库（pdf.js）；桌面预览页以
-	// /vendor/pdfjs/... 的绝对路径引用，dev 模式由 Vite 直接提供。
-	mux.Handle("GET /vendor/", newAssetHandler("/vendor/", "dist/vendor"))
+	mux.Handle("GET /assets/", newAssetHandler("/assets/", assets, "dist/assets"))
+	// Vite public/ 原样复制的第三方浏览器静态文件（如有）。桌面端 pdf.js
+	// 已改为走 npm 依赖由 Vite 打包，不再占用该目录；路由保留给后续同类资产。
+	mux.Handle("GET /vendor/", newAssetHandler("/vendor/", assets, "dist/vendor"))
 	mux.HandleFunc("GET /healthz", s.handleHealthz)
 
 	// 手机端需要的接口，面向局域网开放。
@@ -173,9 +180,9 @@ func writeError(w http.ResponseWriter, status int, code, detail string) {
 }
 
 // newStaticHandler 将某个入口的构建产物挂到 URL 前缀下。
-// prefix 例如 /app/，root 是 embed FS 内的目录（dist/desktop 或 dist/mobile）。
-func newStaticHandler(prefix, root string) http.Handler {
-	sub := mustSub(root)
+// prefix 例如 /app/，root 是 assets FS 内的目录（dist/desktop 或 dist/mobile）。
+func newStaticHandler(prefix string, assets fs.FS, root string) http.Handler {
+	sub := mustSub(assets, root)
 	fileServer := http.FileServerFS(sub)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, err := fs.Stat(sub, "index.html"); err != nil {
@@ -187,16 +194,16 @@ func newStaticHandler(prefix, root string) http.Handler {
 }
 
 // newAssetHandler 挂载两个入口共享的 Vite assets/ 产物。
-func newAssetHandler(prefix, root string) http.Handler {
-	return http.StripPrefix(prefix, http.FileServerFS(mustSub(root)))
+func newAssetHandler(prefix string, assets fs.FS, root string) http.Handler {
+	return http.StripPrefix(prefix, http.FileServerFS(mustSub(assets, root)))
 }
 
-// mustSub 返回 embed FS 的子树；dist 结构由 //go:embed all:dist 固定在
-// 二进制内，失败只可能是代码里的路径拼写错误。
-func mustSub(root string) fs.FS {
-	sub, err := fs.Sub(webassets.Dist, root)
+// mustSub 返回 assets FS 的子树；dist 结构由 //go:embed all:dist 固定，
+// 失败只可能是代码里的路径拼写错误。
+func mustSub(assets fs.FS, root string) fs.FS {
+	sub, err := fs.Sub(assets, root)
 	if err != nil {
-		panic(fmt.Sprintf("webassets 缺少目录 %s: %v", root, err))
+		panic(fmt.Sprintf("前端产物缺少目录 %s: %v", root, err))
 	}
 	return sub
 }

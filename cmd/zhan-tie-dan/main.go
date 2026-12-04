@@ -38,7 +38,23 @@ func run(headless bool) error {
 	}
 	defer a.Close()
 
-	server, ln, err := listenWithFallback(a)
+	// 打印临时文件生命周期（见 internal/desktop）：
+	// 启动时清理 7 天前的崩溃残留；正常退出时删除本次运行产生的文件。
+	if removed, err := desktop.CleanupStalePrintTemps(os.TempDir(), time.Now(), desktop.PrintTempMaxAge); err != nil {
+		a.Logger.Warn("清理过期打印临时文件失败", "error", err)
+	} else if removed > 0 {
+		a.Logger.Info("已清理过期打印临时文件", "removed", removed)
+	}
+	desk := &desktop.Actions{}
+	defer func() {
+		if removed, err := desk.CleanupRunTempFiles(); err != nil {
+			a.Logger.Warn("清理本次运行的打印临时文件失败（残留将由下次启动清理）", "error", err)
+		} else if removed > 0 {
+			a.Logger.Info("已清理本次运行的打印临时文件", "removed", removed)
+		}
+	}()
+
+	server, ln, err := listenWithFallback(a, desk)
 	if err != nil {
 		return err
 	}
@@ -103,7 +119,7 @@ func run(headless bool) error {
 
 // listenWithFallback 从配置端口起依次尝试 10 个端口，避开被其他实例或
 // 无关服务占用的端口。
-func listenWithFallback(a *app.App) (*httpapi.Server, net.Listener, error) {
+func listenWithFallback(a *app.App, desk *desktop.Actions) (*httpapi.Server, net.Listener, error) {
 	cfg := a.Config
 	const fallbackSpan = 10
 	var lastErr error
@@ -116,7 +132,7 @@ func listenWithFallback(a *app.App) (*httpapi.Server, net.Listener, error) {
 			PDF:    a.PDF,
 			// 桌面原生动作（打印/另存）。headless 下没有 Wails 应用实例，
 			// Actions.CanSave 为 false，另存端点返回 503；打印仍可用。
-			Desktop: desktop.Actions{},
+			Desktop: desk,
 		})
 		ln, err := server.Listen()
 		if err == nil {

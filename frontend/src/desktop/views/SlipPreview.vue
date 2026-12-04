@@ -2,7 +2,7 @@
 import { nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { ApiError, fetchSlipPDF, printSlip, saveSlip, type Slip } from "../api";
 import { amountDisplay, formatTime } from "../format";
-import { loadPdf, type PdfDocument } from "../pdfjs";
+import { loadPdf, type PdfHandle } from "../pdfjs";
 
 const props = defineProps<{ slip: Slip }>();
 const emit = defineEmits<{
@@ -22,7 +22,7 @@ const pagesRef = ref<HTMLDivElement | null>(null);
 const MAX_PAGE_WIDTH = 900;
 
 let pdfBytes: ArrayBuffer | null = null;
-let doc: PdfDocument | null = null;
+let pdf: PdfHandle | null = null;
 let renderGeneration = 0;
 let resizeTimer: number | undefined;
 
@@ -34,24 +34,24 @@ async function renderPages(): Promise<void> {
   }
   const generation = ++renderGeneration;
 
-  if (doc) {
-    void doc.destroy().catch(() => undefined);
-    doc = null;
+  if (pdf) {
+    void pdf.destroy().catch(() => undefined);
+    pdf = null;
   }
   container.replaceChildren();
 
-  const loaded = await loadPdf(pdfBytes);
+  const handle = await loadPdf(pdfBytes);
   if (generation !== renderGeneration) {
-    void loaded.destroy().catch(() => undefined);
+    void handle.destroy().catch(() => undefined);
     return;
   }
-  doc = loaded;
+  pdf = handle;
 
   const cssWidth = Math.max(320, Math.min(container.clientWidth, MAX_PAGE_WIDTH));
   const dpr = window.devicePixelRatio > 0 ? window.devicePixelRatio : 1;
 
-  for (let n = 1; n <= loaded.numPages; n += 1) {
-    const page = await loaded.getPage(n);
+  for (let n = 1; n <= handle.doc.numPages; n += 1) {
+    const page = await handle.doc.getPage(n);
     if (generation !== renderGeneration) {
       return;
     }
@@ -63,13 +63,10 @@ async function renderPages(): Promise<void> {
     canvas.style.width = `${cssWidth}px`;
     canvas.style.height = `${Math.round((cssWidth * viewport.height) / viewport.width)}px`;
     canvas.className = "pdf-page";
-    const ctx = canvas.getContext("2d");
-    if (!ctx) {
-      throw new Error("无法创建 Canvas 2D 上下文");
-    }
     container.appendChild(canvas);
     try {
-      await page.render({ canvasContext: ctx, viewport }).promise;
+      // pdf.js v6 直接接收 canvas；显式铺白底，避免透明底在部分查看器中显黑。
+      await page.render({ canvas, viewport, background: "#ffffff" }).promise;
     } catch (err) {
       if (generation !== renderGeneration) {
         return;
@@ -153,9 +150,9 @@ onBeforeUnmount(() => {
   renderGeneration += 1;
   window.removeEventListener("resize", onResize);
   window.clearTimeout(resizeTimer);
-  if (doc) {
-    void doc.destroy().catch(() => undefined);
-    doc = null;
+  if (pdf) {
+    void pdf.destroy().catch(() => undefined);
+    pdf = null;
   }
 });
 </script>
