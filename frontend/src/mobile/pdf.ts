@@ -4,7 +4,9 @@
  * 「预览所见 = 导出图片 = 打印输出」由同一份位图保证。
  */
 import "../polyfills";
-import { GlobalWorkerOptions, getDocument } from "pdfjs-dist";
+// legacy 构建：内嵌 core-js，覆盖现代构建依赖的 Promise.try（Safari 18.2+）
+// 等高版本 API，维持 macOS 12+（Safari 17.6）支持面（同 desktop/pdfjs.ts）。
+import { GlobalWorkerOptions, getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { createPdfJsWorker } from "../pdfjs-worker";
 
 GlobalWorkerOptions.workerPort = createPdfJsWorker();
