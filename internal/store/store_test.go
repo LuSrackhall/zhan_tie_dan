@@ -2,8 +2,12 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"path/filepath"
 	"testing"
+	"time"
+
+	"github.com/LuSrackhall/zhan_tie_dan/internal/slip"
 )
 
 func TestOpenCreatesDirMigratesAndIsIdempotent(t *testing.T) {
@@ -57,6 +61,74 @@ func TestWALEnabled(t *testing.T) {
 	}
 	if mode != "wal" {
 		t.Fatalf("journal_mode = %q，期望 wal", mode)
+	}
+}
+
+// TestMigrateV1ToV2KeepsOldRows 手工构造一个 v1 库（v1 schema + 一行旧数据，
+// user_version=1），再经 OpenFile 升级到 v2：旧行必须可读、新字段为 NULL，
+// user_version 记录为当前迁移数，且新数据可以携带金额与日期。
+func TestMigrateV1ToV2KeepsOldRows(t *testing.T) {
+	path := filepath.Join(t.TempDir(), DBFileName)
+	ctx := context.Background()
+
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatalf("打开 v1 库: %v", err)
+	}
+	for _, stmt := range migrations[0] {
+		if _, err := db.Exec(stmt); err != nil {
+			db.Close()
+			t.Fatalf("建立 v1 schema: %v", err)
+		}
+	}
+	const oldID = "PS-20260101-0001"
+	createdMs := time.Date(2026, 1, 1, 9, 0, 0, 0, time.UTC).UnixMilli()
+	if _, err := db.Exec(
+		`INSERT INTO slips(id, summary, handler, source, status, created_at, updated_at, voided_at)
+		 VALUES(?, '旧数据', '张三', 'desktop', 'active', ?, ?, NULL)`,
+		oldID, createdMs, createdMs); err != nil {
+		db.Close()
+		t.Fatalf("写入 v1 旧数据: %v", err)
+	}
+	if _, err := db.Exec("PRAGMA user_version = 1"); err != nil {
+		db.Close()
+		t.Fatalf("标记 v1 版本: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("关闭 v1 库: %v", err)
+	}
+
+	s, err := OpenFile(path)
+	if err != nil {
+		t.Fatalf("升级打开: %v", err)
+	}
+	t.Cleanup(func() { s.Close() })
+	if got, want := schemaVersion(t, s), len(migrations); got != want || got != 2 {
+		t.Fatalf("升级后 user_version = %d，期望 %d（v2）", got, want)
+	}
+
+	old, err := s.GetSlip(ctx, oldID)
+	if err != nil {
+		t.Fatalf("读取旧行: %v", err)
+	}
+	if old.Summary != "旧数据" || old.Handler != "张三" {
+		t.Fatalf("旧行内容被破坏：%+v", old)
+	}
+	if old.AmountCents != nil || old.SlipDate != nil {
+		t.Fatalf("旧行新字段应为 NULL，实际 AmountCents=%v SlipDate=%v", old.AmountCents, old.SlipDate)
+	}
+
+	// 升级后的库对新数据完整支持金额与日期。
+	setClock(s, testClock)
+	amount := int64(999)
+	newSlip, err := s.CreateSlip(ctx, slip.Draft{
+		Summary: "新数据", Handler: "李四", Source: slip.SourceMobile, AmountCents: &amount,
+	})
+	if err != nil {
+		t.Fatalf("升级后 CreateSlip: %v", err)
+	}
+	if newSlip.AmountCents == nil || *newSlip.AmountCents != amount || newSlip.SlipDate == nil {
+		t.Fatalf("升级后新单字段异常：%+v", newSlip)
 	}
 }
 

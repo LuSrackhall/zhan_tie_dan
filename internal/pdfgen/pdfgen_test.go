@@ -8,9 +8,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 	"unicode"
 
 	ledongthucpdf "github.com/ledongthuc/pdf"
+
+	"github.com/LuSrackhall/zhan_tie_dan/internal/rmb"
 )
 
 func testGenerator(t *testing.T) *Generator {
@@ -291,6 +294,102 @@ func TestEmptySummaryRendersOnlyLabels(t *testing.T) {
 	}
 }
 
+// TestRenderSlipWithAmountAndDate 覆盖金额（小写）与大写、日期三处新绘制的
+// 端到端渲染：提取文本应包含 "1234.56"、大写金额与「2026 年 12 月 4 日」。
+func TestRenderSlipWithAmountAndDate(t *testing.T) {
+	g := testGenerator(t)
+	amount := int64(123456) // 1234.56 元
+	date := time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC)
+	slip := Slip{Summary: "购买办公用品", Handler: "王小明", AmountCents: &amount, Date: &date}
+	if missing := g.MissingGlyphs(slip); 0 < len(missing) {
+		t.Fatalf("font %+v misses glyphs %q", g.FontSpec(), string(missing))
+	}
+
+	raw, err := g.RenderPDF(slip)
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	r, err := ledongthucpdf.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		t.Fatalf("open pdf: %v", err)
+	}
+	text, err := r.Page(1).GetPlainText(nil)
+	if err != nil {
+		t.Fatalf("extract text: %v", err)
+	}
+	flat := flattenSpace(text)
+	wants := []string{
+		"金额",
+		"1234.56",
+		"合计人民币（大写）",
+		"壹仟贰佰叁拾肆元伍角陆分",
+		"2026年12月4日",
+	}
+	for _, want := range wants {
+		if !strings.Contains(flat, want) {
+			t.Errorf("extracted text missing %q (extracted: %q)", want, flat)
+		}
+	}
+}
+
+// TestRenderSlipWithoutAmountOrDate 覆盖旧数据（金额/日期均未填）：
+// 对应位置留空，不印 0.00 或大写零元，日期处保留「年 月 日」占位。
+func TestRenderSlipWithoutAmountOrDate(t *testing.T) {
+	g := testGenerator(t)
+	raw, err := g.RenderPDF(Slip{Summary: "旧单", Handler: "张三"})
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	r, err := ledongthucpdf.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		t.Fatalf("open pdf: %v", err)
+	}
+	text, err := r.Page(1).GetPlainText(nil)
+	if err != nil {
+		t.Fatalf("extract text: %v", err)
+	}
+	flat := flattenSpace(text)
+	for _, unwanted := range []string{"0.00", "零元整"} {
+		if strings.Contains(flat, unwanted) {
+			t.Fatalf("旧单不应出现 %q（extracted: %q）", unwanted, flat)
+		}
+	}
+	if !strings.Contains(flat, "年月日") {
+		t.Fatalf("无日期应保留「年 月 日」占位（extracted: %q）", flat)
+	}
+}
+
+// TestAmountAndUpperFitCells 覆盖金额与大写绘制的几何约束：
+// 校验上限（10 亿元）的文本经裁剪后不得超出一格的可用宽度。
+func TestAmountAndUpperFitCells(t *testing.T) {
+	g := testGenerator(t)
+	lay := DefaultLayout()
+	amountFace := g.family.Face(typedFontPt)
+
+	// 金额格：内宽为格宽减左右各 2mm。
+	amountCell := lay.SideCells[SideAmount]
+	amountInnerW := amountCell.W - 2*2.0
+	const maxAmount int64 = 100_000_000_000 // 校验上限：10 亿元
+	clipped := clipLines(amountFace, []string{formatAmount(maxAmount)}, 1, amountInnerW)
+	if w := amountFace.TextWidth(clipped[0]); w > amountInnerW+1e-9 {
+		t.Fatalf("金额 %q 宽度 %.3fmm 超出格内宽 %.3fmm", clipped[0], w, amountInnerW)
+	}
+
+	// 大写格：栏名占位之后的剩余宽度。
+	labelFace := g.family.Face(labelFontPt)
+	upper := lay.BottomCells[BottomUpper]
+	labelW := textWidth(labelFace, "合计人民币（大写）", px(upperLS))
+	x := upper.X + upperLabelX + labelW + upperTypedGap
+	upperInnerW := upper.Right() - 2.0 - x
+	if upperInnerW <= 0 {
+		t.Fatalf("大写金额可用宽度 %.3fmm 应为正", upperInnerW)
+	}
+	clippedUpper := clipLines(amountFace, []string{rmb.Upper(maxAmount)}, 1, upperInnerW)
+	if w := amountFace.TextWidth(clippedUpper[0]); w > upperInnerW+1e-9 {
+		t.Fatalf("大写 %q 宽度 %.3fmm 超出可用宽度 %.3fmm", clippedUpper[0], w, upperInnerW)
+	}
+}
+
 func TestNewWithBadFontPathFails(t *testing.T) {
 	if _, err := New(Options{FontPath: filepath.Join(t.TempDir(), "missing.ttf")}); err == nil {
 		t.Fatal("expected error for nonexistent font path")
@@ -298,16 +397,21 @@ func TestNewWithBadFontPathFails(t *testing.T) {
 }
 
 // TestSamplePDF 在设置 SAMPLE_PDF_OUT 时把一张样例粘贴单写到该路径，
-// 供人工与实物/蓝本比对（go test 默认跳过）。
+// 供人工与实物/蓝本比对（go test 默认跳过）。样张包含金额、大写与日期，
+// 覆盖全部三类打印内容。
 func TestSamplePDF(t *testing.T) {
 	out := os.Getenv("SAMPLE_PDF_OUT")
 	if out == "" {
 		t.Skip("SAMPLE_PDF_OUT not set")
 	}
 	g := testGenerator(t)
+	amount := int64(123456) // 1234.56 元
+	date := time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC)
 	raw, err := g.RenderPDF(Slip{
-		Summary: "购买办公用品（A4 打印纸、打印机硒鼓）",
-		Handler: "王小明",
+		Summary:     "购买办公用品（A4 打印纸、打印机硒鼓）",
+		Handler:     "王小明",
+		AmountCents: &amount,
+		Date:        &date,
 	})
 	if err != nil {
 		t.Fatalf("render sample: %v", err)

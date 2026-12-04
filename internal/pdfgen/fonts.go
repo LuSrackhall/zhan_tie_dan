@@ -25,6 +25,10 @@ const fontEnvVar = "ZTD_PDF_FONT"
 // 确认该字库确实覆盖中文，避免选出仅覆盖西文的字体。
 const cjkProbe = "原始凭证粘贴单费用名称金额合计领导审批附单据张负责人复核审核报销人人民币大写年月日粘贴处发票收据等按顺序从左至右，。（）…"
 
+// rmbGlyphProbe 覆盖人民币大写用到的全部字符（零壹贰…拾佰仟万亿），
+// 用于缺字探测与字体覆盖检查，保证金额大写的缺字日志有效。
+const rmbGlyphProbe = "零壹贰叁肆伍陆柒捌玖元角分整拾佰仟万亿"
+
 // Disable typographic substitutions that map CJK runes to alternate glyphs
 // without a reverse cmap entry. Without this, PDF ToUnicode tables lose some
 // Chinese characters and text extraction/search returns U+FFFD.

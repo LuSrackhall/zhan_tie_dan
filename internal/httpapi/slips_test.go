@@ -48,6 +48,109 @@ func TestCreateSlip(t *testing.T) {
 	}
 }
 
+// TestCreateSlipWithAmountAndDate 覆盖金额/日期的建单、回读与 PDF 透传：
+// 服务端按 rmb.Upper 派生 amount_upper，PDF 渲染器拿到金额与日期。
+func TestCreateSlipWithAmountAndDate(t *testing.T) {
+	env := newTestEnv(t)
+	created := env.createSlipBody(
+		`{"summary":"办公用品","handler":"张三","source":"mobile","amount_cents":123456,"slip_date":"2026-12-03"}`,
+		lanAddr)
+
+	if created.AmountCents == nil || *created.AmountCents != 123456 {
+		t.Fatalf("amount_cents = %v，期望 123456", created.AmountCents)
+	}
+	if got, want := created.AmountUpper, "壹仟贰佰叁拾肆元伍角陆分"; got != want {
+		t.Fatalf("amount_upper = %q，期望 %q", got, want)
+	}
+	if created.SlipDate != "2026-12-03" {
+		t.Fatalf("slip_date = %q，期望 2026-12-03", created.SlipDate)
+	}
+
+	// 回读一致。
+	rec := env.do(newRequest(http.MethodGet, "/api/slips/"+created.ID, "", lanAddr))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var got slipJSON
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.AmountCents == nil || *got.AmountCents != 123456 ||
+		got.AmountUpper != created.AmountUpper || got.SlipDate != "2026-12-03" {
+		t.Fatalf("回读字段不一致：%+v", got)
+	}
+
+	// PDF 渲染路径拿到金额与日期。
+	rec = env.do(newRequest(http.MethodGet, "/api/slips/"+created.ID+"/pdf", "", lanAddr))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("pdf status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if env.pdf.last.AmountCents == nil || *env.pdf.last.AmountCents != 123456 {
+		t.Fatalf("渲染器 AmountCents = %v，期望 123456", env.pdf.last.AmountCents)
+	}
+	if env.pdf.last.Date == nil || env.pdf.last.Date.Format("2006-01-02") != "2026-12-03" {
+		t.Fatalf("渲染器 Date = %v，期望 2026-12-03", env.pdf.last.Date)
+	}
+}
+
+// TestCreateSlipDefaultsSlipDate 覆盖可选字段的缺省：日期取服务器当天，
+// 金额保持 NULL 且响应省略 amount_cents/amount_upper。
+func TestCreateSlipDefaultsSlipDate(t *testing.T) {
+	env := newTestEnv(t)
+	created := env.createSlip("摘要", "张三", "desktop", loopbackAddr)
+	if want := time.Now().Format("2006-01-02"); created.SlipDate != want {
+		t.Fatalf("缺省 slip_date = %q，期望服务器当天 %q", created.SlipDate, want)
+	}
+	if created.AmountCents != nil || created.AmountUpper != "" {
+		t.Fatalf("缺省金额应为空：amount_cents=%v amount_upper=%q", created.AmountCents, created.AmountUpper)
+	}
+
+	// 响应 JSON 中金额键必须整体省略（而非 null），保证旧客户端解析不受影响。
+	rec := env.do(newRequest(http.MethodGet, "/api/slips/"+created.ID, "", loopbackAddr))
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := raw["amount_cents"]; ok {
+		t.Fatalf("amount_cents 应省略，实际存在：%s", raw["amount_cents"])
+	}
+	if _, ok := raw["amount_upper"]; ok {
+		t.Fatalf("amount_upper 应省略，实际存在：%s", raw["amount_upper"])
+	}
+}
+
+// TestCreateSlipInvalidAmountAndDate 覆盖金额/日期非法输入的 400 错误码。
+func TestCreateSlipInvalidAmountAndDate(t *testing.T) {
+	env := newTestEnv(t)
+	cases := []struct {
+		name string
+		body string
+		code string
+	}{
+		{"负数金额", `{"summary":"a","handler":"b","source":"desktop","amount_cents":-1}`, "invalid_amount"},
+		{"超额金额", `{"summary":"a","handler":"b","source":"desktop","amount_cents":100000000001}`, "invalid_amount"},
+		{"日期格式错误", `{"summary":"a","handler":"b","source":"desktop","slip_date":"2026/12/03"}`, "invalid_date"},
+		{"不存在的日期", `{"summary":"a","handler":"b","source":"desktop","slip_date":"2026-02-31"}`, "invalid_date"},
+		{"日期超出范围", `{"summary":"a","handler":"b","source":"desktop","slip_date":"1899-12-31"}`, "invalid_date"},
+		{"金额类型错误", `{"summary":"a","handler":"b","source":"desktop","amount_cents":"12.34"}`, "invalid_json"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := newRequest(http.MethodPost, "/api/slips", tc.body, lanAddr)
+			req.Header.Set("Content-Type", "application/json")
+			wantError(t, env.do(req), http.StatusBadRequest, tc.code)
+		})
+	}
+
+	// 以上请求都不应落库。
+	if rec := env.do(newRequest(http.MethodGet, "/api/slips", "", loopbackAddr)); rec.Code != http.StatusOK {
+		t.Fatalf("list status = %d", rec.Code)
+	}
+	if got := listSlips(t, env, "", loopbackAddr); len(got) != 0 {
+		t.Fatalf("非法输入不应落库，实际 %d 张", len(got))
+	}
+}
+
 func TestCreateSlipRequiresJSONContentType(t *testing.T) {
 	env := newTestEnv(t)
 	req := newRequest(http.MethodPost, "/api/slips",

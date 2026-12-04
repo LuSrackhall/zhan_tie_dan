@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
 import { ApiError, checkHealth, listSlips, voidSlip, type Slip } from "../api";
-import { formatTime, sourceLabel, statusLabel } from "../format";
+import { amountDisplay, formatTime, sourceLabel, statusLabel } from "../format";
 
 const emit = defineEmits<{
   (e: "new"): void;
@@ -175,7 +175,9 @@ onMounted(load);
         <tr>
           <th>编号</th>
           <th class="col-summary">摘要</th>
+          <th>金额</th>
           <th>经办人</th>
+          <th>日期</th>
           <th>创建时间</th>
           <th>来源</th>
           <th>状态</th>
@@ -194,7 +196,15 @@ onMounted(load);
         >
           <td class="mono">{{ slip.id }}</td>
           <td class="col-summary cell-summary" :title="slip.summary">{{ slip.summary }}</td>
+          <td>
+            <div v-if="slip.amount_cents !== undefined" class="cell-amount">
+              <span class="amount-lower">{{ amountDisplay(slip.amount_cents) }}</span>
+              <span class="amount-upper" :title="slip.amount_upper">{{ slip.amount_upper }}</span>
+            </div>
+            <span v-else class="cell-empty">—</span>
+          </td>
           <td>{{ slip.handler }}</td>
+          <td class="mono">{{ slip.slip_date ?? "—" }}</td>
           <td class="mono">{{ formatTime(slip.created_at) }}</td>
           <td>{{ sourceLabel(slip.source) }}</td>
           <td>

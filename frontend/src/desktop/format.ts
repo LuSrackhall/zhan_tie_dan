@@ -1,5 +1,7 @@
 // 展示格式化与表单长度提示。
 
+import { formatCents } from "../money";
+
 /** 把 API 的 UTC 时间（毫秒精度）格式化为本地时间 "YYYY-MM-DD HH:mm"。 */
 export function formatTime(iso: string): string {
   const d = new Date(iso);
@@ -8,6 +10,11 @@ export function formatTime(iso: string): string {
   }
   const p = (n: number): string => String(n).padStart(2, "0");
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+/** 金额（分）的界面展示，如 "¥1234.56"；未填（undefined）返回空串。 */
+export function amountDisplay(cents?: number): string {
+  return cents === undefined ? "" : `¥${formatCents(cents)}`;
 }
 
 /** 来源的中文标签。 */

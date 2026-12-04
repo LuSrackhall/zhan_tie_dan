@@ -12,6 +12,12 @@ export interface Slip {
   created_at: string;
   updated_at: string;
   voided_at: string | null;
+  /** 金额（分）；未填（旧数据/旧客户端）时省略。 */
+  amount_cents?: number;
+  /** 服务端派生的金额大写；amount_cents 缺省时省略。 */
+  amount_upper?: string;
+  /** 日期 YYYY-MM-DD；未填时省略。 */
+  slip_date?: string;
   pdf_url: string;
 }
 
@@ -71,12 +77,24 @@ export function checkHealth(): Promise<{ status: string }> {
   return requestJSON("/healthz");
 }
 
-/** 新建粘贴单（桌面来源）。 */
-export function createSlip(input: { summary: string; handler: string }): Promise<Slip> {
+/** 新建粘贴单（桌面来源）。金额（分）与日期（YYYY-MM-DD）可选：
+ * 金额省略时服务端落库为未填，日期省略时取服务器当天。 */
+export function createSlip(input: {
+  summary: string;
+  handler: string;
+  amount_cents?: number;
+  slip_date?: string;
+}): Promise<Slip> {
   return requestJSON("/api/slips", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ summary: input.summary, handler: input.handler, source: "desktop" }),
+    body: JSON.stringify({
+      summary: input.summary,
+      handler: input.handler,
+      source: "desktop",
+      amount_cents: input.amount_cents,
+      slip_date: input.slip_date,
+    }),
   });
 }
 

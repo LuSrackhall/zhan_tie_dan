@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/LuSrackhall/zhan_tie_dan/internal/pdfgen"
+	"github.com/LuSrackhall/zhan_tie_dan/internal/rmb"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/slip"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/store"
 )
@@ -18,17 +19,24 @@ import (
 // maxRequestBody 限制 JSON 请求体大小；粘贴单字段远小于此。
 const maxRequestBody = 1 << 20 // 1 MiB
 
-// slipJSON 是粘贴单的 API 表示。
+// slipDateLayout 是 API 中 slip_date 的日期格式。
+const slipDateLayout = "2006-01-02"
+
+// slipJSON 是粘贴单的 API 表示。金额未填（旧数据/旧客户端）时
+// amount_cents 与 amount_upper 省略；日期未填时 slip_date 省略。
 type slipJSON struct {
-	ID        string     `json:"id"`
-	Summary   string     `json:"summary"`
-	Handler   string     `json:"handler"`
-	Source    string     `json:"source"`
-	Status    string     `json:"status"`
-	CreatedAt time.Time  `json:"created_at"`
-	UpdatedAt time.Time  `json:"updated_at"`
-	VoidedAt  *time.Time `json:"voided_at"`
-	PDFURL    string     `json:"pdf_url"`
+	ID          string     `json:"id"`
+	Summary     string     `json:"summary"`
+	Handler     string     `json:"handler"`
+	Source      string     `json:"source"`
+	Status      string     `json:"status"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+	VoidedAt    *time.Time `json:"voided_at"`
+	AmountCents *int64     `json:"amount_cents,omitempty"`
+	AmountUpper string     `json:"amount_upper,omitempty"`
+	SlipDate    string     `json:"slip_date,omitempty"`
+	PDFURL      string     `json:"pdf_url"`
 }
 
 func newSlipJSON(sl slip.Slip) slipJSON {
@@ -48,14 +56,26 @@ func newSlipJSON(sl slip.Slip) slipJSON {
 		voided := sl.VoidedAt.UTC().Truncate(time.Millisecond)
 		out.VoidedAt = &voided
 	}
+	if sl.AmountCents != nil {
+		amount := *sl.AmountCents
+		out.AmountCents = &amount
+		out.AmountUpper = rmb.Upper(amount)
+	}
+	if sl.SlipDate != nil {
+		out.SlipDate = sl.SlipDate.Format(slipDateLayout)
+	}
 	return out
 }
 
 // createSlipRequest 是 POST /api/slips 的请求体（桌面与手机共用）。
+// AmountCents 与 SlipDate 可选：金额省略落库为 NULL（兼容旧客户端），
+// 日期省略取服务器当天。
 type createSlipRequest struct {
-	Summary string `json:"summary"`
-	Handler string `json:"handler"`
-	Source  string `json:"source"`
+	Summary     string `json:"summary"`
+	Handler     string `json:"handler"`
+	Source      string `json:"source"`
+	AmountCents *int64 `json:"amount_cents"`
+	SlipDate    string `json:"slip_date"`
 }
 
 // handleCreateSlip 新建粘贴单并返回其 API 表示（含 pdf_url）。
@@ -77,10 +97,22 @@ func (s *Server) handleCreateSlip(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var slipDate *time.Time
+	if req.SlipDate != "" {
+		parsed, err := time.Parse(slipDateLayout, req.SlipDate)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_date", "日期格式应为 YYYY-MM-DD 且为合法日期")
+			return
+		}
+		slipDate = &parsed
+	}
+
 	created, err := s.store.CreateSlip(r.Context(), slip.Draft{
-		Summary: req.Summary,
-		Handler: req.Handler,
-		Source:  slip.Source(req.Source),
+		Summary:     req.Summary,
+		Handler:     req.Handler,
+		Source:      slip.Source(req.Source),
+		AmountCents: req.AmountCents,
+		SlipDate:    slipDate,
 	})
 	if err != nil {
 		s.writeSlipError(w, err)
@@ -152,7 +184,12 @@ func (s *Server) loadSlipPDF(w http.ResponseWriter, r *http.Request) (sl slip.Sl
 		s.writeSlipError(w, err)
 		return slip.Slip{}, nil, false
 	}
-	pdf, err = s.pdf.RenderPDF(pdfgen.Slip{Summary: sl.Summary, Handler: sl.Handler})
+	pdf, err = s.pdf.RenderPDF(pdfgen.Slip{
+		Summary:     sl.Summary,
+		Handler:     sl.Handler,
+		AmountCents: sl.AmountCents,
+		Date:        sl.SlipDate,
+	})
 	if err != nil {
 		s.logger.Error("渲染粘贴单 PDF 失败", "id", sl.ID, "error", err)
 		writeError(w, http.StatusInternalServerError, "pdf_render_failed", "PDF 生成失败")
@@ -229,6 +266,10 @@ func (s *Server) writeSlipError(w http.ResponseWriter, err error) {
 		errors.Is(err, slip.ErrInvalidSource),
 		errors.Is(err, slip.ErrInvalidStatus):
 		writeError(w, http.StatusBadRequest, "invalid_request", err.Error())
+	case errors.Is(err, slip.ErrInvalidAmount):
+		writeError(w, http.StatusBadRequest, "invalid_amount", err.Error())
+	case errors.Is(err, slip.ErrInvalidDate):
+		writeError(w, http.StatusBadRequest, "invalid_date", err.Error())
 	case errors.Is(err, store.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", err.Error())
 	case errors.Is(err, slip.ErrNotActive):

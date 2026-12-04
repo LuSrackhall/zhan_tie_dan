@@ -14,6 +14,8 @@ const formKey = ref(0);
 async function handleSubmit(payload: {
   summary: string;
   handler: string;
+  amount_cents: number;
+  slip_date: string;
 }): Promise<void> {
   if (submitting.value) {
     return;
@@ -45,7 +47,7 @@ function handleRestart(): void {
   <main class="mobile-app">
     <header class="app-header screen-only">
       <h1>原始凭证粘贴单</h1>
-      <p>填写摘要与经办人，提交后生成 A4 横版粘贴单</p>
+      <p>填写摘要、金额、日期与经办人，提交后生成 A4 横版粘贴单</p>
     </header>
 
     <SlipForm
