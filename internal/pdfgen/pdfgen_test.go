@@ -1,0 +1,262 @@
+package pdfgen
+
+import (
+	"bytes"
+	"encoding/json"
+	"math"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"unicode"
+
+	ledongthucpdf "github.com/ledongthuc/pdf"
+)
+
+func testGenerator(t *testing.T) *Generator {
+	t.Helper()
+	g, err := New(Options{})
+	if err != nil {
+		t.Skipf("no CJK font available: %v", err)
+	}
+	return g
+}
+
+// flattenSpace 去掉所有空白（含全角空格与换行），便于对提取文本做包含断言。
+func flattenSpace(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsSpace(r) {
+			return -1
+		}
+		return r
+	}, s)
+}
+
+// mediaBox 沿 Parent 链查找页面的 MediaBox（ledongthuc/pdf 未导出该方法）。
+func mediaBox(p ledongthucpdf.Page) ledongthucpdf.Value {
+	for v := p.V; !v.IsNull(); v = v.Key("Parent") {
+		if mb := v.Key("MediaBox"); !mb.IsNull() {
+			return mb
+		}
+	}
+	return ledongthucpdf.Value{}
+}
+
+func TestDefaultLayoutGolden(t *testing.T) {
+	got, err := json.MarshalIndent(DefaultLayout(), "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = append(got, '\n')
+
+	golden := filepath.Join("testdata", "layout.golden.json")
+	if os.Getenv("UPDATE_GOLDEN") == "1" {
+		if err := os.MkdirAll("testdata", 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(golden, got, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(golden)
+	if err != nil {
+		t.Fatalf("read golden: %v (run go test with UPDATE_GOLDEN=1 to generate)", err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("layout geometry drifted from the blueprint:\n--- got ---\n%s\n--- want ---\n%s", got, want)
+	}
+}
+
+// TestLayoutKeyFacts 直接对照蓝本 CSS 的关键数字，防止 golden 被整体重新生成时漂移。
+func TestLayoutKeyFacts(t *testing.T) {
+	lay := DefaultLayout()
+	near := func(name string, got, want float64) {
+		t.Helper()
+		if math.Abs(got-want) > 1e-9 {
+			t.Errorf("%s = %v, want %v", name, got, want)
+		}
+	}
+
+	near("page width", lay.Page.W, 297)
+	near("page height", lay.Page.H, 210)
+	// .paper { padding: 9mm 12mm 11mm }；内容区 273×190
+	near("header top", lay.Form.Top(), 184)
+	near("form.x", lay.Form.X, 12)
+	near("form.y", lay.Form.Y, 11)
+	near("form.w", lay.Form.W, 273)
+	near("form.h", lay.Form.H, 173)
+	// .form { grid-template-columns: 1fr 33mm; grid-template-rows: 1fr 24mm }
+	near("paste.x", lay.PasteArea.X, 12)
+	near("paste.y", lay.PasteArea.Y, 35)
+	near("paste.w", lay.PasteArea.W, 240)
+	near("paste.h", lay.PasteArea.H, 149)
+	// .side-strip { grid-template-rows: 1.7fr .8fr .7fr 1.3fr .9fr }
+	near("fee-name height", lay.SideCells[SideFeeName].H, 149*1.7/5.4)
+	near("attach bottom", lay.SideCells[SideAttach].Y, 35)
+	// .bottom-band { grid-template-columns: 1fr 27mm 25mm 25mm 30mm }
+	near("bottom upper width", lay.BottomCells[BottomUpper].W, 166)
+	near("bottom leader width", lay.BottomCells[BottomLeader].W, 27)
+	near("bottom handler width", lay.BottomCells[BottomHandler].W, 30)
+	near("bottom handler right", lay.BottomCells[BottomHandler].Right(), 285)
+}
+
+func TestRenderSlipPDF(t *testing.T) {
+	g := testGenerator(t)
+	slip := Slip{Summary: "购买办公用品（A4 打印纸、打印机硒鼓）", Handler: "王小明"}
+	if missing := g.MissingGlyphs(slip); 0 < len(missing) {
+		t.Fatalf("font %+v misses glyphs %q", g.FontSpec(), string(missing))
+	}
+
+	raw, err := g.RenderPDF(slip)
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	if !bytes.HasPrefix(raw, []byte("%PDF-")) {
+		t.Fatalf("output is not a PDF: %q", raw[:min(16, len(raw))])
+	}
+
+	r, err := ledongthucpdf.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		t.Fatalf("open pdf: %v", err)
+	}
+	if got := r.NumPage(); got != 1 {
+		t.Fatalf("page count = %d, want 1", got)
+	}
+
+	// A4 横版：841.89 × 595.28 pt
+	mb := mediaBox(r.Page(1))
+	if mb.Len() != 4 {
+		t.Fatalf("unexpected MediaBox: %q", mb.RawString())
+	}
+	w, h := mb.Index(2).Float64(), mb.Index(3).Float64()
+	if math.Abs(w-841.89) > 0.5 || math.Abs(h-595.28) > 0.5 {
+		t.Fatalf("page size = %.2f×%.2f pt, want A4 landscape 841.89×595.28", w, h)
+	}
+
+	text, err := r.Page(1).GetPlainText(nil)
+	if err != nil {
+		t.Fatalf("extract text: %v", err)
+	}
+	if strings.ContainsRune(text, '�') {
+		t.Fatalf("extracted text contains U+FFFD: %q", text)
+	}
+	flat := flattenSpace(text)
+	wants := []string{
+		"原始凭证粘贴单", "年", "月", "日",
+		"原始凭证粘贴处", "发票、收据等按顺序从左至右粘贴",
+		"费用名称", "购买办公用品", "打印机硒鼓",
+		"金额", "合计", "领导审批", "附单据", "张",
+		"合计人民币（大写）", "负责人", "复核", "审核", "报销人", "王小明",
+	}
+	for _, want := range wants {
+		if !strings.Contains(flat, want) {
+			t.Errorf("extracted text missing %q (extracted: %q)", want, flat)
+		}
+	}
+}
+
+func TestSummaryWrappingStaysInsideCell(t *testing.T) {
+	g := testGenerator(t)
+	lay := DefaultLayout()
+	fee := lay.SideCells[SideFeeName]
+	innerW := fee.W - 2*summaryPadX
+
+	face := g.family.Face(typedFontPt)
+	long := strings.Repeat("购买办公用品与打印耗材的详细说明", 40)
+	lines := wrapText(face, long, innerW)
+	if len(lines) < 2 {
+		t.Fatalf("long summary did not wrap: %v", lines)
+	}
+	for i, ln := range lines {
+		if w := face.TextWidth(ln); w > innerW+1e-9 {
+			t.Errorf("line %d width %.3fmm exceeds inner width %.3fmm: %q", i, w, innerW, ln)
+		}
+	}
+
+	// 行数按费用名称格的可用高度裁剪，末行加省略号且不超宽
+	labelFace := g.family.Face(labelFontPt)
+	labelBaseline := fee.Top() - labelTop - ascent(labelFace)
+	typedTop := labelBaseline - descent(labelFace) - summaryPadY
+	lineH := typedFontPt * summaryLineHeight * mmPerPt
+	maxLines := int(math.Floor((typedTop - (fee.Y + summaryPadY)) / lineH))
+	if maxLines < 2 {
+		t.Fatalf("fee-name cell should fit at least 2 lines, got %d", maxLines)
+	}
+	clipped := clipLines(face, lines, maxLines, innerW)
+	if len(clipped) != maxLines {
+		t.Fatalf("clipped to %d lines, want %d", len(clipped), maxLines)
+	}
+	last := clipped[len(clipped)-1]
+	if !strings.HasSuffix(last, "…") {
+		t.Errorf("clipped last line missing ellipsis: %q", last)
+	}
+	if w := face.TextWidth(last); w > innerW+1e-9 {
+		t.Errorf("clipped last line width %.3fmm exceeds %.3fmm: %q", w, innerW, last)
+	}
+
+	// 端到端：超长摘要也要能正常出单
+	if _, err := g.RenderPDF(Slip{Summary: long, Handler: "李四"}); err != nil {
+		t.Fatalf("render long summary: %v", err)
+	}
+}
+
+func TestWrapTextHonorsExplicitNewlines(t *testing.T) {
+	g := testGenerator(t)
+	face := g.family.Face(typedFontPt)
+	lines := wrapText(face, "第一行\n\n第二行", 100)
+	want := []string{"第一行", "", "第二行"}
+	if len(lines) != len(want) {
+		t.Fatalf("lines = %#v, want %#v", lines, want)
+	}
+	for i := range want {
+		if lines[i] != want[i] {
+			t.Fatalf("lines = %#v, want %#v", lines, want)
+		}
+	}
+}
+
+func TestEmptySummaryRendersOnlyLabels(t *testing.T) {
+	g := testGenerator(t)
+	raw, err := g.RenderPDF(Slip{})
+	if err != nil {
+		t.Fatalf("render empty slip: %v", err)
+	}
+	r, err := ledongthucpdf.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		t.Fatalf("open pdf: %v", err)
+	}
+	text, err := r.Page(1).GetPlainText(nil)
+	if err != nil {
+		t.Fatalf("extract text: %v", err)
+	}
+	if flat := flattenSpace(text); !strings.Contains(flat, "费用名称") || !strings.Contains(flat, "报销人") {
+		t.Fatalf("labels missing in empty slip: %q", flat)
+	}
+}
+
+func TestNewWithBadFontPathFails(t *testing.T) {
+	if _, err := New(Options{FontPath: filepath.Join(t.TempDir(), "missing.ttf")}); err == nil {
+		t.Fatal("expected error for nonexistent font path")
+	}
+}
+
+// TestSamplePDF 在设置 SAMPLE_PDF_OUT 时把一张样例粘贴单写到该路径，
+// 供人工与实物/蓝本比对（go test 默认跳过）。
+func TestSamplePDF(t *testing.T) {
+	out := os.Getenv("SAMPLE_PDF_OUT")
+	if out == "" {
+		t.Skip("SAMPLE_PDF_OUT not set")
+	}
+	g := testGenerator(t)
+	raw, err := g.RenderPDF(Slip{
+		Summary: "购买办公用品（A4 打印纸、打印机硒鼓）",
+		Handler: "王小明",
+	})
+	if err != nil {
+		t.Fatalf("render sample: %v", err)
+	}
+	if err := os.WriteFile(out, raw, 0o644); err != nil {
+		t.Fatalf("write sample: %v", err)
+	}
+	t.Logf("sample PDF written to %s (font: %+v)", out, g.FontSpec())
+}
