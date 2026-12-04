@@ -167,6 +167,7 @@ onBeforeUnmount(() => {
         <h2>
           粘贴单预览
           <span class="mono preview-id">{{ slip.id }}</span>
+          <span v-if="slip.status === 'voided'" class="status-badge voided preview-status">已作废</span>
         </h2>
         <p class="panel-sub">
           {{ formatTime(slip.created_at) }} · 经办人：{{ slip.handler }}
@@ -195,6 +196,9 @@ onBeforeUnmount(() => {
 
     <p class="preview-note">
       下方预览、打印与另存使用同一份 PDF 数据；打印会打开系统默认 PDF 阅读器。
+    </p>
+    <p v-if="slip.status === 'voided'" class="preview-note preview-voided-note">
+      该粘贴单已于 {{ slip.voided_at ? formatTime(slip.voided_at) : "此前" }} 作废，此处仅供存档查看与重打。
     </p>
     <p v-if="notice !== ''" class="preview-notice">{{ notice }}</p>
     <p v-if="actionError !== ''" class="form-error">{{ actionError }}</p>

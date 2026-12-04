@@ -15,6 +15,9 @@ export interface Slip {
   pdf_url: string;
 }
 
+/** 粘贴单状态：有效 / 已作废。 */
+export type SlipStatus = Slip["status"];
+
 /** ApiError 把服务端统一错误体 {error, detail} 带上 HTTP 状态码。 */
 export class ApiError extends Error {
   readonly status: number;
@@ -77,10 +80,16 @@ export function createSlip(input: { summary: string; handler: string }): Promise
   });
 }
 
-/** 列出全部粘贴单（管理类接口，仅本机可用）。 */
-export async function listSlips(): Promise<Slip[]> {
-  const body = await requestJSON<{ slips?: Slip[] }>("/api/slips");
+/** 列出粘贴单；status 省略时返回全部（管理类接口，仅本机可用）。 */
+export async function listSlips(status?: SlipStatus): Promise<Slip[]> {
+  const query = status === undefined ? "" : `?status=${encodeURIComponent(status)}`;
+  const body = await requestJSON<{ slips?: Slip[] }>(`/api/slips${query}`);
   return body.slips ?? [];
+}
+
+/** 作废粘贴单（管理类接口，仅本机可用）；重复作废返回 409 not_active。 */
+export function voidSlip(slip: Slip): Promise<Slip> {
+  return requestJSON(`/api/slips/${encodeURIComponent(slip.id)}/void`, { method: "POST" });
 }
 
 /** 拉取粘贴单 PDF 的原始字节，供 PDF.js 渲染（预览与打印同一份数据）。 */

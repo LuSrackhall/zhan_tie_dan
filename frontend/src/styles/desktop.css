@@ -261,6 +261,7 @@
   padding: 12px;
   border-bottom: 1px solid var(--line);
   vertical-align: middle;
+  white-space: nowrap;
 }
 
 .slip-row {
@@ -308,6 +309,132 @@
   background: var(--bg-soft);
   color: var(--ink-muted);
   text-decoration: line-through;
+}
+
+.voided-at {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.75rem;
+  color: var(--ink-muted);
+  white-space: nowrap;
+}
+
+/* ---------- 管理面板：筛选与行操作 ---------- */
+
+.list-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.filter-tabs {
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px;
+  background: var(--bg-soft);
+  border-radius: 9px;
+}
+
+.filter-tab {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--ink-muted);
+  border-radius: 7px;
+  padding: 6px 18px;
+  font: inherit;
+  font-size: 0.88rem;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.filter-tab:hover {
+  color: var(--ink);
+}
+
+.filter-tab.is-active {
+  background: #ffffff;
+  color: var(--accent);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgb(31 41 55 / 10%);
+}
+
+.list-count {
+  font-size: 0.85rem;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.list-notice {
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  font-size: 0.88rem;
+  color: var(--accent);
+  background: rgb(15 122 88 / 8%);
+  border: 1px solid rgb(15 122 88 / 18%);
+  border-radius: 8px;
+}
+
+.list-action-error {
+  margin: 0 0 14px;
+}
+
+.slip-row.is-voided td {
+  color: var(--ink-muted);
+}
+
+.slip-row.is-voided .cell-summary {
+  text-decoration: line-through;
+  text-decoration-color: rgb(107 114 128 / 45%);
+}
+
+.col-actions {
+  width: 1%;
+  white-space: nowrap;
+  text-align: right;
+}
+
+.row-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.btn-small {
+  padding: 5px 12px;
+  font-size: 0.85rem;
+  border-radius: 6px;
+}
+
+.btn-danger {
+  color: var(--danger);
+  border-color: rgb(185 28 28 / 35%);
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: var(--danger-soft);
+  border-color: var(--danger);
+  color: var(--danger);
+}
+
+.confirm-text {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--danger);
+}
+
+.preview-status {
+  margin-left: 10px;
+  vertical-align: middle;
+}
+
+.preview-voided-note {
+  color: var(--danger);
 }
 
 /* ---------- 状态面板（加载/错误/空） ---------- */
