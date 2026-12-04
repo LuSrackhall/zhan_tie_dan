@@ -278,10 +278,8 @@ func (d *drawer) drawBottomBand(ctx *canvas.Context) {
 		face := d.g.face(typedFontPt, canvas.FontRegular, inkGreen)
 		baseline := labelBaseline(handler) - descent(labelFace) - handlerTypedGap - ascent(face)
 		innerW := handler.W - 2*2.0
-		text := d.slip.Handler
-		if textWidth(face, text, 0) > innerW {
-			text = strings.TrimSpace(clipLines(face, []string{text}, 1, innerW)[0])
-		}
+		// 单行超宽时由 clipLines 从尾部回退并补省略号，防止溢出到相邻格。
+		text := strings.TrimSpace(clipLines(face, []string{d.slip.Handler}, 1, innerW)[0])
 		drawText(ctx, face, text, handler.CenterX(), baseline, 0, canvas.Center)
 	}
 }
@@ -314,22 +312,26 @@ func wrapText(face *canvas.FontFace, s string, maxW float64) []string {
 	return lines
 }
 
-// clipLines 把折行结果裁剪到 maxLines 行；被截断时在末行加省略号，
-// 必要时从末行尾部逐字回退，保证省略后的行宽仍不超过 maxW。
+// clipLines 把折行结果裁剪到 maxLines 行；行数被截断或末行自身超宽时，
+// 从被截行尾部逐字回退并追加省略号，保证裁剪后每行宽度不超过 maxW。
+// 单行输入（如经办人）未经 wrapText 折行，超宽时同样走裁剪分支。
 func clipLines(face *canvas.FontFace, lines []string, maxLines int, maxW float64) []string {
 	if maxLines < 1 {
 		maxLines = 1
 	}
-	if len(lines) <= maxLines {
+	if len(lines) == 0 {
 		return lines
 	}
-	clipped := append([]string(nil), lines[:maxLines]...)
-	last := clipped[maxLines-1]
+	clipped := append([]string(nil), lines[:min(len(lines), maxLines)]...)
+	last := clipped[len(clipped)-1]
+	if len(lines) <= maxLines && face.TextWidth(last) <= maxW {
+		return clipped
+	}
 	const ellipsis = "…"
 	for last != "" && maxW < face.TextWidth(last)+face.TextWidth(ellipsis) {
 		_, size := utf8.DecodeLastRuneInString(last)
 		last = last[:len(last)-size]
 	}
-	clipped[maxLines-1] = last + ellipsis
+	clipped[len(clipped)-1] = last + ellipsis
 	return clipped
 }
