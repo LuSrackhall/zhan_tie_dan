@@ -110,10 +110,11 @@ func listenWithFallback(a *app.App) (*httpapi.Server, net.Listener, error) {
 	for port := cfg.HTTP.Port; port < cfg.HTTP.Port+fallbackSpan && port <= 65535; port++ {
 		cfg.HTTP.Port = port
 		server := httpapi.New(httpapi.Options{
-			Logger: a.Logger,
-			Config: cfg,
-			Store:  a.Store,
-			PDF:    a.PDF,
+			Logger:   a.Logger,
+			Config:   cfg,
+			Store:    a.Store,
+			PDF:      a.PDF,
+			Settings: a.Settings,
 			// 桌面原生动作（打印/另存）。headless 下没有 Wails 应用实例，
 			// Actions.CanSave 为 false，另存端点返回 503；打印仍可用。
 			Desktop: desktop.Actions{},

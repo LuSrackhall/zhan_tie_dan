@@ -189,7 +189,7 @@ func (s *Server) loadSlipPDF(w http.ResponseWriter, r *http.Request) (sl slip.Sl
 		Handler:     sl.Handler,
 		AmountCents: sl.AmountCents,
 		Date:        sl.SlipDate,
-	})
+	}, s.printStyle())
 	if err != nil {
 		s.logger.Error("渲染粘贴单 PDF 失败", "id", sl.ID, "error", err)
 		writeError(w, http.StatusInternalServerError, "pdf_render_failed", "PDF 生成失败")

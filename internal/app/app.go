@@ -18,6 +18,8 @@ type App struct {
 	Logger *slog.Logger
 	Store  *store.Store
 	PDF    *pdfgen.Generator
+	// Settings 是运行时可修改并持久化的设置（打印样式）。
+	Settings *config.Settings
 }
 
 // Open 加载配置，打开数据目录下的 SQLite 库并解析中文字体。
@@ -28,7 +30,8 @@ func Open() (*App, error) {
 	}
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	logger.Info("配置已加载",
-		"data_dir", cfg.DataDir, "config_file", cfg.FilePath, "http_port", cfg.HTTP.Port)
+		"data_dir", cfg.DataDir, "config_file", cfg.FilePath,
+		"http_port", cfg.HTTP.Port, "print_style", cfg.Print.Style)
 
 	st, err := store.Open(cfg.DataDir)
 	if err != nil {
@@ -41,7 +44,7 @@ func Open() (*App, error) {
 	}
 	logger.Info("中文字体已解析", "font", gen.FontSpec().Path)
 
-	return &App{Config: cfg, Logger: logger, Store: st, PDF: gen}, nil
+	return &App{Config: cfg, Logger: logger, Store: st, PDF: gen, Settings: config.NewSettings(cfg)}, nil
 }
 
 // Close 释放应用级资源（SQLite 连接）。
