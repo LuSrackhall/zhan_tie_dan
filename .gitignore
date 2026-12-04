@@ -14,3 +14,11 @@
 .gc/
 worktrees/
 .DS_Store
+
+# Node / 前端与 Go 构建产物
+node_modules/
+.task/
+bin/
+data/
+internal/webassets/dist/**
+!internal/webassets/dist/.keep

@@ -1,0 +1,29 @@
+version: '3'
+
+# Linux 构建需 GTK/WebKitGTK 开发包；目标平台是 Windows，此文件保证
+# wails3 task 在各平台可用。
+
+includes:
+  common: ../Taskfile.yml
+
+vars:
+  DEFAULT_OUTPUT: '{{.BIN_DIR}}/{{.APP_NAME}}'
+
+tasks:
+  build:
+    summary: 构建 Linux 可执行文件
+    deps:
+      - task: common:go:mod:tidy
+      - task: common:build:frontend
+    cmds:
+      - go build {{.BUILD_FLAGS}} -o "{{.OUTPUT}}" ./cmd/zhan-tie-dan
+    vars:
+      OUTPUT: '{{.OUTPUT | default .DEFAULT_OUTPUT}}'
+      BUILD_FLAGS: '{{if eq .DEV "true"}}{{if .EXTRA_TAGS}}-tags {{.EXTRA_TAGS}} {{end}}-buildvcs=false -gcflags=all="-l"{{else}}-tags production{{if .EXTRA_TAGS}},{{.EXTRA_TAGS}}{{end}} -trimpath -buildvcs=false -ldflags="-w -s"{{end}}'
+    env:
+      CGO_ENABLED: 1
+
+  run:
+    summary: 运行构建产物
+    cmds:
+      - '"{{.DEFAULT_OUTPUT}}"'
