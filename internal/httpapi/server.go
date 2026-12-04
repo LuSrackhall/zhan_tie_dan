@@ -21,9 +21,10 @@ import (
 	"github.com/LuSrackhall/zhan_tie_dan/internal/webassets"
 )
 
-// PDFRenderer 渲染粘贴单 PDF。生产装配注入 *pdfgen.Generator，测试可替换。
+// PDFRenderer 按打印样式渲染粘贴单 PDF。生产装配注入 *pdfgen.Generator，
+// 测试可替换。
 type PDFRenderer interface {
-	RenderPDF(pdfgen.Slip) ([]byte, error)
+	RenderPDF(pdfgen.Slip, pdfgen.Style) ([]byte, error)
 }
 
 // LANIPFunc 返回手机入口使用的局域网 IPv4。
@@ -38,6 +39,9 @@ type Options struct {
 	Config config.Config
 	Store  *store.Store
 	PDF    PDFRenderer
+	// Settings 是运行时设置（打印样式）；nil 时按 Config 构建（不回写配置
+	// 文件的场景只会影响 PUT 设置端点）。
+	Settings *config.Settings
 	// Desktop 提供打印/另存的原生动作；nil 时相应端点返回 503。
 	Desktop DesktopActions
 	// LANIP 为空时使用 netinfo.LANIPv4。
@@ -51,14 +55,15 @@ type Options struct {
 
 // Server 包装 http.Server 与监听生命周期。
 type Server struct {
-	logger  *slog.Logger
-	cfg     config.Config
-	store   *store.Store
-	pdf     PDFRenderer
-	desktop DesktopActions
-	lanIP   LANIPFunc
-	lanIPs  LANIPsFunc
-	http    *http.Server
+	logger   *slog.Logger
+	cfg      config.Config
+	store    *store.Store
+	pdf      PDFRenderer
+	settings *config.Settings
+	desktop  DesktopActions
+	lanIP    LANIPFunc
+	lanIPs   LANIPsFunc
+	http     *http.Server
 	// mobileAccess 是最近一次非回环来源访问手机端路径的快照，
 	// 供 GET /api/mobile-status 展示（内存值，无需持久化）。
 	mobileAccess atomic.Pointer[mobileAccessRecord]
@@ -80,11 +85,15 @@ func New(opts Options) *Server {
 	if lanIPs == nil {
 		lanIPs = netinfo.LANIPv4s
 	}
-	s := &Server{logger: logger, cfg: opts.Config, store: opts.Store, pdf: opts.PDF, desktop: opts.Desktop, lanIP: lanIP, lanIPs: lanIPs}
+	settings := opts.Settings
+	if settings == nil {
+		settings = config.NewSettings(opts.Config)
+	}
 	assets := opts.Assets
 	if assets == nil {
 		assets = webassets.Dist
 	}
+	s := &Server{logger: logger, cfg: opts.Config, store: opts.Store, pdf: opts.PDF, settings: settings, desktop: opts.Desktop, lanIP: lanIP, lanIPs: lanIPs}
 
 	mux := http.NewServeMux()
 	mux.Handle("GET /app/", newStaticHandler("/app/", assets, "dist/desktop"))
@@ -106,6 +115,8 @@ func New(opts Options) *Server {
 	mux.Handle("POST /api/slips/{id}/void", s.adminOnly(http.HandlerFunc(s.handleVoidSlip)))
 	mux.Handle("POST /api/slips/{id}/print", s.adminOnly(http.HandlerFunc(s.handlePrintSlip)))
 	mux.Handle("POST /api/slips/{id}/save", s.adminOnly(http.HandlerFunc(s.handleSaveSlip)))
+	mux.Handle("GET /api/settings/print-style", s.adminOnly(http.HandlerFunc(s.handleGetPrintStyle)))
+	mux.Handle("PUT /api/settings/print-style", s.adminOnly(http.HandlerFunc(s.handleSetPrintStyle)))
 	mux.Handle("GET /api/qrcode.png", s.adminOnly(http.HandlerFunc(s.handleQRCode)))
 	mux.Handle("GET /api/mobile-status", s.adminOnly(http.HandlerFunc(s.handleMobileStatus)))
 	// 其余 /api/ 路径统一返回 JSON 404，便于前端统一处理。

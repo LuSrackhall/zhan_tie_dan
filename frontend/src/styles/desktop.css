@@ -43,6 +43,65 @@
   gap: 10px;
 }
 
+/* 打印样式切换（全局设置，保存在服务端 config.json） */
+
+.app-tools {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+
+.print-style {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.85rem;
+  color: var(--ink-muted);
+  position: relative;
+}
+
+.print-style-label {
+  white-space: nowrap;
+}
+
+.print-style-select {
+  appearance: none;
+  border: 1px solid var(--line-strong);
+  background: #ffffff;
+  color: var(--ink);
+  border-radius: 8px;
+  padding: 7px 28px 7px 12px;
+  font-size: 0.88rem;
+  cursor: pointer;
+  background-image: linear-gradient(45deg, transparent 50%, var(--ink-muted) 50%),
+    linear-gradient(135deg, var(--ink-muted) 50%, transparent 50%);
+  background-position:
+    calc(100% - 15px) calc(50% + 1px),
+    calc(100% - 10px) calc(50% + 1px);
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+}
+
+.print-style-select:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.print-style-select:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.print-style-error {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  margin-top: 4px;
+  color: #b91c1c;
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+
 .app-main {
   flex: 1;
   width: min(1080px, 100% - 48px);

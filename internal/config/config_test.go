@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -94,5 +95,51 @@ func TestLoadRejectsInvalidEnvPort(t *testing.T) {
 	t.Setenv("ZTD_HTTP_PORT", "abc")
 	if _, err := Load(); err == nil {
 		t.Fatal("expected error for invalid env port")
+	}
+}
+
+// TestLoadDefaultPrintStyle 覆盖打印样式的缺省：默认绿印，且首次运行写入
+// 的默认配置文件包含 print.style 字段。
+func TestLoadDefaultPrintStyle(t *testing.T) {
+	dir := t.TempDir()
+	cfg, err := loadIn(t, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Print.Style; got != PrintStyleGreen {
+		t.Fatalf("print style = %q, want %q", got, PrintStyleGreen)
+	}
+	data, err := os.ReadFile(cfg.FilePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"style": "green-a4"`) {
+		t.Fatalf("默认配置文件缺少 print.style：%s", data)
+	}
+}
+
+// TestLoadUsesFilePrintStyle 覆盖读取 config.json 中的打印样式。
+func TestLoadUsesFilePrintStyle(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, FileName), []byte(`{"print":{"style":"classic-a4"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadIn(t, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Print.Style; got != PrintStyleClassic {
+		t.Fatalf("print style = %q, want %q", got, PrintStyleClassic)
+	}
+}
+
+// TestLoadRejectsInvalidPrintStyle 拒绝未知样式，避免按错误版式静默出单。
+func TestLoadRejectsInvalidPrintStyle(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, FileName), []byte(`{"print":{"style":"fancy"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadIn(t, dir); err == nil {
+		t.Fatal("expected error for invalid print style")
 	}
 }

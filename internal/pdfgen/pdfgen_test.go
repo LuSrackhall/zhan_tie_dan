@@ -106,11 +106,11 @@ func TestLayoutKeyFacts(t *testing.T) {
 func TestRenderSlipPDF(t *testing.T) {
 	g := testGenerator(t)
 	slip := Slip{Summary: "购买办公用品（A4 打印纸、打印机硒鼓）", Handler: "王小明"}
-	if missing := g.MissingGlyphs(slip); 0 < len(missing) {
+	if missing := g.MissingGlyphs(slip, StyleGreenA4); 0 < len(missing) {
 		t.Fatalf("font %+v misses glyphs %q", g.FontSpec(), string(missing))
 	}
 
-	raw, err := g.RenderPDF(slip)
+	raw, err := g.RenderPDF(slip, StyleGreenA4)
 	if err != nil {
 		t.Fatalf("render: %v", err)
 	}
@@ -198,7 +198,7 @@ func TestSummaryWrappingStaysInsideCell(t *testing.T) {
 	}
 
 	// 端到端：超长摘要也要能正常出单
-	if _, err := g.RenderPDF(Slip{Summary: long, Handler: "李四"}); err != nil {
+	if _, err := g.RenderPDF(Slip{Summary: long, Handler: "李四"}, StyleGreenA4); err != nil {
 		t.Fatalf("render long summary: %v", err)
 	}
 }
@@ -236,7 +236,7 @@ func TestHandlerOverflowIsClipped(t *testing.T) {
 
 	// 端到端：渲染后抽取文本不含完整姓名，且以裁剪后的省略号文本结尾
 	//（经办人是整页最后绘制的文本）。
-	raw, err := g.RenderPDF(Slip{Summary: "购买办公用品", Handler: long})
+	raw, err := g.RenderPDF(Slip{Summary: "购买办公用品", Handler: long}, StyleGreenA4)
 	if err != nil {
 		t.Fatalf("render: %v", err)
 	}
@@ -277,7 +277,7 @@ func TestWrapTextHonorsExplicitNewlines(t *testing.T) {
 
 func TestEmptySummaryRendersOnlyLabels(t *testing.T) {
 	g := testGenerator(t)
-	raw, err := g.RenderPDF(Slip{})
+	raw, err := g.RenderPDF(Slip{}, StyleGreenA4)
 	if err != nil {
 		t.Fatalf("render empty slip: %v", err)
 	}
@@ -301,11 +301,11 @@ func TestRenderSlipWithAmountAndDate(t *testing.T) {
 	amount := int64(123456) // 1234.56 元
 	date := time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC)
 	slip := Slip{Summary: "购买办公用品", Handler: "王小明", AmountCents: &amount, Date: &date}
-	if missing := g.MissingGlyphs(slip); 0 < len(missing) {
+	if missing := g.MissingGlyphs(slip, StyleGreenA4); 0 < len(missing) {
 		t.Fatalf("font %+v misses glyphs %q", g.FontSpec(), string(missing))
 	}
 
-	raw, err := g.RenderPDF(slip)
+	raw, err := g.RenderPDF(slip, StyleGreenA4)
 	if err != nil {
 		t.Fatalf("render: %v", err)
 	}
@@ -336,7 +336,7 @@ func TestRenderSlipWithAmountAndDate(t *testing.T) {
 // 对应位置留空，不印 0.00 或大写零元，日期处保留「年 月 日」占位。
 func TestRenderSlipWithoutAmountOrDate(t *testing.T) {
 	g := testGenerator(t)
-	raw, err := g.RenderPDF(Slip{Summary: "旧单", Handler: "张三"})
+	raw, err := g.RenderPDF(Slip{Summary: "旧单", Handler: "张三"}, StyleGreenA4)
 	if err != nil {
 		t.Fatalf("render: %v", err)
 	}
@@ -396,28 +396,218 @@ func TestNewWithBadFontPathFails(t *testing.T) {
 	}
 }
 
-// TestSamplePDF 在设置 SAMPLE_PDF_OUT 时把一张样例粘贴单写到该路径，
-// 供人工与实物/蓝本比对（go test 默认跳过）。样张包含金额、大写与日期，
-// 覆盖全部三类打印内容。
+// TestSamplePDF 在设置 SAMPLE_PDF_OUT（绿印样式）或 SAMPLE_PDF_STYLE_B_OUT
+// （白底黑框样式）时把样张写到对应路径，供人工与实物/参考图比对
+// （go test 默认跳过）。样张包含金额、大写与日期，覆盖全部打印内容。
 func TestSamplePDF(t *testing.T) {
-	out := os.Getenv("SAMPLE_PDF_OUT")
-	if out == "" {
-		t.Skip("SAMPLE_PDF_OUT not set")
+	outA := os.Getenv("SAMPLE_PDF_OUT")
+	outB := os.Getenv("SAMPLE_PDF_STYLE_B_OUT")
+	if outA == "" && outB == "" {
+		t.Skip("SAMPLE_PDF_OUT / SAMPLE_PDF_STYLE_B_OUT not set")
 	}
 	g := testGenerator(t)
 	amount := int64(123456) // 1234.56 元
 	date := time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC)
-	raw, err := g.RenderPDF(Slip{
+	sample := Slip{
 		Summary:     "购买办公用品（A4 打印纸、打印机硒鼓）",
 		Handler:     "王小明",
 		AmountCents: &amount,
 		Date:        &date,
-	})
+	}
+	for _, item := range []struct {
+		style Style
+		out   string
+	}{
+		{StyleGreenA4, outA},
+		{StyleClassicA4, outB},
+	} {
+		if item.out == "" {
+			continue
+		}
+		raw, err := g.RenderPDF(sample, item.style)
+		if err != nil {
+			t.Fatalf("render sample %s: %v", item.style, err)
+		}
+		if err := os.WriteFile(item.out, raw, 0o644); err != nil {
+			t.Fatalf("write sample %s: %v", item.style, err)
+		}
+		t.Logf("sample PDF (%s) written to %s (font: %+v)", item.style, item.out, g.FontSpec())
+	}
+}
+
+// TestRenderUnknownStyleFails 拒绝未知打印样式，防止配置/调用方漏传样式时
+// 静默按某个样式出单。
+func TestRenderUnknownStyleFails(t *testing.T) {
+	g := testGenerator(t)
+	if _, err := g.RenderPDF(Slip{Summary: "摘要", Handler: "张三"}, Style("unknown")); err == nil {
+		t.Fatal("expected error for unknown print style")
+	}
+}
+
+// TestClassicLayoutKeyFacts 锁定白底黑框样式的关键几何（对照参考图比例），
+// 防止版式在重构中整体漂移。
+func TestClassicLayoutKeyFacts(t *testing.T) {
+	lay := DefaultClassicLayout()
+	near := func(name string, got, want float64) {
+		t.Helper()
+		if math.Abs(got-want) > 1e-9 {
+			t.Errorf("%s = %v, want %v", name, got, want)
+		}
+	}
+
+	near("box.x", lay.Box.X, 12)
+	near("box.y", lay.Box.Y, 20)
+	near("box.w", lay.Box.W, 273)
+	near("box.h", lay.Box.H, 146)
+	near("words row h", lay.WordsRow.H, 11)
+	near("traffic row h", lay.Traffic[0].H, 10)
+	near("traffic row y", lay.Traffic[0].Y, 31)
+	near("paste area y", lay.PasteArea.Y, 41)
+	near("paste area top", lay.PasteArea.Top(), 166)
+
+	// 11 个单位小格自标签区右缘起等宽铺到合计金额区。
+	near("unit 0 x", lay.UnitCells[0].X, lay.WordsLabel.Right())
+	for i := 1; i < len(lay.UnitCells); i++ {
+		near("unit gap", lay.UnitCells[i].X, lay.UnitCells[i-1].Right())
+		near("unit width", lay.UnitCells[i].W, lay.UnitCells[0].W)
+	}
+	near("total x", lay.TotalBox.X, lay.UnitCells[len(lay.UnitCells)-1].Right())
+	near("total right", lay.TotalBox.Right(), lay.Box.Right())
+
+	// 底带五列自外框左缘铺到右缘。
+	near("traffic 0 x", lay.Traffic[0].X, lay.Box.X)
+	sum := 0.0
+	for _, col := range lay.Traffic {
+		sum += col.W
+	}
+	near("traffic widths", sum, lay.Box.W)
+	near("traffic right", lay.Traffic[len(lay.Traffic)-1].Right(), lay.Box.Right())
+
+	// 标签小格宽度一致且在列内。
+	for i, label := range lay.TrafficLabels {
+		near("label width", label.W, classicLabelW)
+		near("label x", label.X, lay.Traffic[i].X)
+	}
+}
+
+// TestRenderClassicStyle 渲染白底黑框样式并抽取文本：应包含中英标题、
+// 双语栏名、日期、合计金额与逐格大写字符。
+func TestRenderClassicStyle(t *testing.T) {
+	g := testGenerator(t)
+	amount := int64(123456) // 1234.56 元
+	date := time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC)
+	slip := Slip{Summary: "购买办公用品", Handler: "王小明", AmountCents: &amount, Date: &date}
+	if missing := g.MissingGlyphs(slip, StyleClassicA4); 0 < len(missing) {
+		t.Fatalf("font %+v misses glyphs %q", g.FontSpec(), string(missing))
+	}
+
+	raw, err := g.RenderPDF(slip, StyleClassicA4)
 	if err != nil {
-		t.Fatalf("render sample: %v", err)
+		t.Fatalf("render: %v", err)
 	}
-	if err := os.WriteFile(out, raw, 0o644); err != nil {
-		t.Fatalf("write sample: %v", err)
+	if !bytes.HasPrefix(raw, []byte("%PDF-")) {
+		t.Fatalf("output is not a PDF: %q", raw[:min(16, len(raw))])
 	}
-	t.Logf("sample PDF written to %s (font: %+v)", out, g.FontSpec())
+	r, err := ledongthucpdf.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		t.Fatalf("open pdf: %v", err)
+	}
+	mb := mediaBox(r.Page(1))
+	w, h := mb.Index(2).Float64(), mb.Index(3).Float64()
+	if math.Abs(w-841.89) > 0.5 || math.Abs(h-595.28) > 0.5 {
+		t.Fatalf("page size = %.2f×%.2f pt, want A4 landscape 841.89×595.28", w, h)
+	}
+	text, err := r.Page(1).GetPlainText(nil)
+	if err != nil {
+		t.Fatalf("extract text: %v", err)
+	}
+	if strings.ContainsRune(text, '�') {
+		t.Fatalf("extracted text contains U+FFFD: %q", text)
+	}
+	flat := flattenSpace(text)
+	wants := []string{
+		"原始凭证粘贴单", "PASTETHEORIGINALRECEIPT",
+		"日期", "年", "月", "日", "2026", "12",
+		"单据及附件共", "页", "NUMBEROFATTACHMENTS",
+		"部门", "DEPARTMENT", "事由", "USE", "报销人", "PREPARED",
+		"复核", "CHECKED", "批准", "APPROVAL",
+		"金额（大写）", "TOTALAMOUNT", "INWORDS",
+		// 预印单位（未印字符的格）与逐格大写 1234.56 → 仟壹 佰贰 拾叁 元肆 角伍 分陆：
+		// 每格先印单位后印字符，字符在提取文本中与单位交替出现。
+		"亿仟佰拾万仟", "壹佰贰拾叁元肆角伍分陆",
+		"合计金额", "1234.56",
+		"购买办公用品", "王小明",
+	}
+	for _, want := range wants {
+		if !strings.Contains(flat, want) {
+			t.Errorf("extracted text missing %q (extracted: %q)", want, flat)
+		}
+	}
+}
+
+// TestRenderClassicWithoutAmountOrDate 覆盖旧数据（金额/日期均未填）：
+// 大写格只留预印单位、日期处留空位手写，不出现 0.00 或大写零元。
+func TestRenderClassicWithoutAmountOrDate(t *testing.T) {
+	g := testGenerator(t)
+	raw, err := g.RenderPDF(Slip{Summary: "旧单", Handler: "张三"}, StyleClassicA4)
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	r, err := ledongthucpdf.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		t.Fatalf("open pdf: %v", err)
+	}
+	text, err := r.Page(1).GetPlainText(nil)
+	if err != nil {
+		t.Fatalf("extract text: %v", err)
+	}
+	flat := flattenSpace(text)
+	for _, unwanted := range []string{"0.00", "零元整", "2026"} {
+		if strings.Contains(flat, unwanted) {
+			t.Fatalf("旧单不应出现 %q（extracted: %q）", unwanted, flat)
+		}
+	}
+	if !strings.Contains(flat, "年月日") {
+		t.Fatalf("无日期应保留「年 月 日」空位（extracted: %q）", flat)
+	}
+	if !strings.Contains(flat, "亿仟佰拾万仟佰拾元角分") {
+		t.Fatalf("大写行应保留预印单位（extracted: %q）", flat)
+	}
+}
+
+// TestClassicValuesFitTrafficCells 覆盖「事由」「报销人」印字的几何约束：
+// 校验上限长度的文本经折行裁剪后，每行不得超出列的书写空白区宽度。
+func TestClassicValuesFitTrafficCells(t *testing.T) {
+	g := testGenerator(t)
+	lay := DefaultClassicLayout()
+	face := g.family.Face(classicValueFontPt)
+
+	for _, col := range []Rect{lay.Traffic[1], lay.Traffic[2]} {
+		x := col.X + classicLabelW + classicPadX
+		innerW := col.Right() - classicPadX - x
+		if innerW <= 0 {
+			t.Fatalf("列书写区宽度 %.2fmm 应为正", innerW)
+		}
+		long := strings.Repeat("购买办公用品与打印耗材的详细说明", 10)
+		lines := wrapText(face, long, innerW)
+		lineH := classicValueFontPt * classicValueLineH * mmPerPt
+		top := col.Top() - 1.2
+		maxLines := int(math.Floor((top - (col.Y + 1.0)) / lineH))
+		if maxLines < 1 {
+			maxLines = 1
+		}
+		clipped := clipLines(face, lines, maxLines, innerW)
+		if len(clipped) != maxLines {
+			t.Fatalf("clipped to %d lines, want %d", len(clipped), maxLines)
+		}
+		last := clipped[len(clipped)-1]
+		if !strings.HasSuffix(last, "…") {
+			t.Errorf("裁剪末行缺少省略号: %q", last)
+		}
+		for i, ln := range clipped {
+			if w := face.TextWidth(ln); w > innerW+1e-9 {
+				t.Errorf("line %d width %.3fmm exceeds %.3fmm: %q", i, w, innerW, ln)
+			}
+		}
+	}
 }
