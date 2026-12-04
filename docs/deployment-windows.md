@@ -1,0 +1,234 @@
+# Windows 构建与部署指南（粘贴单 v1）
+
+> 适用对象：在 Windows 电脑上构建、部署和维护「粘贴单」客户端的人员。
+> 相关文件：[`scripts/build-windows.ps1`](../scripts/build-windows.ps1)（构建脚本）、
+> [`docs/acceptance-checklist.md`](./acceptance-checklist.md)（验收清单）。
+>
+> 产品形态：单文件 exe（Wails v3 + Vue 3，界面与业务由本机 HTTP 服务提供），
+> 数据只存本机，不出单位内网。
+
+## 1. 目标机要求
+
+| 项目 | 要求 |
+|---|---|
+| 操作系统 | Windows 10 1809+ 或 Windows 11，64 位 |
+| WebView2 运行时 | 必需（Windows 11 与较新的 Windows 10 通常已自带；缺失时见 §4） |
+| 网络 | 手机扫码填单要求电脑与手机在同一局域网；纯桌面使用可离线 |
+| PDF 阅读器 | 建议安装并在系统中设为 `.pdf` 默认程序（打印走系统默认 PDF 程序，见 §6） |
+| 磁盘 | exe 约几十 MB；数据目录随粘贴单数量增长（每张记录在数据库里仅占几 KB） |
+
+> 程序无需管理员权限运行，数据写入当前用户目录（`%LOCALAPPDATA%`），
+> 因此不建议放到 `C:\Program Files`（升级替换 exe 时需要管理员权限）。
+
+## 2. 在 Windows 上构建 exe
+
+> Windows 目标必须在 Windows 本机构建（需要 Windows 工具链），不支持在 macOS/Linux 交叉编译。
+
+### 2.1 一次性准备
+
+| 依赖 | 版本 | 安装方式 |
+|---|---|---|
+| Go | 1.26+（go.mod 声明 1.26.1） | <https://go.dev/dl/> |
+| Node.js | 20.19+ 或 22.12+（含 npm，Vite 8 要求） | <https://nodejs.org/> |
+| gcc | 任意可用版本 | MSYS2（<https://www.msys2.org/>）或 w64devkit；把 `gcc` 加入 PATH |
+| wails3 CLI | 与 go.mod 中 wails 版本一致（v3.0.0） | 构建脚本会在缺失时自动 `go install`；也可手动执行 `go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0` |
+| WebView2 运行时 | Evergreen | 仅运行需要，构建不需要；见 §4 |
+
+`gcc` 是必需的：`build/windows/Taskfile.yml` 以 `CGO_ENABLED=1` 编译。
+
+### 2.2 一条命令构建
+
+在仓库根目录执行（PowerShell）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/build-windows.ps1
+```
+
+脚本依次完成：
+
+1. 逐项检查 Go / Node / gcc / wails3（缺 wails3 时按 go.mod 版本自动 `go install`）；
+2. 运行 `wails3 task build`（Windows 上即 `windows:build`）：
+   `go mod tidy` → `npm ci`（首次）→ `npm run build`（前端产物经 go:embed 打进二进制）→
+   `go build -tags production -trimpath -ldflags "-w -s -H windowsgui"`；
+3. 输出产物的路径、大小与 SHA256；
+4. 可选冒烟测试（`-SmokeTest`）：以 `-headless` 启动产物并请求手机入口 `/m/`，
+   验证 exe 可运行后自动退出。
+
+产物：`bin/zhan-tie-dan.exe`（单文件，绿色免安装）。
+
+常用参数：
+
+```powershell
+# 构建后做冒烟测试（推荐在构建机上执行一次）
+powershell -ExecutionPolicy Bypass -File scripts/build-windows.ps1 -SmokeTest
+
+# 开发版（不带 production 优化，便于排查）
+powershell -ExecutionPolicy Bypass -File scripts/build-windows.ps1 -Dev
+
+# 自定义产物路径（不含 .exe）
+powershell -ExecutionPolicy Bypass -File scripts/build-windows.ps1 -Output bin/zhan-tie-dan-dev
+```
+
+说明：
+
+- 首次构建需要联网（`go mod tidy` 拉 Go 依赖、`npm ci` 拉前端依赖）；之后可离线重复构建。
+- 前端已构建且源码未变化时，Taskfile 的 `sources/generates` 缓存会跳过重复 `npm run build`。
+
+### 2.3 构建常见问题
+
+| 现象 | 处理 |
+|---|---|
+| 提示未找到 gcc | 安装 MSYS2/w64devkit，并把 `gcc.exe` 所在目录加入 PATH 后重开终端 |
+| `go install ...wails3` 失败 | 检查网络与 GOPROXY；或手动安装后把 `%GOPATH%\bin` 加入 PATH 再运行脚本 |
+| `npm ci` 失败 | 检查 Node 版本（20.19+ 或 22.12+）与网络；必要时删掉 `frontend\node_modules` 重试 |
+| 构建成功但运行报缺 WebView2 | 见 §4 安装运行时 |
+
+## 3. 安装与首次启动
+
+1. 把 `zhan-tie-dan.exe` 复制到目标电脑，建议放在当前用户目录，例如
+   `%LOCALAPPDATA%\Programs\ZhanTieDan\zhan-tie-dan.exe`（双击即可运行，无需安装）。
+2. 首次启动时 Windows 防火墙会弹窗询问网络访问：**勾选「专用网络」并允许**，
+   否则手机无法通过局域网打开页面（见 §5）。仅在桌面打印使用可不放开。
+3. 程序首次启动会自动创建数据目录 `%LOCALAPPDATA%\ZhanTieDan\`：
+
+   | 文件 | 说明 |
+   |---|---|
+   | `config.json` | 运行配置（目前只有 `http.port`），首次启动自动写入默认值 |
+   | `zhan-tie-dan.db` | SQLite 数据库：粘贴单记录的唯一事实来源（WAL 模式） |
+   | `zhan-tie-dan.db-wal` / `.db-shm` | SQLite 运行期伴随文件，**不要单独删除或拷贝** |
+   | `fonts\` | 可选：目录不存在时手动创建，放入中文字体文件（.ttf/.ttc/.otf）可覆盖系统字体（见 §11） |
+
+   PDF 文件不落盘：每次查看/打印都按数据库记录实时重新生成，数据库在数据就在。
+
+4. 排查启动问题时，可用无窗口模式运行并查看日志（配置路径、端口、字体、
+   服务地址都会打印；Windows 图形界面程序的控制台输出建议重定向到文件）：
+
+   ```powershell
+   .\zhan-tie-dan.exe -headless 2> ztd.log
+   ```
+
+## 4. WebView2 运行时
+
+程序窗口基于 WebView2。Windows 11 与较新的 Windows 10 已预装 Evergreen 运行时；
+若缺失，启动时窗口打不开或提示缺少 WebView2。
+
+检测（构建脚本也会自动检查并告警）：注册表以下任一位置存在且 `pv` 有版本号即已安装：
+
+- `HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}`
+- `HKLM:\SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}`
+- `HKCU:\SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}`
+
+安装方式（任选一）：
+
+```powershell
+# 方式一：winget（需要联网）
+winget install --id Microsoft.EdgeWebView2Runtime
+```
+
+- 方式二：微软官方 Evergreen Bootstrapper（在线安装器）：
+  <https://go.microsoft.com/fwlink/p/?LinkId=2124703>
+- 方式三：离线部署时，到微软 WebView2 下载页获取 **Evergreen Standalone Installer（x64）**
+  拷贝到目标机安装。
+
+## 5. 局域网与手机扫码
+
+- 桌面端页面提供「手机扫码」入口，二维码指向 `http://<本机局域网IP>:<端口>/m`。
+  手机与电脑连同一个局域网（同一路由器/Wi-Fi）后扫码即可打开，无需安装 App。
+- **防火墙**：首次运行选择「允许访问」即可。错过弹窗时，以管理员身份执行：
+
+  ```powershell
+  New-NetFirewallRule -DisplayName "粘贴单（ZhanTieDan）" -Direction Inbound `
+    -Protocol TCP -LocalPort 6680 -Action Allow -Profile Private
+  ```
+
+  若改过端口（§10 配置），把 `6680` 换成实际端口。
+- **端口**：默认监听 `0.0.0.0:6680`；被占用时自动顺延尝试最多 10 个端口（6680–6689）。
+  实际端口看启动日志；二维码始终使用实际端口。
+- **多网卡/多地址**：电脑有多个局域网地址（有线 + Wi-Fi + VPN）时，桌面端会提示多个候选地址，
+  请确认手机所在网段与首选地址一致；扫码打不开时先试列表中的其他地址。
+- **IP 变化**：重启应用，或在二维码卡片上点「刷新二维码」，即按当前 IP 重新生成。
+- **找不到局域网 IP**（未联网/只有回环地址）时，二维码接口返回 503 `lan_unavailable`，
+  桌面端显示明确提示；连接局域网后刷新即可。
+
+## 6. 打印
+
+- 桌面端预览页的「打印」会把当前 PDF 写入临时目录，并用**系统默认 .pdf 程序**打开，
+  在阅读器里选择打印机、份数与纸张即可。请先把常用 PDF 阅读器设为默认程序。
+- 打印设置选择 **A4 横向、实际大小（100%，不要选「适合页面」缩放）**，否则版式会偏移。
+- 「另存 PDF」走保存对话框，可把 PDF 存到任意位置。
+- 手机端：预览页可下载 PDF、导出 A4 图片（PNG），或在手机系统支持时直接打印；
+  手机打印依赖手机与打印机的连接方式（如无线打印）。
+
+## 7. 数据、备份与恢复
+
+数据全部在数据目录 `%LOCALAPPDATA%\ZhanTieDan\`（可用环境变量 `ZTD_DATA_DIR` 覆盖）。
+
+**备份（建议每周/每月一次）**：
+
+1. 退出应用（确保窗口关闭、进程结束，让 WAL 正常落盘）；
+2. 复制整个数据目录到 U 盘/移动硬盘/网盘；
+3. 完成。建议保留多个日期版本。
+
+也可以在应用运行中复制，但必须先同时复制 `.db`、`.db-wal`、`.db-shm` 三个文件
+（或用备份工具做目录快照）；为简单稳妥，推荐退出应用后整体复制。
+
+**恢复 / 迁移到新电脑**：
+
+1. 退出应用；
+2. 用备份目录覆盖 `%LOCALAPPDATA%\ZhanTieDan\`（新电脑首次运行后可先退出再覆盖）；
+3. 重新启动应用，列表应与备份时一致。
+
+**断电/崩溃**：SQLite WAL 会在下次启动自动恢复，已提交的记录不丢失。
+
+## 8. 开机自启（可选）
+
+财务室常开电脑可设置登录后自动启动：
+
+1. `Win + R` 打开运行框，输入 `shell:startup` 回车，打开当前用户的启动文件夹；
+2. 右键 → 新建 → 快捷方式，目标选择 `zhan-tie-dan.exe` 的完整路径；
+3. 完成后可注销/重启验证一次。
+
+> 如需延迟启动或以服务方式运行，可改用「任务计划程序」创建登录时触发的任务。
+
+## 9. 升级
+
+1. 先备份数据目录（§7）；
+2. 退出应用；
+3. 用新版本的 `zhan-tie-dan.exe` 覆盖旧文件（数据目录不动）；
+4. 启动应用。数据库迁移在启动时自动执行，旧数据继续可用。
+
+回滚：换回旧 exe。若新版已写入过数据，旧版可能读不了新库，回滚时请一并恢复升级前的备份。
+
+## 10. 配置
+
+- 配置文件：`%LOCALAPPDATA%\ZhanTieDan\config.json`，目前只有一项：
+
+  ```json
+  {
+    "http": { "port": 6680 }
+  }
+  ```
+
+  修改后重启应用生效。
+- 环境变量（优先级高于配置文件）：`ZTD_HTTP_PORT`（端口）、`ZTD_DATA_DIR`（数据目录）。
+- 管理类接口只接受本机回环访问；手机端只能使用填单/预览相关接口。
+
+## 11. 故障排查
+
+| 现象 | 可能原因 | 处理 |
+|---|---|---|
+| 双击无窗口 / 提示缺少 WebView2 | 未安装运行时 | 按 §4 安装后重启应用 |
+| 手机扫码打不开页面 | 防火墙未放行 / 不在同一网段 / 选错候选 IP | 按 §5 放行端口；确认同一 Wi-Fi；试二维码卡片列出的其他地址 |
+| 手机扫码后提示服务 503 `lan_unavailable` | 电脑没有局域网 IP | 连接局域网后点「刷新二维码」 |
+| 端口被占用 | 其他程序占用 6680 | 应用会自动顺延（看日志）；或在 config.json 改端口后重启 |
+| 打印没反应 | 未设置默认 PDF 程序 / 无打印机 | 设置默认阅读器；在阅读器打印对话框里选择打印机 |
+| 打印版式偏移 | 阅读器做了页面缩放 | 打印时选「实际大小 / 100%」、A4 横向 |
+| PDF 中文乱码或缺字 | 系统缺中文字体 | 把中文字体文件放进 `%LOCALAPPDATA%\ZhanTieDan\fonts\`（优先于系统字体，目录需手动创建）后重启；或用 `ZTD_PDF_FONT` 环境变量直接指向字体文件 |
+| 首次运行被 SmartScreen 拦截 | exe 未做代码签名 | 点「更多信息 → 仍要运行」；这是 v1 的已知限制 |
+
+## 12. 已知边界（v1）
+
+- exe 未签名，首次运行会被 SmartScreen 提示（见 §11）。
+- 单机应用：无账号/权限体系，无外网访问，数据不出内网；同一时间建议只运行一个实例。
+- 不提供自动更新与安装包；升级 = 替换 exe（§9）。
+- 手机端打印能力取决于手机系统与打印机环境。
