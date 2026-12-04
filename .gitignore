@@ -1,0 +1,16 @@
+# Beads / Dolt files (added by bd init)
+.dolt/
+*.db
+.beads-credential-key
+.beads/proxieddb/
+*.gate.lock*
+
+# Gas City
+.beads/*
+!.beads/identity.toml
+
+# Gas City / Claude 本地产物
+.claude/
+.gc/
+worktrees/
+.DS_Store
