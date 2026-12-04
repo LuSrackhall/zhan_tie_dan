@@ -1,11 +1,13 @@
 // Command zhan-tie-dan 是粘贴单桌面客户端入口。Wails v3 窗口只是壳：
 // 界面与业务均由本机 HTTP 服务提供（/app 桌面端、/m 手机端），窗口经
 // Wails 的进程内资产通道加载 /app/，手机在局域网内访问同一服务。
+// 以 -headless 启动时只运行 HTTP 服务开窗口，便于测试与调试。
 package main
 
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"net"
 	"net/http"
@@ -20,13 +22,15 @@ import (
 )
 
 func main() {
-	if err := run(); err != nil {
+	headless := flag.Bool("headless", false, "只启动本机 HTTP 服务（不开桌面窗口），便于测试与调试")
+	flag.Parse()
+	if err := run(*headless); err != nil {
 		fmt.Fprintln(os.Stderr, "启动失败："+err.Error())
 		os.Exit(1)
 	}
 }
 
-func run() error {
+func run(headless bool) error {
 	a, err := app.Open()
 	if err != nil {
 		return err
@@ -48,13 +52,21 @@ func run() error {
 	addr := fmt.Sprintf("http://127.0.0.1:%d", ln.Addr().(*net.TCPAddr).Port)
 	a.Logger.Info("本机服务已启动", "desktop", addr+"/app/", "mobile", addr+"/m/")
 
+	if headless {
+		<-ctx.Done()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		return server.Shutdown(shutdownCtx)
+	}
+
 	wailsApp := application.New(application.Options{
 		Name:        "粘贴单",
 		Description: "原始凭证粘贴单生成与打印工具",
 		Assets: application.AssetOptions{
 			// 窗口走 Wails 的进程内资产通道（不新增 TCP 监听），复用的正是
-			// 本机 HTTP 服务的同一套路由。
-			Handler: server.Handler(),
+			// 本机 HTTP 服务的同一套路由；DesktopAssetHandler 只规范化该通道
+			// 上被 Wails 伪造成 192.0.2.1:1234 的 RemoteAddr（见其注释）。
+			Handler: httpapi.DesktopAssetHandler(server.Handler()),
 		},
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: true,
@@ -96,7 +108,12 @@ func listenWithFallback(a *app.App) (*httpapi.Server, net.Listener, error) {
 	var lastErr error
 	for port := cfg.HTTP.Port; port < cfg.HTTP.Port+fallbackSpan && port <= 65535; port++ {
 		cfg.HTTP.Port = port
-		server := httpapi.New(httpapi.Options{Logger: a.Logger, Config: cfg})
+		server := httpapi.New(httpapi.Options{
+			Logger: a.Logger,
+			Config: cfg,
+			Store:  a.Store,
+			PDF:    a.PDF,
+		})
 		ln, err := server.Listen()
 		if err == nil {
 			return server, ln, nil

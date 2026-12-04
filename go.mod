@@ -4,6 +4,7 @@ go 1.26.1
 
 require (
 	github.com/ledongthuc/pdf v0.0.0-20261125152515-e8918f005efa
+	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
 	github.com/tdewolff/canvas v0.0.0-20261118111642-891200a8cf2b
 	github.com/wailsapp/wails/v3 v3.0.0
 	modernc.org/sqlite v1.64.0

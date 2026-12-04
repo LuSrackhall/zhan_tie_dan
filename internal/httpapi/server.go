@@ -1,8 +1,5 @@
 // Package httpapi 提供本机 HTTP 服务：/app 桌面页、/m 手机页与 /api 接口，
 // 桌面窗口也经 Wails 的进程内资产通道复用同一 Handler。
-//
-// 脚手架阶段只完成静态资源路由、健康检查与占位 API；slip 接口、回环限制、
-// 二维码等业务路由见 ps-httpapi 任务。
 package httpapi
 
 import (
@@ -17,30 +14,53 @@ import (
 	"time"
 
 	"github.com/LuSrackhall/zhan_tie_dan/internal/config"
+	"github.com/LuSrackhall/zhan_tie_dan/internal/netinfo"
+	"github.com/LuSrackhall/zhan_tie_dan/internal/pdfgen"
+	"github.com/LuSrackhall/zhan_tie_dan/internal/store"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/webassets"
 )
+
+// PDFRenderer 渲染粘贴单 PDF。生产装配注入 *pdfgen.Generator，测试可替换。
+type PDFRenderer interface {
+	RenderPDF(pdfgen.Slip) ([]byte, error)
+}
+
+// LANIPFunc 返回手机入口使用的局域网 IPv4。
+type LANIPFunc func() (net.IP, error)
 
 // Options 是 Server 的装配参数。
 type Options struct {
 	Logger *slog.Logger
 	Config config.Config
+	Store  *store.Store
+	PDF    PDFRenderer
+	// LANIP 为空时使用 netinfo.LANIPv4。
+	LANIP LANIPFunc
 }
 
 // Server 包装 http.Server 与监听生命周期。
 type Server struct {
 	logger *slog.Logger
 	cfg    config.Config
+	store  *store.Store
+	pdf    PDFRenderer
+	lanIP  LANIPFunc
 	http   *http.Server
 }
 
-// New 构建路由：/app/ 桌面静态页、/m/ 手机静态页、/healthz 健康检查，
-// /api/ 暂为占位。
+// New 构建路由：静态入口（/app、/m）、健康检查与 /api 业务接口。
+// 手机端需要的接口（新建、查看、下载 PDF）面向局域网开放；管理类接口
+// （列表、作废、二维码）只接受本机来源，见 loopbackOnly。
 func New(opts Options) *Server {
 	logger := opts.Logger
 	if logger == nil {
 		logger = slog.Default()
 	}
-	s := &Server{logger: logger, cfg: opts.Config}
+	lanIP := opts.LANIP
+	if lanIP == nil {
+		lanIP = netinfo.LANIPv4
+	}
+	s := &Server{logger: logger, cfg: opts.Config, store: opts.Store, pdf: opts.PDF, lanIP: lanIP}
 
 	mux := http.NewServeMux()
 	mux.Handle("GET /app/", newStaticHandler("/app/", "dist/desktop"))
@@ -49,7 +69,19 @@ func New(opts Options) *Server {
 	// 解析到站点根，所以共享包挂在 /assets/ 下。
 	mux.Handle("GET /assets/", newAssetHandler("/assets/", "dist/assets"))
 	mux.HandleFunc("GET /healthz", s.handleHealthz)
-	mux.HandleFunc("/api/", handleAPIPlaceholder)
+
+	// 手机端需要的接口，面向局域网开放。
+	mux.HandleFunc("POST /api/slips", s.handleCreateSlip)
+	mux.HandleFunc("GET /api/slips/{id}", s.handleGetSlip)
+	mux.HandleFunc("GET /api/slips/{id}/pdf", s.handleSlipPDF)
+	// 管理类接口，仅本机（桌面窗口）可访问。
+	mux.Handle("GET /api/slips", s.loopbackOnly(http.HandlerFunc(s.handleListSlips)))
+	mux.Handle("POST /api/slips/{id}/void", s.loopbackOnly(http.HandlerFunc(s.handleVoidSlip)))
+	mux.Handle("GET /api/qrcode.png", s.loopbackOnly(http.HandlerFunc(s.handleQRCode)))
+	// 其余 /api/ 路径统一返回 JSON 404，便于前端统一处理。
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+		writeError(w, http.StatusNotFound, "not_found", "接口不存在")
+	})
 	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/app/", http.StatusFound)
 	})
@@ -95,12 +127,20 @@ func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
-// handleAPIPlaceholder 在业务接口（ps-httpapi）落地前给出明确的 501 响应。
-func handleAPIPlaceholder(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusNotImplemented, map[string]string{
-		"error":  "not_implemented",
-		"detail": "API 尚未实现（ps-httpapi 任务）",
-	})
+// errorBody 是所有 API 错误的统一响应体；error 是机器可读的错误码。
+type errorBody struct {
+	Error  string `json:"error"`
+	Detail string `json:"detail,omitempty"`
+}
+
+func writeJSON(w http.ResponseWriter, status int, body any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(body)
+}
+
+func writeError(w http.ResponseWriter, status int, code, detail string) {
+	writeJSON(w, status, errorBody{Error: code, Detail: detail})
 }
 
 // newStaticHandler 将某个入口的构建产物挂到 URL 前缀下。
@@ -130,10 +170,4 @@ func mustSub(root string) fs.FS {
 		panic(fmt.Sprintf("webassets 缺少目录 %s: %v", root, err))
 	}
 	return sub
-}
-
-func writeJSON(w http.ResponseWriter, status int, body any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(body)
 }
