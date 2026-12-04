@@ -7,10 +7,15 @@ import (
 )
 
 func TestDraftNormalizeAndValidate(t *testing.T) {
-	d := Draft{Summary: "  购买打印纸  ", Handler: " 张三 ", Source: " Desktop "}
+	amount := int64(123456)
+	slipDate := time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC)
+	d := Draft{Summary: "  购买打印纸  ", Handler: " 张三 ", Source: " Desktop ", AmountCents: &amount, SlipDate: &slipDate}
 	n := d.Normalize()
 	if n.Summary != "购买打印纸" || n.Handler != "张三" || n.Source != SourceDesktop {
 		t.Fatalf("Normalize() = %+v，期望修剪空白且来源转小写", n)
+	}
+	if n.AmountCents != d.AmountCents || n.SlipDate != d.SlipDate {
+		t.Fatalf("Normalize() 丢失金额/日期：%+v", n)
 	}
 	if err := n.Validate(); err != nil {
 		t.Fatalf("Validate() = %v，期望通过", err)
@@ -18,6 +23,10 @@ func TestDraftNormalizeAndValidate(t *testing.T) {
 }
 
 func TestDraftValidateRejects(t *testing.T) {
+	neg := int64(-1)
+	tooMuch := AmountMaxCents + 1
+	tooEarly := time.Date(1899, 12, 31, 0, 0, 0, 0, time.UTC)
+	tooLate := time.Date(2101, 1, 1, 0, 0, 0, 0, time.UTC)
 	cases := []struct {
 		name string
 		d    Draft
@@ -27,6 +36,10 @@ func TestDraftValidateRejects(t *testing.T) {
 		{"空经办人", Draft{Summary: "办公用品", Handler: "\t\n", Source: SourceDesktop}, ErrHandlerRequired},
 		{"未知来源", Draft{Summary: "办公用品", Handler: "张三", Source: "web"}, ErrInvalidSource},
 		{"空来源", Draft{Summary: "办公用品", Handler: "张三"}, ErrInvalidSource},
+		{"负数金额", Draft{Summary: "办公用品", Handler: "张三", Source: SourceDesktop, AmountCents: &neg}, ErrInvalidAmount},
+		{"超额金额", Draft{Summary: "办公用品", Handler: "张三", Source: SourceDesktop, AmountCents: &tooMuch}, ErrInvalidAmount},
+		{"过早日期", Draft{Summary: "办公用品", Handler: "张三", Source: SourceDesktop, SlipDate: &tooEarly}, ErrInvalidDate},
+		{"过晚日期", Draft{Summary: "办公用品", Handler: "张三", Source: SourceDesktop, SlipDate: &tooLate}, ErrInvalidDate},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

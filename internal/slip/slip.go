@@ -35,43 +35,67 @@ var (
 	ErrInvalidSource   = errors.New("来源必须是 desktop 或 mobile")
 	ErrInvalidStatus   = errors.New("未知的粘贴单状态")
 	ErrNotActive       = errors.New("只有有效状态的粘贴单才能作废")
+	ErrInvalidAmount   = errors.New("金额不合法")
+	ErrInvalidDate     = errors.New("日期不合法")
 )
 
+// AmountMaxCents 是金额上限：10 亿元，即 10^11 分。
+const AmountMaxCents int64 = 100_000_000_000
+
 // Slip 是一张已持久化的粘贴单。VoidedAt 仅在作废后非空。
+// AmountCents 为 nil 表示未填金额（旧数据或旧客户端建的单一律如此）；
+// SlipDate 为 nil 表示未填日期，存储格式为 YYYY-MM-DD，读出时为零时 UTC。
 type Slip struct {
-	ID        string
-	Summary   string
-	Handler   string
-	Source    Source
-	Status    Status
-	CreatedAt time.Time
-	UpdatedAt time.Time
-	VoidedAt  *time.Time
+	ID          string
+	Summary     string
+	Handler     string
+	Source      Source
+	Status      Status
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+	VoidedAt    *time.Time
+	AmountCents *int64
+	SlipDate    *time.Time
 }
 
 // Draft 是新建粘贴单的输入；ID 与时间戳由 store 分配。
+// AmountCents 为 nil 允许建单（兼容旧客户端）；SlipDate 为 nil 时
+// store 缺省取服务器当天。
 type Draft struct {
-	Summary string
-	Handler string
-	Source  Source
+	Summary     string
+	Handler     string
+	Source      Source
+	AmountCents *int64
+	SlipDate    *time.Time
 }
 
 // Normalize 去除必填文本的首尾空白，并把来源规范为小写。
 func (d Draft) Normalize() Draft {
 	return Draft{
-		Summary: strings.TrimSpace(d.Summary),
-		Handler: strings.TrimSpace(d.Handler),
-		Source:  Source(strings.ToLower(strings.TrimSpace(string(d.Source)))),
+		Summary:     strings.TrimSpace(d.Summary),
+		Handler:     strings.TrimSpace(d.Handler),
+		Source:      Source(strings.ToLower(strings.TrimSpace(string(d.Source)))),
+		AmountCents: d.AmountCents,
+		SlipDate:    d.SlipDate,
 	}
 }
 
-// Validate 校验必填项与来源取值。先用 Normalize 处理输入。
+// Validate 校验必填项、来源取值与金额/日期范围。先用 Normalize 处理输入。
+// 金额与日期都可省略（nil）：金额留空兼容旧客户端，日期由 store 补当天。
 func (d Draft) Validate() error {
 	if d.Summary == "" {
 		return ErrSummaryRequired
 	}
 	if d.Handler == "" {
 		return ErrHandlerRequired
+	}
+	if d.AmountCents != nil && (*d.AmountCents < 0 || *d.AmountCents > AmountMaxCents) {
+		return fmt.Errorf("%w：%d 分（允许 0–%d 分）", ErrInvalidAmount, *d.AmountCents, AmountMaxCents)
+	}
+	if d.SlipDate != nil {
+		if y := d.SlipDate.Year(); y < 1900 || y > 2100 {
+			return fmt.Errorf("%w：年份 %d 超出 1900–2100", ErrInvalidDate, y)
+		}
 	}
 	switch d.Source {
 	case SourceDesktop, SourceMobile:

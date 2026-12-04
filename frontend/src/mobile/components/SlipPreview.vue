@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { slipPdfDownloadUrl, type SlipRecord } from "../api";
 import { canvasToPngBlob, downloadBlob, renderFirstPage } from "../pdf";
+import { formatCents } from "../../money";
 
 const props = defineProps<{ slip: SlipRecord }>();
 
@@ -17,6 +18,9 @@ const exportError = ref("");
 
 const pdfUrl = computed(() => slipPdfDownloadUrl(props.slip));
 const createdText = computed(() => formatTime(props.slip.created_at));
+const amountText = computed(() =>
+  props.slip.amount_cents === undefined ? "" : `¥${formatCents(props.slip.amount_cents)}`,
+);
 
 function formatTime(iso: string): string {
   const date = new Date(iso);
@@ -87,6 +91,8 @@ function printSlip(): void {
     <div class="preview-meta screen-only">
       <span class="slip-id">{{ slip.id }}</span>
       <span>{{ createdText }}</span>
+      <span v-if="slip.amount_cents !== undefined">金额 {{ amountText }}（{{ slip.amount_upper }}）</span>
+      <span v-if="slip.slip_date">日期 {{ slip.slip_date }}</span>
       <span>已提交</span>
     </div>
 

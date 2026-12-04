@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { ApiError, fetchSlipPDF, printSlip, saveSlip, type Slip } from "../api";
-import { formatTime } from "../format";
+import { amountDisplay, formatTime } from "../format";
 import { loadPdf, type PdfDocument } from "../pdfjs";
 
 const props = defineProps<{ slip: Slip }>();
@@ -170,7 +170,11 @@ onBeforeUnmount(() => {
           <span v-if="slip.status === 'voided'" class="status-badge voided preview-status">已作废</span>
         </h2>
         <p class="panel-sub">
-          {{ formatTime(slip.created_at) }} · 经办人：{{ slip.handler }}
+          {{ formatTime(slip.created_at) }} · 经办人：{{ slip.handler }}<template
+            v-if="slip.amount_cents !== undefined"
+          >
+            · 金额：{{ amountDisplay(slip.amount_cents) }}（{{ slip.amount_upper }}）</template
+          ><template v-if="slip.slip_date"> · 日期：{{ slip.slip_date }}</template>
         </p>
       </div>
       <div class="preview-actions">

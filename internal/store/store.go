@@ -96,6 +96,11 @@ var migrations = [][]string{
 			seq INTEGER NOT NULL
 		)`,
 	},
+	{
+		// v2：金额与日期为可选字段；旧行升级后保持 NULL（未填）。
+		`ALTER TABLE slips ADD COLUMN amount_cents INTEGER`,
+		`ALTER TABLE slips ADD COLUMN slip_date TEXT`,
+	},
 }
 
 // migrate 应用尚未执行的迁移；重复打开同一库不会重复建表。

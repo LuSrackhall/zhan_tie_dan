@@ -7,16 +7,23 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"time"
 
 	"github.com/tdewolff/canvas"
 	"github.com/tdewolff/canvas/renderers/pdf"
+
+	"github.com/LuSrackhall/zhan_tie_dan/internal/rmb"
 )
 
-// Slip 是一张粘贴单上由工具打印的内容。
-// v1 只印两处：摘要进「费用名称」格，经办人进「报销人」格，其余留空手写。
+// Slip 是一张粘贴单上由工具打印的内容：摘要进「费用名称」格，经办人进
+// 「报销人」格，金额（小写）进右侧「金额」格，大写进底部「合计人民币
+// （大写）」格，日期进头部「年 月 日」处。AmountCents 与 Date 为 nil 时
+// 对应位置留空（旧数据/旧客户端），其余栏目留空手写。
 type Slip struct {
-	Summary string // 事项摘要
-	Handler string // 经办人
+	Summary     string     // 事项摘要
+	Handler     string     // 经办人
+	AmountCents *int64     // 金额（分）；nil 表示未填
+	Date        *time.Time // 日期；nil 表示未填
 }
 
 // Options 控制字体解析。
@@ -49,9 +56,18 @@ func New(opts Options) (*Generator, error) {
 func (g *Generator) FontSpec() FontSpec { return g.spec }
 
 // MissingGlyphs 返回 slip 的文本与版式固定文字中，当前字体缺字的字符。
+// 探测串覆盖：版式固定文字、摘要、经办人、大写金额字符集，以及本次实际
+// 要绘制的金额/大写/日期文本，保证缺字日志对新增栏目仍然有效。
 func (g *Generator) MissingGlyphs(slip Slip) []rune {
+	text := cjkProbe + slip.Summary + slip.Handler + rmbGlyphProbe
+	if slip.AmountCents != nil {
+		text += formatAmount(*slip.AmountCents) + rmb.Upper(*slip.AmountCents)
+	}
+	if slip.Date != nil {
+		text += formatDate(*slip.Date)
+	}
 	face := g.family.Face(typedFontPt)
-	return MissingGlyphs(face, cjkProbe+slip.Summary+slip.Handler)
+	return MissingGlyphs(face, text)
 }
 
 // RenderPDF 渲染一张单页 A4 横版粘贴单 PDF。

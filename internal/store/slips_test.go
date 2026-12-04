@@ -117,6 +117,122 @@ func TestCreateSlipValidation(t *testing.T) {
 	}
 }
 
+// TestCreateSlipWithAmountAndDate 覆盖金额与日期的落库/回读：
+// 金额以分存储，日期只保留年月日（输入里的时分秒被截断）。
+func TestCreateSlipWithAmountAndDate(t *testing.T) {
+	s := newTestStore(t)
+	setClock(s, testClock)
+	ctx := context.Background()
+
+	amount := int64(123456) // 1234.56 元
+	slipDate := time.Date(2026, 12, 3, 15, 4, 5, 0, time.Local)
+	sl, err := s.CreateSlip(ctx, slip.Draft{
+		Summary:     "办公用品",
+		Handler:     "张三",
+		Source:      slip.SourceDesktop,
+		AmountCents: &amount,
+		SlipDate:    &slipDate,
+	})
+	if err != nil {
+		t.Fatalf("CreateSlip: %v", err)
+	}
+	if sl.AmountCents == nil || *sl.AmountCents != amount {
+		t.Fatalf("AmountCents = %v，期望 %d", sl.AmountCents, amount)
+	}
+	if sl.SlipDate == nil || sl.SlipDate.Format("2006-01-02") != "2026-12-03" {
+		t.Fatalf("SlipDate = %v，期望 2026-12-03（仅日期）", sl.SlipDate)
+	}
+
+	got, err := s.GetSlip(ctx, sl.ID)
+	if err != nil {
+		t.Fatalf("GetSlip: %v", err)
+	}
+	if got.AmountCents == nil || *got.AmountCents != amount {
+		t.Fatalf("回读 AmountCents = %v，期望 %d", got.AmountCents, amount)
+	}
+	if got.SlipDate == nil || got.SlipDate.Format("2006-01-02") != "2026-12-03" {
+		t.Fatalf("回读 SlipDate = %v，期望 2026-12-03", got.SlipDate)
+	}
+	if got.SlipDate.Location() != time.UTC || got.SlipDate.Hour() != 0 {
+		t.Fatalf("回读 SlipDate 应为 UTC 零时，实际 %v", got.SlipDate)
+	}
+
+	listed, err := s.ListSlips(ctx, "")
+	if err != nil || len(listed) != 1 {
+		t.Fatalf("ListSlips = %v, %v", listed, err)
+	}
+	if listed[0].AmountCents == nil || *listed[0].AmountCents != amount {
+		t.Fatalf("列表 AmountCents = %v，期望 %d", listed[0].AmountCents, amount)
+	}
+}
+
+// TestCreateSlipDefaults 覆盖缺省行为：日期取服务器当天，金额保持 NULL。
+func TestCreateSlipDefaults(t *testing.T) {
+	s := newTestStore(t)
+	setClock(s, testClock)
+	ctx := context.Background()
+
+	sl, err := s.CreateSlip(ctx, mustDraft(t, "缺省字段"))
+	if err != nil {
+		t.Fatalf("CreateSlip: %v", err)
+	}
+	if sl.SlipDate == nil || sl.SlipDate.Format("2006-01-02") != testClock.Format("2006-01-02") {
+		t.Fatalf("缺省 SlipDate = %v，期望服务器当天 %s", sl.SlipDate, testClock.Format("2006-01-02"))
+	}
+	if sl.AmountCents != nil {
+		t.Fatalf("缺省 AmountCents = %v，期望 nil（NULL）", *sl.AmountCents)
+	}
+
+	got, err := s.GetSlip(ctx, sl.ID)
+	if err != nil {
+		t.Fatalf("GetSlip: %v", err)
+	}
+	if got.SlipDate == nil || got.SlipDate.Format("2006-01-02") != testClock.Format("2006-01-02") {
+		t.Fatalf("回读缺省 SlipDate = %v", got.SlipDate)
+	}
+	if got.AmountCents != nil {
+		t.Fatalf("回读缺省 AmountCents = %v，期望 nil", *got.AmountCents)
+	}
+}
+
+// TestCreateSlipAmountDateValidation 覆盖金额范围与日期年份范围的校验，
+// 校验失败的草稿不得落库。
+func TestCreateSlipAmountDateValidation(t *testing.T) {
+	s := newTestStore(t)
+	setClock(s, testClock)
+	ctx := context.Background()
+
+	neg := int64(-1)
+	tooMuch := slip.AmountMaxCents + 1
+	tooEarly := time.Date(1899, 12, 31, 0, 0, 0, 0, time.UTC)
+	tooLate := time.Date(2101, 1, 1, 0, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name string
+		d    slip.Draft
+		want error
+	}{
+		{"负数金额", slip.Draft{Summary: "a", Handler: "b", Source: slip.SourceDesktop, AmountCents: &neg}, slip.ErrInvalidAmount},
+		{"超额金额", slip.Draft{Summary: "a", Handler: "b", Source: slip.SourceDesktop, AmountCents: &tooMuch}, slip.ErrInvalidAmount},
+		{"过早日期", slip.Draft{Summary: "a", Handler: "b", Source: slip.SourceDesktop, SlipDate: &tooEarly}, slip.ErrInvalidDate},
+		{"过晚日期", slip.Draft{Summary: "a", Handler: "b", Source: slip.SourceDesktop, SlipDate: &tooLate}, slip.ErrInvalidDate},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := s.CreateSlip(ctx, tc.d); !errorIs(err, tc.want) {
+				t.Fatalf("CreateSlip = %v，期望 errors.Is %v", err, tc.want)
+			}
+		})
+	}
+
+	all, err := s.ListSlips(ctx, "")
+	if err != nil {
+		t.Fatalf("ListSlips: %v", err)
+	}
+	if len(all) != 0 {
+		t.Fatalf("校验失败不应落库，实际 %d 张", len(all))
+	}
+}
+
 func TestGetSlipNotFound(t *testing.T) {
 	s := newTestStore(t)
 	_, err := s.GetSlip(context.Background(), "PS-19990101-0001")

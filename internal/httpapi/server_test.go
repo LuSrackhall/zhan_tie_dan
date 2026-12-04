@@ -106,6 +106,13 @@ func newAdminPost(target, remote string) *http.Request {
 func (e *testEnv) createSlip(summary, handler, source, remote string) slipJSON {
 	e.t.Helper()
 	body := fmt.Sprintf(`{"summary":%q,"handler":%q,"source":%q}`, summary, handler, source)
+	return e.createSlipBody(body, remote)
+}
+
+// createSlipBody 以原始 JSON 建单并返回解析后的粘贴单，供携带
+// 金额/日期等可选字段的用例使用。
+func (e *testEnv) createSlipBody(body, remote string) slipJSON {
+	e.t.Helper()
 	req := newRequest(http.MethodPost, "/api/slips", body, remote)
 	req.Header.Set("Content-Type", "application/json")
 	rec := e.do(req)

@@ -152,6 +152,13 @@
   gap: 22px;
 }
 
+/* 金额与日期并排一行。 */
+.field-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 22px;
+}
+
 .field {
   display: flex;
   flex-direction: column;
@@ -276,7 +283,7 @@
 }
 
 .col-summary {
-  width: 42%;
+  width: 30%;
 }
 
 .cell-summary {
@@ -284,6 +291,29 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   max-width: 0; /* 配合 width 让省略号生效 */
+}
+
+/* 列表金额列：小写 + 大写两行；未填金额显示占位破折号。 */
+.cell-amount {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.amount-lower {
+  font-variant-numeric: tabular-nums;
+}
+
+.amount-upper {
+  font-size: 0.74rem;
+  color: var(--ink-muted);
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cell-empty {
+  color: var(--ink-muted);
 }
 
 .mono {

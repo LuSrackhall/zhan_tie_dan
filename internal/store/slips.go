@@ -11,17 +11,27 @@ import (
 )
 
 // slipColumns 是读取 slip 的固定列序，与 scanSlip 对应。
-const slipColumns = `id, summary, handler, source, status, created_at, updated_at, voided_at`
+const slipColumns = `id, summary, handler, source, status, created_at, updated_at, voided_at, amount_cents, slip_date`
+
+// dateLayout 是 slip_date 列的存储格式（仅年月日，无时区）。
+const dateLayout = "2006-01-02"
 
 // CreateSlip 校验草稿、在同一事务内分配当日序号 ID 并落库。
 // 校验失败返回 slip 包的哨兵错误，不触碰数据库。
+// 草稿未填日期时缺省取服务器当天；未填金额时落库为 NULL（兼容旧数据）。
 func (s *Store) CreateSlip(ctx context.Context, d slip.Draft) (slip.Slip, error) {
+	now := s.now()
 	d = d.Normalize()
+	if d.SlipDate == nil {
+		today := dateOnly(now)
+		d.SlipDate = &today
+	}
 	if err := d.Validate(); err != nil {
 		return slip.Slip{}, err
 	}
 
-	now := s.now()
+	// 日期只保留年月日；统一以 UTC 零时表示，读写路径一致。
+	slipDate := dateOnly(*d.SlipDate)
 	day := now.Format("20060102")
 
 	tx, err := s.db.BeginTx(ctx, nil) // _txlock=immediate：事务开始即持写锁
@@ -38,19 +48,26 @@ func (s *Store) CreateSlip(ctx context.Context, d slip.Draft) (slip.Slip, error)
 		return slip.Slip{}, fmt.Errorf("分配当日序号：%w", err)
 	}
 
+	var amountArg any // NULL 表示未填
+	if d.AmountCents != nil {
+		amountArg = *d.AmountCents
+	}
 	sl := slip.Slip{
-		ID:        slip.FormatID(now, int(seq)),
-		Summary:   d.Summary,
-		Handler:   d.Handler,
-		Source:    d.Source,
-		Status:    slip.StatusActive,
-		CreatedAt: now,
-		UpdatedAt: now,
+		ID:          slip.FormatID(now, int(seq)),
+		Summary:     d.Summary,
+		Handler:     d.Handler,
+		Source:      d.Source,
+		Status:      slip.StatusActive,
+		CreatedAt:   now,
+		UpdatedAt:   now,
+		AmountCents: d.AmountCents,
+		SlipDate:    &slipDate,
 	}
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO slips(`+slipColumns+`) VALUES(?, ?, ?, ?, ?, ?, ?, NULL)`,
+		`INSERT INTO slips(`+slipColumns+`) VALUES(?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
 		sl.ID, sl.Summary, sl.Handler, string(sl.Source), string(sl.Status),
-		toMillis(sl.CreatedAt), toMillis(sl.UpdatedAt)); err != nil {
+		toMillis(sl.CreatedAt), toMillis(sl.UpdatedAt),
+		amountArg, slipDate.Format(dateLayout)); err != nil {
 		return slip.Slip{}, fmt.Errorf("写入粘贴单：%w", err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -151,9 +168,11 @@ func scanSlip(row rowScanner, id string) (slip.Slip, error) {
 		createdMs      int64
 		updatedMs      int64
 		voidedMs       sql.NullInt64
+		amountCents    sql.NullInt64
+		slipDateText   sql.NullString
 	)
 	if err := row.Scan(&sl.ID, &sl.Summary, &sl.Handler, &source, &status,
-		&createdMs, &updatedMs, &voidedMs); err != nil {
+		&createdMs, &updatedMs, &voidedMs, &amountCents, &slipDateText); err != nil {
 		if errors.Is(err, sql.ErrNoRows) && id != "" {
 			return slip.Slip{}, fmt.Errorf("%w：%s", ErrNotFound, id)
 		}
@@ -167,7 +186,24 @@ func scanSlip(row rowScanner, id string) (slip.Slip, error) {
 		voidedAt := fromMillis(voidedMs.Int64)
 		sl.VoidedAt = &voidedAt
 	}
+	if amountCents.Valid {
+		amount := amountCents.Int64
+		sl.AmountCents = &amount
+	}
+	if slipDateText.Valid {
+		slipDate, err := time.Parse(dateLayout, slipDateText.String)
+		if err != nil {
+			return slip.Slip{}, fmt.Errorf("读取粘贴单日期 %q：%w", slipDateText.String, err)
+		}
+		sl.SlipDate = &slipDate
+	}
 	return sl, nil
+}
+
+// dateOnly 把时间截断到当天零时（UTC 表示，仅供日期字段使用。
+// 需要让零时落在服务器本地日历日上，因此先取本地年月日再组装）。
+func dateOnly(t time.Time) time.Time {
+	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
 }
 
 // toMillis/fromMillis 以 Unix 毫秒（UTC）作为数据库时间表示，

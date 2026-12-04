@@ -2,6 +2,7 @@
 import { computed, ref } from "vue";
 import { ApiError, createSlip, type Slip } from "../api";
 import { handlerCapacityHint, summaryCapacityHint } from "../format";
+import { AMOUNT_MAX_CENTS, formatCents, parseYuanInput, todayISO, upperYuan } from "../../money";
 
 const emit = defineEmits<{
   (e: "created", slip: Slip): void;
@@ -15,18 +16,27 @@ const HANDLER_MAX = 20;
 
 const summary = ref("");
 const handler = ref("");
+const amountInput = ref("");
+const slipDate = ref(todayISO());
 const submitting = ref(false);
-const fieldErrors = ref({ summary: "", handler: "" });
+const fieldErrors = ref({ summary: "", handler: "", amount: "", date: "" });
 const submitError = ref("");
 
 const summaryLength = computed(() => [...summary.value].length);
 const handlerLength = computed(() => [...handler.value].length);
 const summaryHint = computed(() => summaryCapacityHint(summary.value.trim()));
 const handlerHint = computed(() => handlerCapacityHint(handler.value.trim()));
+// 金额（分）：非法或超出 (0, 10 亿元] 时为 null；大写预览取自本地实现，
+// 服务端结果权威（建单响应里的 amount_upper）。
+const amountCents = computed(() => parseYuanInput(amountInput.value));
+const amountUpperPreview = computed(() => {
+  const cents = amountCents.value;
+  return cents === null ? "" : upperYuan(cents);
+});
 const canSubmit = computed(() => !submitting.value);
 
 function validate(): boolean {
-  const errors = { summary: "", handler: "" };
+  const errors = { summary: "", handler: "", amount: "", date: "" };
   const summaryText = summary.value.trim();
   const handlerText = handler.value.trim();
 
@@ -40,9 +50,17 @@ function validate(): boolean {
   } else if ([...handlerText].length > HANDLER_MAX) {
     errors.handler = `经办人过长：最多 ${HANDLER_MAX} 字（当前 ${[...handlerText].length} 字）`;
   }
+  if (amountInput.value.trim() === "") {
+    errors.amount = "请填写金额";
+  } else if (amountCents.value === null) {
+    errors.amount = `金额需为大于 0、最多两位小数的数字（上限 ${formatCents(AMOUNT_MAX_CENTS)} 元）`;
+  }
+  if (slipDate.value === "") {
+    errors.date = "请选择日期";
+  }
 
   fieldErrors.value = errors;
-  return errors.summary === "" && errors.handler === "";
+  return errors.summary === "" && errors.handler === "" && errors.amount === "" && errors.date === "";
 }
 
 async function submit(): Promise<void> {
@@ -50,11 +68,17 @@ async function submit(): Promise<void> {
   if (!validate()) {
     return;
   }
+  const cents = amountCents.value;
+  if (cents === null) {
+    return; // validate 已拦截，仅用于类型收窄
+  }
   submitting.value = true;
   try {
     const slip = await createSlip({
       summary: summary.value.trim(),
       handler: handler.value.trim(),
+      amount_cents: cents,
+      slip_date: slipDate.value,
     });
     emit("created", slip);
   } catch (err) {
@@ -69,7 +93,7 @@ async function submit(): Promise<void> {
   <section class="panel form-panel">
     <header class="panel-head">
       <h2>新建粘贴单</h2>
-      <p class="panel-sub">摘要与经办人将打印在粘贴单上；其余栏目留空手写。</p>
+      <p class="panel-sub">摘要、经办人、金额与日期将打印在粘贴单上；其余栏目留空手写。</p>
     </header>
 
     <form class="slip-form" @submit.prevent="submit">
@@ -90,6 +114,33 @@ async function submit(): Promise<void> {
         <span v-else-if="summaryHint !== ''" class="field-warn">{{ summaryHint }}</span>
         <span v-else class="field-tip">将打印在右侧「费用名称」格，支持换行。</span>
       </label>
+
+      <div class="field-row">
+        <label class="field">
+          <span class="field-label">
+            金额（元） <em class="required">*</em>
+          </span>
+          <input
+            v-model="amountInput"
+            type="text"
+            inputmode="decimal"
+            placeholder="例如：1234.56"
+            :disabled="submitting"
+          />
+          <span v-if="fieldErrors.amount !== ''" class="field-error">{{ fieldErrors.amount }}</span>
+          <span v-else-if="amountUpperPreview !== ''" class="field-tip">大写：{{ amountUpperPreview }}</span>
+          <span v-else class="field-tip">最多两位小数；打印在右侧「金额」格与底部大写栏。</span>
+        </label>
+
+        <label class="field">
+          <span class="field-label">
+            日期 <em class="required">*</em>
+          </span>
+          <input v-model="slipDate" type="date" :disabled="submitting" />
+          <span v-if="fieldErrors.date !== ''" class="field-error">{{ fieldErrors.date }}</span>
+          <span v-else class="field-tip">打印在头部「年 月 日」处。</span>
+        </label>
+      </div>
 
       <label class="field">
         <span class="field-label">
