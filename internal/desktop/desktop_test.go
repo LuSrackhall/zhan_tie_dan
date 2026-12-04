@@ -198,7 +198,7 @@ func TestCleanupStalePrintTempsBoundary(t *testing.T) {
 		t.Fatalf("恰好 7 天的条目应保留：%v", err)
 	}
 	if _, err := os.Stat(justOver); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("超过 7 分钟的条目应删除，stat err = %v", err)
+		t.Fatalf("超过 7 天的条目应删除，stat err = %v", err)
 	}
 }
 

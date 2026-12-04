@@ -1,10 +1,13 @@
 // 桌面预览的 pdf.js 装配：与手机端共用同一个 npm 包（pdfjs-dist），
-// 由 Vite 打包进产物、worker 以 ?url 形式随构建输出——不访问 CDN，
-// 保持离线单二进制。版本随 package.json 统一升级。
+// 由 Vite 打包进产物，worker 经 worker 管线单独打包（见 ../pdfjs-worker.ts）
+// ——不访问 CDN，保持离线单二进制。版本随 package.json 统一升级。
+// 垫片先于 pdfjs-dist 求值（静态导入按声明顺序求值），兜底旧 WebKit 缺失的
+// Promise.withResolvers。
+import "../polyfills";
 import { GlobalWorkerOptions, getDocument, type PDFDocumentProxy } from "pdfjs-dist";
-import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+import { createPdfJsWorker } from "../pdfjs-worker";
 
-GlobalWorkerOptions.workerSrc = workerUrl;
+GlobalWorkerOptions.workerPort = createPdfJsWorker();
 
 /** 预览组件使用的最小文档面（PDFDocumentProxy 的子集，直接复用官方类型）。 */
 export type PdfDocument = PDFDocumentProxy;

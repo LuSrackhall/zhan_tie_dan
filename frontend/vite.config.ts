@@ -23,7 +23,12 @@ export default defineConfig({
     // 清理交给 scripts/clean-dist.mjs：入库的 dist/.keep 必须保留，
     // 否则干净 clone 下 go:embed 会编译失败。
     emptyOutDir: false,
-    target: "es2022",
+    // 语法基线对齐文档承诺的 macOS 12+（WKWebView 随系统 Safari，最低 Safari 15）
+    // 与 Windows WebView2 旧装机（Chrome 98）：pdfjs-dist 6.x 产物含 ES2022
+    // class static block（Safari 16.4+ 语法），不降级会让旧 WebKit 上 /app
+    // 整页白屏。Promise.withResolvers 属运行时 API，无法靠语法降级，由
+    // src/polyfills.ts 垫片覆盖。
+    target: ["safari15", "chrome98"],
     sourcemap: false,
     rollupOptions: {
       input: {
@@ -31,5 +36,10 @@ export default defineConfig({
         mobile: fileURLToPath(new URL("./mobile/index.html", import.meta.url)),
       },
     },
+  },
+  worker: {
+    // pdf.js 以模块 worker 形式使用 worker（其内部 new Worker(..., {type:"module"})），
+    // 这里保持一致，让 worker 产物与主包共享同一语法基线（build.target）。
+    format: "es",
   },
 });

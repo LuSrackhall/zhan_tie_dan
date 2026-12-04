@@ -3,10 +3,11 @@
  * 按 A4 横向 300 DPI 渲染一次，屏幕预览只是把它缩小显示，因此
  * 「预览所见 = 导出图片 = 打印输出」由同一份位图保证。
  */
+import "../polyfills";
 import { GlobalWorkerOptions, getDocument } from "pdfjs-dist";
-import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+import { createPdfJsWorker } from "../pdfjs-worker";
 
-GlobalWorkerOptions.workerSrc = workerUrl;
+GlobalWorkerOptions.workerPort = createPdfJsWorker();
 
 /** A4 横向（297mm × 210mm）在 300 DPI 下的像素宽度：297 / 25.4 × 300 ≈ 3508。 */
 export const A4_LANDSCAPE_WIDTH_PX = 3508;
