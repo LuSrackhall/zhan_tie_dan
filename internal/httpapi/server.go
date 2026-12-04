@@ -1,0 +1,196 @@
+// Package httpapi 提供本机 HTTP 服务：/app 桌面页、/m 手机页与 /api 接口，
+// 桌面窗口也经 Wails 的进程内资产通道复用同一 Handler。
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"net"
+	"net/http"
+	"time"
+
+	"github.com/LuSrackhall/zhan_tie_dan/internal/config"
+	"github.com/LuSrackhall/zhan_tie_dan/internal/netinfo"
+	"github.com/LuSrackhall/zhan_tie_dan/internal/pdfgen"
+	"github.com/LuSrackhall/zhan_tie_dan/internal/store"
+	"github.com/LuSrackhall/zhan_tie_dan/internal/webassets"
+)
+
+// PDFRenderer 渲染粘贴单 PDF。生产装配注入 *pdfgen.Generator，测试可替换。
+type PDFRenderer interface {
+	RenderPDF(pdfgen.Slip) ([]byte, error)
+}
+
+// LANIPFunc 返回手机入口使用的局域网 IPv4。
+type LANIPFunc func() (net.IP, error)
+
+// LANIPsFunc 返回全部局域网 IPv4 候选（按推荐优先级排序）。
+type LANIPsFunc func() ([]net.IP, error)
+
+// Options 是 Server 的装配参数。
+type Options struct {
+	Logger *slog.Logger
+	Config config.Config
+	Store  *store.Store
+	PDF    PDFRenderer
+	// Desktop 提供打印/另存的原生动作；nil 时相应端点返回 503。
+	Desktop DesktopActions
+	// LANIP 为空时使用 netinfo.LANIPv4。
+	LANIP LANIPFunc
+	// LANIPs 为空时使用 netinfo.LANIPv4s；用于向桌面页展示多网卡候选地址。
+	LANIPs LANIPsFunc
+}
+
+// Server 包装 http.Server 与监听生命周期。
+type Server struct {
+	logger  *slog.Logger
+	cfg     config.Config
+	store   *store.Store
+	pdf     PDFRenderer
+	desktop DesktopActions
+	lanIP   LANIPFunc
+	lanIPs  LANIPsFunc
+	http    *http.Server
+}
+
+// New 构建路由：静态入口（/app、/m）、健康检查与 /api 业务接口。
+// 手机端需要的接口（新建、查看、下载 PDF）面向局域网开放；管理类接口
+// （列表、作废、二维码）只接受本机来源，见 adminOnly。
+func New(opts Options) *Server {
+	logger := opts.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	lanIP := opts.LANIP
+	if lanIP == nil {
+		lanIP = netinfo.LANIPv4
+	}
+	lanIPs := opts.LANIPs
+	if lanIPs == nil {
+		lanIPs = netinfo.LANIPv4s
+	}
+	s := &Server{logger: logger, cfg: opts.Config, store: opts.Store, pdf: opts.PDF, desktop: opts.Desktop, lanIP: lanIP, lanIPs: lanIPs}
+
+	mux := http.NewServeMux()
+	mux.Handle("GET /app/", newStaticHandler("/app/", "dist/desktop"))
+	mux.Handle("GET /m/", newStaticHandler("/m/", "dist/mobile"))
+	// 两个入口共用 Vite 输出的 assets/ 包；入口页里的 ../assets/ 相对引用
+	// 解析到站点根，所以共享包挂在 /assets/ 下。
+	mux.Handle("GET /assets/", newAssetHandler("/assets/", "dist/assets"))
+	// Vite public/ 原样复制的第三方浏览器库（pdf.js）；桌面预览页以
+	// /vendor/pdfjs/... 的绝对路径引用，dev 模式由 Vite 直接提供。
+	mux.Handle("GET /vendor/", newAssetHandler("/vendor/", "dist/vendor"))
+	mux.HandleFunc("GET /healthz", s.handleHealthz)
+
+	// 手机端需要的接口，面向局域网开放。
+	mux.HandleFunc("POST /api/slips", s.handleCreateSlip)
+	mux.HandleFunc("GET /api/slips/{id}", s.handleGetSlip)
+	mux.HandleFunc("GET /api/slips/{id}/pdf", s.handleSlipPDF)
+	// 管理类接口，仅本机（桌面窗口）可访问。
+	mux.Handle("GET /api/slips", s.adminOnly(http.HandlerFunc(s.handleListSlips)))
+	mux.Handle("POST /api/slips/{id}/void", s.adminOnly(http.HandlerFunc(s.handleVoidSlip)))
+	mux.Handle("POST /api/slips/{id}/print", s.adminOnly(http.HandlerFunc(s.handlePrintSlip)))
+	mux.Handle("POST /api/slips/{id}/save", s.adminOnly(http.HandlerFunc(s.handleSaveSlip)))
+	mux.Handle("GET /api/qrcode.png", s.adminOnly(http.HandlerFunc(s.handleQRCode)))
+	// 其余 /api/ 路径统一返回 JSON 404，便于前端统一处理。
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+		writeError(w, http.StatusNotFound, "not_found", "接口不存在")
+	})
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/app/", http.StatusFound)
+	})
+
+	s.http = &http.Server{
+		Handler:           mux,
+		ReadHeaderTimeout: 10 * time.Second,
+		// 服务对局域网开放，慢速/挂起连接不能无限占用资源。取值宽松：
+		// PDF 渲染为毫秒级，正常请求远达不到这些上限。
+		ReadTimeout:  30 * time.Second,
+		WriteTimeout: 120 * time.Second,
+		IdleTimeout:  180 * time.Second,
+	}
+	return s
+}
+
+// Handler 返回服务的根 Handler，供 TCP 监听与 Wails 资产通道共用。
+func (s *Server) Handler() http.Handler {
+	return s.http.Handler
+}
+
+// Listen 在 0.0.0.0:<port> 上监听（局域网手机需要）。
+func (s *Server) Listen() (net.Listener, error) {
+	return net.Listen("tcp", fmt.Sprintf("0.0.0.0:%d", s.cfg.HTTP.Port))
+}
+
+// Serve 启动服务，ctx 取消后优雅关闭。
+func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
+	go func() {
+		<-ctx.Done()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = s.http.Shutdown(shutdownCtx)
+	}()
+
+	if err := s.http.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}
+
+// Shutdown 优雅关闭服务。
+func (s *Server) Shutdown(ctx context.Context) error {
+	return s.http.Shutdown(ctx)
+}
+
+func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// errorBody 是所有 API 错误的统一响应体；error 是机器可读的错误码。
+type errorBody struct {
+	Error  string `json:"error"`
+	Detail string `json:"detail,omitempty"`
+}
+
+func writeJSON(w http.ResponseWriter, status int, body any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(body)
+}
+
+func writeError(w http.ResponseWriter, status int, code, detail string) {
+	writeJSON(w, status, errorBody{Error: code, Detail: detail})
+}
+
+// newStaticHandler 将某个入口的构建产物挂到 URL 前缀下。
+// prefix 例如 /app/，root 是 embed FS 内的目录（dist/desktop 或 dist/mobile）。
+func newStaticHandler(prefix, root string) http.Handler {
+	sub := mustSub(root)
+	fileServer := http.FileServerFS(sub)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := fs.Stat(sub, "index.html"); err != nil {
+			http.Error(w, "前端产物缺失：请先在 frontend/ 运行 npm run build（或用 scripts/dev.sh）", http.StatusServiceUnavailable)
+			return
+		}
+		http.StripPrefix(prefix, fileServer).ServeHTTP(w, r)
+	})
+}
+
+// newAssetHandler 挂载两个入口共享的 Vite assets/ 产物。
+func newAssetHandler(prefix, root string) http.Handler {
+	return http.StripPrefix(prefix, http.FileServerFS(mustSub(root)))
+}
+
+// mustSub 返回 embed FS 的子树；dist 结构由 //go:embed all:dist 固定在
+// 二进制内，失败只可能是代码里的路径拼写错误。
+func mustSub(root string) fs.FS {
+	sub, err := fs.Sub(webassets.Dist, root)
+	if err != nil {
+		panic(fmt.Sprintf("webassets 缺少目录 %s: %v", root, err))
+	}
+	return sub
+}
