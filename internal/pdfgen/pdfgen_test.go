@@ -200,6 +200,63 @@ func TestSummaryWrappingStaysInsideCell(t *testing.T) {
 	}
 }
 
+// TestHandlerOverflowIsClipped 覆盖报销人格经办人的单行超宽路径：
+// clipLines 的早退分支曾在单行输入上原样返回，超宽姓名既不截断也不加
+// 省略号，按原宽居中绘制并溢出相邻格。
+func TestHandlerOverflowIsClipped(t *testing.T) {
+	g := testGenerator(t)
+	lay := DefaultLayout()
+	handler := lay.BottomCells[BottomHandler]
+	innerW := handler.W - 2*2.0
+	face := g.family.Face(typedFontPt)
+
+	long := strings.Repeat("王", 20)
+	if w := face.TextWidth(long); w <= innerW {
+		t.Fatalf("probe handler width %.1fmm does not overflow inner width %.1fmm", w, innerW)
+	}
+
+	// 单行超宽也走裁剪分支：末字符为省略号，绘制宽度不超过 innerW。
+	clipped := clipLines(face, []string{long}, 1, innerW)
+	if len(clipped) != 1 {
+		t.Fatalf("clipLines returned %d lines, want 1", len(clipped))
+	}
+	got := strings.TrimSpace(clipped[0])
+	if !strings.HasSuffix(got, "…") {
+		t.Fatalf("clipped handler missing ellipsis: %q", got)
+	}
+	if w := face.TextWidth(got); w > innerW+1e-9 {
+		t.Fatalf("clipped handler width %.3fmm exceeds inner width %.3fmm: %q", w, innerW, got)
+	}
+	if strings.Contains(got, long) {
+		t.Fatalf("clipped handler still contains the full name: %q", got)
+	}
+
+	// 端到端：渲染后抽取文本不含完整姓名，且以裁剪后的省略号文本结尾
+	//（经办人是整页最后绘制的文本）。
+	raw, err := g.RenderPDF(Slip{Summary: "购买办公用品", Handler: long})
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	r, err := ledongthucpdf.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		t.Fatalf("open pdf: %v", err)
+	}
+	text, err := r.Page(1).GetPlainText(nil)
+	if err != nil {
+		t.Fatalf("extract text: %v", err)
+	}
+	flat := flattenSpace(text)
+	if strings.Contains(flat, long) {
+		t.Fatalf("extracted text still contains the full handler name: %q", flat)
+	}
+	if !strings.HasSuffix(flat, "…") {
+		t.Fatalf("extracted text does not end with the ellipsized handler: %q", flat)
+	}
+	if !strings.Contains(flat, got) {
+		t.Fatalf("extracted text missing clipped handler %q: %q", got, flat)
+	}
+}
+
 func TestWrapTextHonorsExplicitNewlines(t *testing.T) {
 	g := testGenerator(t)
 	face := g.family.Face(typedFontPt)

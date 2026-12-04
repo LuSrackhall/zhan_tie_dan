@@ -89,7 +89,10 @@ export async function listSlips(status?: SlipStatus): Promise<Slip[]> {
 
 /** 作废粘贴单（管理类接口，仅本机可用）；重复作废返回 409 not_active。 */
 export function voidSlip(slip: Slip): Promise<Slip> {
-  return requestJSON(`/api/slips/${encodeURIComponent(slip.id)}/void`, { method: "POST" });
+  return requestJSON(`/api/slips/${encodeURIComponent(slip.id)}/void`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+  });
 }
 
 /** 拉取粘贴单 PDF 的原始字节，供 PDF.js 渲染（预览与打印同一份数据）。 */
@@ -113,7 +116,10 @@ export interface PrintResult {
 
 /** 请后端用系统默认 PDF 阅读器打开该粘贴单。 */
 export function printSlip(slip: Slip): Promise<PrintResult> {
-  return requestJSON(`/api/slips/${encodeURIComponent(slip.id)}/print`, { method: "POST" });
+  return requestJSON(`/api/slips/${encodeURIComponent(slip.id)}/print`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+  });
 }
 
 export interface SaveResult {
@@ -123,5 +129,8 @@ export interface SaveResult {
 
 /** 请后端弹出保存对话框另存该粘贴单；saved=false 表示用户取消。 */
 export function saveSlip(slip: Slip): Promise<SaveResult> {
-  return requestJSON(`/api/slips/${encodeURIComponent(slip.id)}/save`, { method: "POST" });
+  return requestJSON(`/api/slips/${encodeURIComponent(slip.id)}/save`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+  });
 }

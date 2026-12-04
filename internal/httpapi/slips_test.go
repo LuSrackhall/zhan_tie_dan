@@ -107,7 +107,7 @@ func TestListSlips(t *testing.T) {
 	active := env.createSlip("第一条", "甲", "desktop", loopbackAddr)
 	voided := env.createSlip("第二条", "乙", "mobile", lanAddr)
 
-	req := newRequest(http.MethodPost, "/api/slips/"+voided.ID+"/void", "", loopbackAddr)
+	req := newAdminPost("/api/slips/"+voided.ID+"/void", loopbackAddr)
 	if rec := env.do(req); rec.Code != http.StatusOK {
 		t.Fatalf("void status = %d, body = %s", rec.Code, rec.Body.String())
 	}
@@ -161,6 +161,11 @@ func TestGetSlip(t *testing.T) {
 	rec = env.do(newRequest(http.MethodGet, "/api/slips/PS-20261204-9999", "", lanAddr))
 	wantError(t, rec, http.StatusNotFound, "not_found")
 
+	// 当日序号超过 9999 后 ID 会有 5 位序号：格式仍须合法，
+	// 走到 not_found 而不是 invalid_id。
+	rec = env.do(newRequest(http.MethodGet, "/api/slips/PS-20261204-10000", "", lanAddr))
+	wantError(t, rec, http.StatusNotFound, "not_found")
+
 	// 非法 ID → 400。
 	rec = env.do(newRequest(http.MethodGet, "/api/slips/abc", "", lanAddr))
 	wantError(t, rec, http.StatusBadRequest, "invalid_id")
@@ -211,7 +216,7 @@ func TestVoidSlip(t *testing.T) {
 	env := newTestEnv(t)
 	created := env.createSlip("待作废", "经办", "desktop", loopbackAddr)
 
-	rec := env.do(newRequest(http.MethodPost, "/api/slips/"+created.ID+"/void", "", loopbackAddr))
+	rec := env.do(newAdminPost("/api/slips/"+created.ID+"/void", loopbackAddr))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
@@ -224,13 +229,13 @@ func TestVoidSlip(t *testing.T) {
 	}
 
 	// 重复作废 → 409。
-	rec = env.do(newRequest(http.MethodPost, "/api/slips/"+created.ID+"/void", "", loopbackAddr))
+	rec = env.do(newAdminPost("/api/slips/"+created.ID+"/void", loopbackAddr))
 	wantError(t, rec, http.StatusConflict, "not_active")
 
 	// 不存在 → 404；非法 ID → 400。
-	rec = env.do(newRequest(http.MethodPost, "/api/slips/PS-20261204-9999/void", "", loopbackAddr))
+	rec = env.do(newAdminPost("/api/slips/PS-20261204-9999/void", loopbackAddr))
 	wantError(t, rec, http.StatusNotFound, "not_found")
-	rec = env.do(newRequest(http.MethodPost, "/api/slips/abc/void", "", loopbackAddr))
+	rec = env.do(newAdminPost("/api/slips/abc/void", loopbackAddr))
 	wantError(t, rec, http.StatusBadRequest, "invalid_id")
 }
 
@@ -266,5 +271,30 @@ func TestVoidSlipRejectsFormContentType(t *testing.T) {
 	}
 	if stored.Status != slip.StatusActive {
 		t.Fatalf("status = %q, want active", stored.Status)
+	}
+}
+
+// TestAdminPostRequiresJSONContentType 覆盖 CSRF 加固的核心契约：浏览器
+// 跨站 no-cors POST 无 body、无 Content-Type，属于不触发预检的简单请求；
+// 作废/打印/另存三个管理 POST 必须直接 415，且不产生任何状态变化。
+func TestAdminPostRequiresJSONContentType(t *testing.T) {
+	fake := &fakeDesktop{canSave: true}
+	env := newTestEnv(t, func(o *Options) { o.Desktop = fake })
+	created := env.createSlip("待作废", "经办", "desktop", loopbackAddr)
+
+	for _, suffix := range []string{"/void", "/print", "/save"} {
+		rec := env.do(newRequest(http.MethodPost, "/api/slips/"+created.ID+suffix, "", loopbackAddr))
+		wantError(t, rec, http.StatusUnsupportedMediaType, "json_required")
+	}
+
+	stored, err := env.store.GetSlip(context.Background(), created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.Status != slip.StatusActive {
+		t.Fatalf("status = %q, want active", stored.Status)
+	}
+	if fake.printed != nil || fake.savedData != nil {
+		t.Fatal("desktop actions must not run without Content-Type: application/json")
 	}
 }

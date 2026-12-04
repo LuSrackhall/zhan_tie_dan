@@ -8,9 +8,10 @@ import "net/http"
 //
 // Wails v3 会丢弃 webview 套接字地址，并把这类请求的 RemoteAddr 伪造成
 // 192.0.2.1:1234（RFC 5737 TEST-NET）。若不做处理，桌面窗口里对管理类接口
-// （列表、作废、二维码）的调用会被回环守卫以 loopback_required 拒绝。包装层
-// 只在这条进程内通道上把 RemoteAddr 规范为回环地址；真实网络请求仍走 TCP
-// 监听，回环守卫按原始地址校验局域网访问限制，不受影响。
+// （列表、作废、二维码）的调用会被管理守卫以 loopback_required 拒绝。包装层
+// 只在这条进程内通道上把 RemoteAddr 规范为回环地址（该通道的 Host 是
+// localhost/wails.localhost，已在管理守卫的 Host 白名单内）；真实网络请求
+// 仍走 TCP 监听，管理守卫按原始地址校验局域网访问限制，不受影响。
 func DesktopAssetHandler(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Clone，避免修改资产服务器持有的请求对象。

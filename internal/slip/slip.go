@@ -99,8 +99,9 @@ func (s *Slip) Void(at time.Time) error {
 	return nil
 }
 
-// idPattern 匹配 PS-YYYYMMDD-NNNN 形式的粘贴单 ID。
-var idPattern = regexp.MustCompile(`^PS-\d{8}-\d{4}$`)
+// idPattern 匹配 PS-YYYYMMDD-NNNN 形式的粘贴单 ID。序号至少 4 位；
+// 当日超过 9999 张后 FormatID 的 %04d 会产出更宽的序号，仍视为合法。
+var idPattern = regexp.MustCompile(`^PS-\d{8}-\d{4,}$`)
 
 // ValidID 报告 id 是否符合 PS-YYYYMMDD-NNNN 格式。
 func ValidID(id string) bool {

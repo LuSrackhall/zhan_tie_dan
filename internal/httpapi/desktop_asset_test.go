@@ -8,12 +8,15 @@ import (
 
 // TestDesktopAssetHandlerPinsLoopback 模拟 Wails 进程内通道：RemoteAddr 被
 // 伪造成 192.0.2.1:1234 的管理接口请求，经包装层后应被当作本机请求放行。
+// Wails v3 资产通道的 Host 是 wails.localhost（Windows/Android）或
+// localhost（macOS/Linux/iOS），这里取跨平台可用的 wails.localhost。
 func TestDesktopAssetHandlerPinsLoopback(t *testing.T) {
 	env := newTestEnv(t)
 	handler := DesktopAssetHandler(env.srv.Handler())
 
 	req := httptest.NewRequest(http.MethodGet, "/api/qrcode.png", nil)
 	req.RemoteAddr = "192.0.2.1:1234"
+	req.Host = "wails.localhost"
 	rec := httptest.NewRecorder()
 	handler.ServeHTTP(rec, req)
 

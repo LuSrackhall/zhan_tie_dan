@@ -14,7 +14,7 @@ import (
 // 响应头 X-Mobile-URL 携带二维码内容，便于桌面页展示地址文本；
 // 多网卡机器上 X-Mobile-URLs 额外携带全部候选入口地址（首选在前，逗号
 // 分隔），供桌面页在扫码不通时提示用户核对网段。
-// 管理类接口：仅本机可访问（回环守卫在路由层）。
+// 管理类接口：仅本机可访问（管理守卫在路由层）。
 func (s *Server) handleQRCode(w http.ResponseWriter, r *http.Request) {
 	ip, err := s.lanIP()
 	if err != nil {
