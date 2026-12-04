@@ -1,0 +1,43 @@
+version: '3'
+
+tasks:
+  go:mod:tidy:
+    summary: 整理 go.mod/go.sum
+    internal: true
+    cmds:
+      - go mod tidy
+
+  install:frontend:deps:
+    summary: 安装前端依赖（以 package-lock.json 为准）
+    dir: frontend
+    sources:
+      - package.json
+      - package-lock.json
+    generates:
+      - node_modules
+    preconditions:
+      - sh: npm version
+        msg: "需要 npm（随 Node.js 安装）：https://nodejs.org/"
+    cmds:
+      - npm ci
+
+  build:frontend:
+    summary: 构建 Vue 前端到 internal/webassets/dist（go:embed 的打包源）
+    dir: frontend
+    sources:
+      - "**/*"
+      - exclude: node_modules/**/*
+    generates:
+      - ../internal/webassets/dist/**/*
+    deps:
+      - task: install:frontend:deps
+    cmds:
+      - npm run build
+
+  dev:frontend:
+    summary: 运行 Vite 开发服务器（wails3 dev 的 background 步骤）
+    dir: frontend
+    deps:
+      - task: install:frontend:deps
+    cmds:
+      - npm run dev
