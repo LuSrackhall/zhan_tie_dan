@@ -1,11 +1,16 @@
 <script setup lang="ts">
 import { ref } from "vue";
+import MobileEntry from "./components/MobileEntry.vue";
 import NewSlipForm from "./views/NewSlipForm.vue";
 import SlipList from "./views/SlipList.vue";
 import SlipPreview from "./views/SlipPreview.vue";
 import type { Slip } from "./api";
 
-type View = { name: "list" } | { name: "form" } | { name: "preview"; slip: Slip };
+type View =
+  | { name: "list" }
+  | { name: "form" }
+  | { name: "preview"; slip: Slip }
+  | { name: "mobile" };
 
 const view = ref<View>({ name: "list" });
 // 列表页用 key 强制重建，保证从预览/新建返回时拿到最新数据。
@@ -23,6 +28,10 @@ function showForm(): void {
 function showPreview(slip: Slip): void {
   view.value = { name: "preview", slip };
 }
+
+function showMobile(): void {
+  view.value = { name: "mobile" };
+}
 </script>
 
 <template>
@@ -36,10 +45,18 @@ function showPreview(slip: Slip): void {
         <button
           type="button"
           class="btn btn-tab"
-          :class="{ 'is-active': view.name !== 'form' }"
+          :class="{ 'is-active': view.name !== 'form' && view.name !== 'mobile' }"
           @click="showList"
         >
           粘贴单列表
+        </button>
+        <button
+          type="button"
+          class="btn btn-tab"
+          :class="{ 'is-active': view.name === 'mobile' }"
+          @click="showMobile"
+        >
+          手机填单
         </button>
         <button type="button" class="btn btn-primary" @click="showForm">新建粘贴单</button>
       </nav>
@@ -58,11 +75,12 @@ function showPreview(slip: Slip): void {
         @cancel="showList"
       />
       <SlipPreview
-        v-else
+        v-else-if="view.name === 'preview'"
         :slip="view.slip"
         @back="showList"
         @again="showForm"
       />
+      <MobileEntry v-else />
     </main>
   </div>
 </template>

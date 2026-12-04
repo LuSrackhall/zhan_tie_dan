@@ -65,6 +65,7 @@ func newTestEnv(t *testing.T, mutate ...func(*Options)) *testEnv {
 		Store:  st,
 		PDF:    pdf,
 		LANIP:  func() (net.IP, error) { return net.ParseIP("192.168.1.5"), nil },
+		LANIPs: func() ([]net.IP, error) { return []net.IP{net.ParseIP("192.168.1.5")}, nil },
 	}
 	for _, m := range mutate {
 		m(&opts)

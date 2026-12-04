@@ -3,6 +3,7 @@ package httpapi
 import (
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/skip2/go-qrcode"
 
@@ -10,7 +11,9 @@ import (
 )
 
 // handleQRCode 生成指向手机入口 http://<lan-ip>:<port>/m 的二维码 PNG。
-// 响应头 X-Mobile-URL 携带二维码内容，便于桌面页展示地址文本。
+// 响应头 X-Mobile-URL 携带二维码内容，便于桌面页展示地址文本；
+// 多网卡机器上 X-Mobile-URLs 额外携带全部候选入口地址（首选在前，逗号
+// 分隔），供桌面页在扫码不通时提示用户核对网段。
 // 管理类接口：仅本机可访问（回环守卫在路由层）。
 func (s *Server) handleQRCode(w http.ResponseWriter, r *http.Request) {
 	ip, err := s.lanIP()
@@ -30,7 +33,30 @@ func (s *Server) handleQRCode(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "image/png")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Mobile-URL", url)
+	if urls := s.mobileURLs(url); len(urls) > 1 {
+		w.Header().Set("X-Mobile-URLs", strings.Join(urls, ","))
+	}
 	w.Header().Set("Content-Length", strconv.Itoa(len(png)))
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(png)
+}
+
+// mobileURLs 返回全部候选手机入口地址，首选地址（即二维码内容）排在最前，
+// 其余按 netinfo 的推荐优先级排序。候选探测失败时只返回首选地址。
+func (s *Server) mobileURLs(primary string) []string {
+	urls := []string{primary}
+	ips, err := s.lanIPs()
+	if err != nil {
+		return urls
+	}
+	seen := map[string]bool{primary: true}
+	for _, ip := range ips {
+		u := netinfo.URLFor(ip, s.cfg.HTTP.Port)
+		if seen[u] {
+			continue
+		}
+		seen[u] = true
+		urls = append(urls, u)
+	}
+	return urls
 }
