@@ -1,0 +1,29 @@
+version: '3'
+
+# Windows 构建需在 Windows 本机执行（Wails 依赖 WebView2 与 CGO 工具链）；
+# 发布打包（exe 图标/安装包/部署文档）见 ps-package 任务。
+
+includes:
+  common: ../Taskfile.yml
+
+vars:
+  DEFAULT_OUTPUT: '{{.BIN_DIR}}/{{.APP_NAME}}'
+
+tasks:
+  build:
+    summary: 构建 Windows 可执行文件
+    deps:
+      - task: common:go:mod:tidy
+      - task: common:build:frontend
+    cmds:
+      - go build {{.BUILD_FLAGS}} -o "{{.OUTPUT}}.exe" ./cmd/zhan-tie-dan
+    vars:
+      OUTPUT: '{{.OUTPUT | default .DEFAULT_OUTPUT}}'
+      BUILD_FLAGS: '{{if eq .DEV "true"}}{{if .EXTRA_TAGS}}-tags {{.EXTRA_TAGS}} {{end}}-buildvcs=false -gcflags=all="-l"{{else}}-tags production{{if .EXTRA_TAGS}},{{.EXTRA_TAGS}}{{end}} -trimpath -buildvcs=false -ldflags="-w -s -H windowsgui"{{end}}'
+    env:
+      CGO_ENABLED: 1
+
+  run:
+    summary: 运行构建产物
+    cmds:
+      - '"./{{.DEFAULT_OUTPUT}}.exe"'

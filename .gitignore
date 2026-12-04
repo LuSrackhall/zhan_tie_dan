@@ -48,6 +48,9 @@ go.work.sum
 # ================= 前端（Vite / Vue） =================
 node_modules/
 dist/
+internal/webassets/dist/**
+!internal/webassets/dist/.keep
+.task/
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
