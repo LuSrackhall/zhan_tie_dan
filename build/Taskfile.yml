@@ -19,7 +19,8 @@ tasks:
       - sh: npm version
         msg: "需要 npm（随 Node.js 安装）：https://nodejs.org/"
     cmds:
-      - npm ci
+      # 不用 npm ci：锁文件的可选依赖条目在不同 npm 版本间存在严格度差异（CI 上会误报 Missing @emnapi/*），npm install 同样尊重锁文件版本。
+      - npm install --no-audit --no-fund
 
   build:frontend:
     summary: 构建 Vue 前端到 internal/webassets/dist（go:embed 的打包源）
