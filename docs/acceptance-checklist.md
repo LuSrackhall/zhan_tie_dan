@@ -98,6 +98,28 @@
 | G-4 | 存在多个候选地址时按页面提示逐个尝试备选地址 | 提示文案覆盖「同一 Wi-Fi / macOS 防火墙允许 / 逐个尝试备选地址」三项，且备选地址可用 | |
 | G-5 | 对 v0.1.1 macOS 发布包执行 `codesign --verify --strict zhan-tie-dan` | 校验通过（ad-hoc 签名），Gatekeeper 首次打开指引与文档一致 | |
 
+## H. 发布前脚本化 headless 冒烟（自动项，开发机执行）
+
+> 目的：把「产物语法基线 / PDF 预览渲染 / 预览窗口 resize 复渲染 / 旧版
+> WebKit 缺失 API」这类只能在发布前自动发现的回归固化下来（v0.2.1 起）。
+> 脚本在真实 `-headless` 服务 + 打包产物上跑无头 Chromium，不替代下方
+> A–G 真机项，但应在打 tag 前全部通过。
+
+| 编号 | 步骤 | 预期结果 | 实测结果 |
+|---|---|---|---|
+| H-1 | 在 `frontend/` 下执行 `npm run smoke:headless`（脚本会自动 `npm run build`、`go build` 并启动隔离服务；依赖见下） | 全部检查 PASS，退出码 0：产物 `static{` 计数为 0；/app 预览渲染出 canvas；resize 两次与「返回列表再进入」均有画面；删除 Safari 15 缺失 API 全集合（page/worker realm）后 /app 与 /m 预览仍正常渲染 | |
+| H-2 | 用对照模式验证模拟有效：在任意现代 pdf.js 构建（如修复前 7d723ce）上执行 `SMOKE_EXPECT_OLD_API_FAILURE=1 node scripts/smoke-headless.mjs` | 输出 PASS：模拟下预览必然失败（canvas 不出现，页面报 `TypeError: Promise.try is not a function` 或同类） | |
+
+脚本依赖（开发机，不随发布包分发）：
+
+- Node.js 20.19+ 与 Go 1.26+（与构建依赖一致）；前端依赖已 `npm ci`。
+- `playwright-core`：脚本依次查找 `PLAYWRIGHT_CORE_PATH`、仓库 `node_modules`、
+  本机共享工作区既有安装；都没有时 `npm i -D playwright-core`（不下载浏览器）。
+- Chromium：优先 `SMOKE_CHROMIUM=<可执行文件>`；否则自动搜索
+  `~/Library/Caches/ms-playwright` / `~/.cache/ms-playwright` 下的 `chromium-*`，
+  再回退系统 Chrome。
+- 其他：`SKIP_FRONTEND_BUILD=1` 复用现有 dist；`SMOKE_KEEP=1` 保留临时数据目录。
+
 ## 结果汇总
 
 | 分区 | 通过 | 失败 | 备注 |
@@ -109,6 +131,7 @@
 | E 打印打样 | | | |
 | F 可靠性与数据 | | | |
 | G macOS 热修 | | | |
+| H 发布前自动冒烟 | | | |
 
 验收结论：☐ 通过　☐ 有条件通过（附问题清单）　☐ 不通过
 

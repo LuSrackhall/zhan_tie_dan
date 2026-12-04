@@ -7,7 +7,8 @@
   "scripts": {
     "dev": "vite",
     "build": "node scripts/clean-dist.mjs && vue-tsc --noEmit && vite build",
-    "typecheck": "vue-tsc --noEmit"
+    "typecheck": "vue-tsc --noEmit",
+    "smoke:headless": "node scripts/smoke-headless.mjs"
   },
   "dependencies": {
     "pdfjs-dist": "6.5.438",

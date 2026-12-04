@@ -24,6 +24,10 @@ wails3 task build        # 产物在 bin/；Windows 也可用 scripts/build-wind
 依赖：Go 1.26+、Node.js 20.19+（Vite 8 要求）、gcc（Windows，CGO）或 Xcode Command
 Line Tools（macOS）、wails3 CLI（与 go.mod 中 wails 版本一致，当前 v3.0.0）。
 
+发布前冒烟：`cd frontend && npm run smoke:headless`（无头 Chromium 回归预览渲染、
+窗口 resize 复渲染与旧 WebKit 缺失 API 模拟；运行依赖见
+[验收清单](docs/acceptance-checklist.md) 的 H 节）。
+
 ## 前端第三方库
 
 - PDF 渲染使用 [pdf.js](https://mozilla.github.io/pdf.js/)（npm 包 `pdfjs-dist`

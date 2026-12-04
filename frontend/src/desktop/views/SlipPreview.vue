@@ -35,10 +35,16 @@ async function renderPages(): Promise<void> {
   const generation = ++renderGeneration;
 
   if (pdf) {
-    void pdf.destroy().catch(() => undefined);
+    // 必须先等 destroy 完成再 loadPdf：桌面/手机共用同一个 workerPort，
+    // pdf.js 在 destroy 的同步段即置 _pendingDestroy，立刻 getDocument 会
+    // 命中守卫抛错，预览区清空后无法恢复（窗口 resize 即触发）。
+    await pdf.destroy().catch(() => undefined);
     pdf = null;
   }
   container.replaceChildren();
+  if (generation !== renderGeneration) {
+    return;
+  }
 
   const handle = await loadPdf(pdfBytes);
   if (generation !== renderGeneration) {
@@ -50,29 +56,31 @@ async function renderPages(): Promise<void> {
   const cssWidth = Math.max(320, Math.min(container.clientWidth, MAX_PAGE_WIDTH));
   const dpr = window.devicePixelRatio > 0 ? window.devicePixelRatio : 1;
 
-  for (let n = 1; n <= handle.doc.numPages; n += 1) {
-    const page = await handle.doc.getPage(n);
-    if (generation !== renderGeneration) {
-      return;
-    }
-    const base = page.getViewport({ scale: 1 });
-    const viewport = page.getViewport({ scale: (cssWidth / base.width) * dpr });
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.floor(viewport.width);
-    canvas.height = Math.floor(viewport.height);
-    canvas.style.width = `${cssWidth}px`;
-    canvas.style.height = `${Math.round((cssWidth * viewport.height) / viewport.width)}px`;
-    canvas.className = "pdf-page";
-    container.appendChild(canvas);
-    try {
-      // pdf.js v6 直接接收 canvas；显式铺白底，避免透明底在部分查看器中显黑。
-      await page.render({ canvas, viewport, background: "#ffffff" }).promise;
-    } catch (err) {
+  try {
+    for (let n = 1; n <= handle.doc.numPages; n += 1) {
+      const page = await handle.doc.getPage(n);
       if (generation !== renderGeneration) {
         return;
       }
-      throw err;
+      const base = page.getViewport({ scale: 1 });
+      const viewport = page.getViewport({ scale: (cssWidth / base.width) * dpr });
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.floor(viewport.width);
+      canvas.height = Math.floor(viewport.height);
+      canvas.style.width = `${cssWidth}px`;
+      canvas.style.height = `${Math.round((cssWidth * viewport.height) / viewport.width)}px`;
+      canvas.className = "pdf-page";
+      container.appendChild(canvas);
+      // pdf.js v6 直接接收 canvas；显式铺白底，避免透明底在部分查看器中显黑。
+      await page.render({ canvas, viewport, background: "#ffffff" }).promise;
     }
+  } catch (err) {
+    // 仅当前 generation 的失败向上抛；被更新的渲染取代时的失败
+    // （destroy 引发的 "worker is being destroyed" 等）属于预期噪音。
+    if (generation !== renderGeneration) {
+      return;
+    }
+    throw err;
   }
 }
 
@@ -92,11 +100,21 @@ async function load(): Promise<void> {
   }
 }
 
+/** 窗口变化后的重渲染：失败必须可见（写入错误态并可重试），不能静默清空。 */
+async function rerender(): Promise<void> {
+  try {
+    await renderPages();
+  } catch {
+    errorText.value = "窗口变化后重新渲染 PDF 失败，请重试";
+    state.value = "error";
+  }
+}
+
 function onResize(): void {
   window.clearTimeout(resizeTimer);
   resizeTimer = window.setTimeout(() => {
     if (state.value === "ready") {
-      void renderPages().catch(() => undefined);
+      void rerender();
     }
   }, 250);
 }
