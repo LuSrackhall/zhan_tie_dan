@@ -28,6 +28,9 @@ type PDFRenderer interface {
 // LANIPFunc 返回手机入口使用的局域网 IPv4。
 type LANIPFunc func() (net.IP, error)
 
+// LANIPsFunc 返回全部局域网 IPv4 候选（按推荐优先级排序）。
+type LANIPsFunc func() ([]net.IP, error)
+
 // Options 是 Server 的装配参数。
 type Options struct {
 	Logger *slog.Logger
@@ -36,6 +39,8 @@ type Options struct {
 	PDF    PDFRenderer
 	// LANIP 为空时使用 netinfo.LANIPv4。
 	LANIP LANIPFunc
+	// LANIPs 为空时使用 netinfo.LANIPv4s；用于向桌面页展示多网卡候选地址。
+	LANIPs LANIPsFunc
 }
 
 // Server 包装 http.Server 与监听生命周期。
@@ -45,6 +50,7 @@ type Server struct {
 	store  *store.Store
 	pdf    PDFRenderer
 	lanIP  LANIPFunc
+	lanIPs LANIPsFunc
 	http   *http.Server
 }
 
@@ -60,7 +66,11 @@ func New(opts Options) *Server {
 	if lanIP == nil {
 		lanIP = netinfo.LANIPv4
 	}
-	s := &Server{logger: logger, cfg: opts.Config, store: opts.Store, pdf: opts.PDF, lanIP: lanIP}
+	lanIPs := opts.LANIPs
+	if lanIPs == nil {
+		lanIPs = netinfo.LANIPv4s
+	}
+	s := &Server{logger: logger, cfg: opts.Config, store: opts.Store, pdf: opts.PDF, lanIP: lanIP, lanIPs: lanIPs}
 
 	mux := http.NewServeMux()
 	mux.Handle("GET /app/", newStaticHandler("/app/", "dist/desktop"))
