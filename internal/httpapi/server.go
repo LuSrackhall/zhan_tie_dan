@@ -34,18 +34,21 @@ type Options struct {
 	Config config.Config
 	Store  *store.Store
 	PDF    PDFRenderer
+	// Desktop 提供打印/另存的原生动作；nil 时相应端点返回 503。
+	Desktop DesktopActions
 	// LANIP 为空时使用 netinfo.LANIPv4。
 	LANIP LANIPFunc
 }
 
 // Server 包装 http.Server 与监听生命周期。
 type Server struct {
-	logger *slog.Logger
-	cfg    config.Config
-	store  *store.Store
-	pdf    PDFRenderer
-	lanIP  LANIPFunc
-	http   *http.Server
+	logger  *slog.Logger
+	cfg     config.Config
+	store   *store.Store
+	pdf     PDFRenderer
+	desktop DesktopActions
+	lanIP   LANIPFunc
+	http    *http.Server
 }
 
 // New 构建路由：静态入口（/app、/m）、健康检查与 /api 业务接口。
@@ -60,7 +63,7 @@ func New(opts Options) *Server {
 	if lanIP == nil {
 		lanIP = netinfo.LANIPv4
 	}
-	s := &Server{logger: logger, cfg: opts.Config, store: opts.Store, pdf: opts.PDF, lanIP: lanIP}
+	s := &Server{logger: logger, cfg: opts.Config, store: opts.Store, pdf: opts.PDF, desktop: opts.Desktop, lanIP: lanIP}
 
 	mux := http.NewServeMux()
 	mux.Handle("GET /app/", newStaticHandler("/app/", "dist/desktop"))
@@ -68,6 +71,9 @@ func New(opts Options) *Server {
 	// 两个入口共用 Vite 输出的 assets/ 包；入口页里的 ../assets/ 相对引用
 	// 解析到站点根，所以共享包挂在 /assets/ 下。
 	mux.Handle("GET /assets/", newAssetHandler("/assets/", "dist/assets"))
+	// Vite public/ 原样复制的第三方浏览器库（pdf.js）；桌面预览页以
+	// /vendor/pdfjs/... 的绝对路径引用，dev 模式由 Vite 直接提供。
+	mux.Handle("GET /vendor/", newAssetHandler("/vendor/", "dist/vendor"))
 	mux.HandleFunc("GET /healthz", s.handleHealthz)
 
 	// 手机端需要的接口，面向局域网开放。
@@ -77,6 +83,8 @@ func New(opts Options) *Server {
 	// 管理类接口，仅本机（桌面窗口）可访问。
 	mux.Handle("GET /api/slips", s.loopbackOnly(http.HandlerFunc(s.handleListSlips)))
 	mux.Handle("POST /api/slips/{id}/void", s.loopbackOnly(http.HandlerFunc(s.handleVoidSlip)))
+	mux.Handle("POST /api/slips/{id}/print", s.loopbackOnly(http.HandlerFunc(s.handlePrintSlip)))
+	mux.Handle("POST /api/slips/{id}/save", s.loopbackOnly(http.HandlerFunc(s.handleSaveSlip)))
 	mux.Handle("GET /api/qrcode.png", s.loopbackOnly(http.HandlerFunc(s.handleQRCode)))
 	// 其余 /api/ 路径统一返回 JSON 404，便于前端统一处理。
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {

@@ -123,19 +123,8 @@ func (s *Server) handleGetSlip(w http.ResponseWriter, r *http.Request) {
 // handleSlipPDF 按 ID 渲染并返回粘贴单 PDF（application/pdf）。
 // 带 ?download=1 时以附件形式下载，否则内联预览。
 func (s *Server) handleSlipPDF(w http.ResponseWriter, r *http.Request) {
-	id, ok := pathID(w, r)
+	sl, pdf, ok := s.loadSlipPDF(w, r)
 	if !ok {
-		return
-	}
-	sl, err := s.store.GetSlip(r.Context(), id)
-	if err != nil {
-		s.writeSlipError(w, err)
-		return
-	}
-	pdf, err := s.pdf.RenderPDF(pdfgen.Slip{Summary: sl.Summary, Handler: sl.Handler})
-	if err != nil {
-		s.logger.Error("渲染粘贴单 PDF 失败", "id", sl.ID, "error", err)
-		writeError(w, http.StatusInternalServerError, "pdf_render_failed", "PDF 生成失败")
 		return
 	}
 
@@ -150,6 +139,26 @@ func (s *Server) handleSlipPDF(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Length", strconv.Itoa(len(pdf)))
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(pdf)
+}
+
+// loadSlipPDF 读取路径中的粘贴单并渲染 PDF；出错时已写好响应并返回 ok=false。
+func (s *Server) loadSlipPDF(w http.ResponseWriter, r *http.Request) (sl slip.Slip, pdf []byte, ok bool) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return slip.Slip{}, nil, false
+	}
+	sl, err := s.store.GetSlip(r.Context(), id)
+	if err != nil {
+		s.writeSlipError(w, err)
+		return slip.Slip{}, nil, false
+	}
+	pdf, err = s.pdf.RenderPDF(pdfgen.Slip{Summary: sl.Summary, Handler: sl.Handler})
+	if err != nil {
+		s.logger.Error("渲染粘贴单 PDF 失败", "id", sl.ID, "error", err)
+		writeError(w, http.StatusInternalServerError, "pdf_render_failed", "PDF 生成失败")
+		return slip.Slip{}, nil, false
+	}
+	return sl, pdf, true
 }
 
 // handleVoidSlip 作废粘贴单。管理类接口：仅本机可访问（回环守卫在路由层）。

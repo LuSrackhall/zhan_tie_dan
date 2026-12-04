@@ -7,6 +7,9 @@
   </head>
   <body>
     <div id="app"></div>
+    <!-- pdf.js 用 classic script 先行加载（全局 pdfjsLib），Vue 产物只读全局对象；
+         /vendor/pdfjs/ 由 Vite public/ 原样复制、Go 侧 /vendor/ 路由提供。 -->
+    <script src="/vendor/pdfjs/pdf.min.js"></script>
     <script type="module" src="/src/desktop/main.ts"></script>
   </body>
 </html>
