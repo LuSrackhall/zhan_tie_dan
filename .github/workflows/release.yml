@@ -1,0 +1,207 @@
+name: Release
+
+# 触发方式：
+#   1. push tag v*     —— 构建 Windows/macOS 产物并创建 GitHub Release；
+#   2. workflow_dispatch —— 手动构建，仅上传 Actions artifacts，不创建 Release。
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "产物版本号（用于文件名；tag 触发时忽略此输入）"
+        required: false
+        default: "dev"
+  push:
+    tags:
+      - "v*"
+
+# 默认只读；仅发布 job 需要写权限（创建 Release 与上传资产）。
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    name: Build Windows amd64
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go (版本取自 go.mod)
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Resolve version
+        shell: bash
+        env:
+          DISPATCH_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
+            version="${GITHUB_REF_NAME}"
+          else
+            version="${DISPATCH_VERSION:-dev}"
+          fi
+          echo "VERSION=${version}" >> "$GITHUB_ENV"
+
+      # build/windows/Taskfile.yml 以 CGO_ENABLED=1 编译，需要 gcc。
+      - name: Install MinGW gcc (CGO 工具链)
+        run: choco install mingw --no-progress -y
+
+      # 与 scripts/build-windows.ps1 一致：wails3 CLI 版本取 go.mod 中的 wails 模块版本。
+      - name: Install wails3 CLI (版本取自 go.mod)
+        shell: bash
+        run: |
+          set -euo pipefail
+          wails_version="$(sed -nE 's|.*github\.com/wailsapp/wails/v3 (v[^ ]+).*|\1|p' go.mod | head -n1)"
+          if [ -z "${wails_version}" ]; then
+            echo "go.mod 中未找到 github.com/wailsapp/wails/v3 版本" >&2
+            exit 1
+          fi
+          echo "wails3 CLI 版本：${wails_version}"
+          go install "github.com/wailsapp/wails/v3/cmd/wails3@${wails_version}"
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      # 与仓库 Taskfile 对齐：wails3 task build（Windows 上即 windows:build），
+      # 内部依次执行 go mod tidy → npm ci → npm run build → go build。
+      - name: Build (wails3 task build)
+        run: wails3 task build
+
+      - name: Package zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $asset = "dist/zhan-tie-dan-$env:VERSION-windows-amd64.zip"
+          Compress-Archive -Path "bin/zhan-tie-dan.exe" -DestinationPath $asset -Force
+          Get-Item $asset | Select-Object Name, Length | Format-Table -AutoSize
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-amd64
+          path: dist/*.zip
+          if-no-files-found: error
+
+  build-macos:
+    name: Build macOS arm64
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go (版本取自 go.mod)
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Resolve version
+        env:
+          DISPATCH_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_EVENT_NAME}" = "push" ]; then
+            version="${GITHUB_REF_NAME}"
+          else
+            version="${DISPATCH_VERSION:-dev}"
+          fi
+          echo "VERSION=${version}" >> "$GITHUB_ENV"
+
+      - name: Install wails3 CLI (版本取自 go.mod)
+        run: |
+          set -euo pipefail
+          wails_version="$(sed -nE 's|.*github\.com/wailsapp/wails/v3 (v[^ ]+).*|\1|p' go.mod | head -n1)"
+          if [ -z "${wails_version}" ]; then
+            echo "go.mod 中未找到 github.com/wailsapp/wails/v3 版本" >&2
+            exit 1
+          fi
+          echo "wails3 CLI 版本：${wails_version}"
+          go install "github.com/wailsapp/wails/v3/cmd/wails3@${wails_version}"
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      # 与仓库 Taskfile 对齐：wails3 task build（macOS 上即 darwin:build），
+      # 产出裸可执行文件 bin/zhan-tie-dan（非 .app 打包，仓库 Taskfile 无打包步骤）。
+      - name: Build (wails3 task build)
+        run: wails3 task build
+
+      - name: Package zip
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          (cd bin && zip -X "../dist/zhan-tie-dan-${VERSION}-macos-arm64.zip" zhan-tie-dan)
+          ls -lh dist/
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: macos-arm64
+          path: dist/*.zip
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: [build-windows, build-macos]
+    # 仅 tag 触发（push v*）时创建 Release；手动触发只产出 artifacts 供验证。
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create release and upload assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME}"
+          cat > release-notes.md <<EOF
+          ## 粘贴单 ${version}
+
+          绿色免安装版：下载对应平台的 zip，解压即用；数据只存本机，不出内网。
+
+          | 平台 | 资产文件 | 说明 |
+          | --- | --- | --- |
+          | Windows 10/11（x64） | zhan-tie-dan-${version}-windows-amd64.zip | 解压得到 zhan-tie-dan.exe，双击运行 |
+          | macOS（Apple Silicon） | zhan-tie-dan-${version}-macos-arm64.zip | 解压得到 zhan-tie-dan 可执行文件 |
+
+          ### Windows 使用说明
+
+          - 运行需要 WebView2 运行时（Windows 11 与较新的 Windows 10 通常已自带；缺失时的安装方式见仓库 docs/deployment-windows.md 第 4 节）。
+          - 本版本未做代码签名：首次运行出现 SmartScreen 提示时，点「更多信息 → 仍要运行」。
+          - 手机扫码填单需与电脑在同一局域网；首次运行请在 Windows 防火墙弹窗中允许「专用网络」。
+
+          ### macOS 使用说明
+
+          - 本版本为 Apple Silicon（arm64）构建，未签名、未公证；Intel Mac 请从源码构建。
+          - 解压后在「终端」进入解压目录，先清除隔离标记再运行：
+            xattr -dr com.apple.quarantine zhan-tie-dan
+            chmod +x zhan-tie-dan && ./zhan-tie-dan
+          - 首次运行请允许系统「传入连接」防火墙询问，否则手机无法扫码访问。
+          - 数据目录为启动目录下的 data/（可用环境变量 ZTD_DATA_DIR 覆盖）。
+
+          完整部署与故障排查说明见仓库 docs/ 目录。
+          EOF
+
+          gh release create "${version}" dist/* \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "粘贴单 ${version}" \
+            --notes-file release-notes.md \
+            --verify-tag

@@ -85,6 +85,27 @@ powershell -ExecutionPolicy Bypass -File scripts/build-windows.ps1 -Output bin/z
 
 ## 3. 安装与首次启动
 
+### 3.1 从 GitHub Releases 下载绿色版（免构建）
+
+维护者向仓库推送 `v*` tag 后，GitHub Actions（[`.github/workflows/release.yml`](../.github/workflows/release.yml)）
+会自动在 Windows/macOS 构建并把产物发布到 Releases 页面；目标机用户无需自己构建。
+
+1. 打开 Releases 页面：<https://github.com/LuSrackhall/zhan_tie_dan/releases/latest>，
+   下载 `zhan-tie-dan-<版本>-windows-amd64.zip`。
+2. 解压得到 `zhan-tie-dan.exe`（单文件绿色版）。建议放到当前用户目录，例如
+   `%LOCALAPPDATA%\Programs\ZhanTieDan\zhan-tie-dan.exe`。
+3. 双击运行即可；首次启动的防火墙、数据目录与排查说明同 3.2 的步骤 2–4。
+
+说明：
+
+- 目标机仍需 WebView2 运行时（§4）。
+- Release 版 exe 未做代码签名，首次运行会出现 SmartScreen 提示，走法见 §11。
+- 维护者需要手动验证构建时，可在 GitHub Actions 的 Release workflow 页面用
+  `workflow_dispatch` 触发（版本号默认 `dev`，不创建 Release），从该次运行的
+  artifacts 下载 zip。
+
+### 3.2 手动部署与首次启动
+
 1. 把 `zhan-tie-dan.exe` 复制到目标电脑，建议放在当前用户目录，例如
    `%LOCALAPPDATA%\Programs\ZhanTieDan\zhan-tie-dan.exe`（双击即可运行，无需安装）。
 2. 首次启动时 Windows 防火墙会弹窗询问网络访问：**勾选「专用网络」并允许**，
