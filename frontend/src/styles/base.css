@@ -1,0 +1,42 @@
+:root {
+  color-scheme: light;
+  --ink: #1f2937;
+  --ink-muted: #6b7280;
+  --accent: #0f7a58;
+  --bg: #f5f7f6;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+  background: var(--bg);
+  color: var(--ink);
+  min-height: 100vh;
+}
+
+.placeholder {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 48px 24px;
+  text-align: center;
+}
+
+.placeholder h1 {
+  color: var(--accent);
+  font-size: 2rem;
+  letter-spacing: 0.2em;
+}
+
+.placeholder p {
+  color: var(--ink-muted);
+  line-height: 1.8;
+}
