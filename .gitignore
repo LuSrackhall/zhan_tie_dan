@@ -34,6 +34,8 @@ desktop.ini
 .claude/
 .gc/
 worktrees/
+# mayor/工作流的计划工件与任务汇总，本地使用、不入库（对齐 tengshou 惯例）
+/plans/
 
 # ================= Go =================
 /bin/
