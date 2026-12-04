@@ -152,3 +152,25 @@ export function saveSlip(slip: Slip): Promise<SaveResult> {
     headers: { "Content-Type": "application/json" },
   });
 }
+
+/** 打印样式：绿印 A4（默认）或白底黑框 A4。 */
+export type PrintStyle = "green-a4" | "classic-a4";
+
+/** 打印样式设置（与 internal/config 的 print.style 对应）。 */
+export interface PrintStyleSettings {
+  style: PrintStyle;
+}
+
+/** 读取当前打印样式（管理类接口，仅本机可用）。 */
+export function getPrintStyle(): Promise<PrintStyleSettings> {
+  return requestJSON("/api/settings/print-style");
+}
+
+/** 保存打印样式；保存后新的打印/预览请求立即按新样式渲染。 */
+export function setPrintStyle(style: PrintStyle): Promise<PrintStyleSettings> {
+  return requestJSON("/api/settings/print-style", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ style }),
+  });
+}

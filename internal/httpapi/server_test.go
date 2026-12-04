@@ -29,11 +29,13 @@ type stubPDF struct {
 	err   error
 	calls int
 	last  pdfgen.Slip
+	style pdfgen.Style
 }
 
-func (p *stubPDF) RenderPDF(sl pdfgen.Slip) ([]byte, error) {
+func (p *stubPDF) RenderPDF(sl pdfgen.Slip, style pdfgen.Style) ([]byte, error) {
 	p.calls++
 	p.last = sl
+	p.style = style
 	if p.err != nil {
 		return nil, p.err
 	}
@@ -42,10 +44,11 @@ func (p *stubPDF) RenderPDF(sl pdfgen.Slip) ([]byte, error) {
 
 // testEnv 汇总一个装配好的测试服务。
 type testEnv struct {
-	t     *testing.T
-	srv   *Server
-	store *store.Store
-	pdf   *stubPDF
+	t          *testing.T
+	srv        *Server
+	store      *store.Store
+	pdf        *stubPDF
+	configPath string
 }
 
 // newTestEnv 构建使用临时 SQLite 与替身 PDF 渲染器的 Server；
@@ -58,19 +61,27 @@ func newTestEnv(t *testing.T, mutate ...func(*Options)) *testEnv {
 	}
 	t.Cleanup(func() { _ = st.Close() })
 
+	dir := t.TempDir()
+	cfg := config.Config{
+		HTTP:     config.HTTP{Port: 6680},
+		Print:    config.Print{Style: config.PrintStyleGreen},
+		DataDir:  dir,
+		FilePath: filepath.Join(dir, config.FileName),
+	}
 	pdf := &stubPDF{body: []byte("%PDF-1.7 stub")}
 	opts := Options{
-		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Config: config.Config{HTTP: config.HTTP{Port: 6680}, DataDir: t.TempDir()},
-		Store:  st,
-		PDF:    pdf,
-		LANIP:  func() (net.IP, error) { return net.ParseIP("192.168.1.5"), nil },
-		LANIPs: func() ([]net.IP, error) { return []net.IP{net.ParseIP("192.168.1.5")}, nil },
+		Logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Config:   cfg,
+		Store:    st,
+		PDF:      pdf,
+		Settings: config.NewSettings(cfg),
+		LANIP:    func() (net.IP, error) { return net.ParseIP("192.168.1.5"), nil },
+		LANIPs:   func() ([]net.IP, error) { return []net.IP{net.ParseIP("192.168.1.5")}, nil },
 	}
 	for _, m := range mutate {
 		m(&opts)
 	}
-	return &testEnv{t: t, srv: New(opts), store: st, pdf: pdf}
+	return &testEnv{t: t, srv: New(opts), store: st, pdf: pdf, configPath: cfg.FilePath}
 }
 
 // do 通过服务的根 Handler 执行请求。

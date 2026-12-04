@@ -22,9 +22,24 @@ const (
 	FileName = "config.json"
 )
 
+// 打印样式标识（config.json 的 print.style 字段，与 internal/pdfgen 的
+// Style 取值一一对应）。
+const (
+	// PrintStyleGreen 是现行绿印 A4 横版样式（默认）。
+	PrintStyleGreen = "green-a4"
+	// PrintStyleClassic 是白底黑框 A4 横版「原始凭证粘贴单」样式。
+	PrintStyleClassic = "classic-a4"
+)
+
+// ValidPrintStyle 报告 style 是否为已知打印样式。
+func ValidPrintStyle(style string) bool {
+	return style == PrintStyleGreen || style == PrintStyleClassic
+}
+
 // Config 是应用运行配置。
 type Config struct {
 	HTTP    HTTP
+	Print   Print
 	DataDir string
 	// FilePath 是本次解析使用的配置文件路径（便于日志与排查）。
 	FilePath string
@@ -35,18 +50,30 @@ type HTTP struct {
 	Port int
 }
 
+// Print 描述打印相关设置。
+type Print struct {
+	// Style 是打印样式：green-a4 或 classic-a4。
+	Style string
+}
+
 // fileConfig 是 config.json 的磁盘格式；指针字段用于区分「未配置」与零值。
 type fileConfig struct {
 	HTTP struct {
 		Port *int `json:"port"`
 	} `json:"http"`
+	Print struct {
+		Style *string `json:"style"`
+	} `json:"print"`
 }
 
 // defaultFile 是首次运行时写入的默认配置。
 const defaultFile = `{
-  "//": "http.port：本机 HTTP 服务端口（桌面界面、API 与手机入口共用），修改后重启应用生效。",
+  "//": "http.port：本机 HTTP 服务端口（桌面界面、API 与手机入口共用），修改后重启应用生效；print.style：打印样式（green-a4 绿印横版 | classic-a4 白底黑框横版），桌面端切换后自动写回。",
   "http": {
     "port": 6680
+  },
+  "print": {
+    "style": "green-a4"
   }
 }
 `
@@ -64,6 +91,7 @@ func Load() (Config, error) {
 
 	path := filepath.Join(dir, FileName)
 	port := DefaultHTTPPort
+	printStyle := PrintStyleGreen
 	data, err := os.ReadFile(path)
 	switch {
 	case err == nil:
@@ -76,6 +104,14 @@ func Load() (Config, error) {
 				return Config{}, fmt.Errorf("配置文件 %s 中 http.port 不是有效端口：%d", path, p)
 			}
 			port = *fc.HTTP.Port
+		}
+		if fc.Print.Style != nil {
+			if s := *fc.Print.Style; !ValidPrintStyle(s) {
+				return Config{}, fmt.Errorf(
+					"配置文件 %s 中 print.style 不是有效样式：%q（可选 %s / %s）",
+					path, s, PrintStyleGreen, PrintStyleClassic)
+			}
+			printStyle = *fc.Print.Style
 		}
 	case errors.Is(err, os.ErrNotExist):
 		if err := writeDefaultFile(dir, path); err != nil {
@@ -95,6 +131,7 @@ func Load() (Config, error) {
 
 	return Config{
 		HTTP:     HTTP{Port: port},
+		Print:    Print{Style: printStyle},
 		DataDir:  dir,
 		FilePath: path,
 	}, nil

@@ -121,3 +121,73 @@ func pow10(pos int) int {
 	}
 	return p
 }
+
+// CellUnits 是「金额（大写）」11 个单位小格自左而右预印的单位：
+// 亿 仟 佰 拾 万 仟 佰 拾 元 角 分。格位下标与 Cells 的返回值对齐。
+var CellUnits = [11]string{"亿", "仟", "佰", "拾", "万", "仟", "佰", "拾", "元", "角", "分"}
+
+// cellDivisors 是格位 0..8（亿位到元位）对应的一元位数除数。
+var cellDivisors = [9]int64{100_000_000, 10_000_000, 1_000_000, 100_000, 10_000, 1_000, 100, 10, 1}
+
+// Cells 把 cents 分映射到 11 个「按单位分格」的格位，返回与 CellUnits 对齐
+// 的字符列表；空串表示该格留空。这是白底黑框（classic-a4）样式逐格打印
+// 大写金额的数据源。格位规则（暂定，以样张人工核对为准）：
+//   - 最高有效位之上、最低有效位之下的格位留空（末尾零不读，不占格）；
+//   - 连续零按 Upper 的读法合并为一个「零」，写在紧邻下一个有效数字左侧的
+//     格位（读法中「零」总出现在其后数字之前）；
+//   - 元位为零而角/分非零时，元格写「零」（即「零元…」的读法）；
+//   - 0 在元格写「零」（即「零元整」）；负数不是合法金额，按 0 处理。
+//
+// 格位最高只到亿位：金额 ≥ 10 亿元（消费端校验上限）时整数部分超出亿位的
+// 高位无法呈现，函数不会 panic，小写合计金额仍完整可读。
+func Cells(cents int64) [11]string {
+	var cells [11]string
+	if cents <= 0 {
+		cells[8] = digitList[0]
+		return cells
+	}
+	yuan := cents / 100
+	jiao := cents / 10 % 10
+	fen := cents % 10
+
+	if yuan == 0 {
+		cells[8] = digitList[0]
+	} else {
+		var digits [9]int
+		for i, div := range cellDivisors {
+			digits[i] = int(yuan / div % 10)
+		}
+		seen := false        // 是否已过最高有效位
+		zeroPending := false // 有效数字之间是否有待写的「零」
+		for i, d := range digits {
+			if d == 0 {
+				if seen {
+					zeroPending = true
+				}
+				continue
+			}
+			if zeroPending {
+				cells[i-1] = digitList[0]
+				zeroPending = false
+			}
+			cells[i] = digitList[d]
+			seen = true
+		}
+		// 循环结束后仍 pending 的零属于末尾零，不读也不占格。
+	}
+
+	switch {
+	case jiao == 0 && fen == 0:
+		// 整元，角分格留空。
+	case fen == 0:
+		cells[9] = digitList[jiao]
+	case jiao == 0:
+		// 「元零伍分」：缺角时角格写「零」占位。
+		cells[9] = digitList[0]
+		cells[10] = digitList[fen]
+	default:
+		cells[9] = digitList[jiao]
+		cells[10] = digitList[fen]
+	}
+	return cells
+}

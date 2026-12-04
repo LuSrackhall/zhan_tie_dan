@@ -29,6 +29,17 @@ const cjkProbe = "原始凭证粘贴单费用名称金额合计领导审批附�
 // 用于缺字探测与字体覆盖检查，保证金额大写的缺字日志有效。
 const rmbGlyphProbe = "零壹贰叁肆伍陆柒捌玖元角分整拾佰仟万亿"
 
+// classicCJKProbe 覆盖白底黑框样式的固定中文文字（标题、栏名、日期占位、
+// 单位与合计金额等），与绿印样式的探测串合并后做缺字检查。
+const classicCJKProbe = "金额（大写）合计原始凭证粘贴单部门事由报销人复核批准单据及附件共页日期年月日￥"
+
+// classicLatinText 是白底黑框样式的全部英文标签；这些文字用拉丁字体族
+// 绘制，缺字检查也针对实际绘制所用的字体面。
+const classicLatinText = "PASTE THE ORIGINAL RECEIPT DATE Y M D NUMBER OF ATTACHMENTS DEPARTMENT USE PREPARED CHECKED APPROVAL TOTAL AMOUNT IN WORDS"
+
+// latinProbe 是拉丁字体族候选的覆盖检查集（英文标签用到的字母与数字）。
+const latinProbe = classicLatinText + " 0123456789"
+
 // Disable typographic substitutions that map CJK runes to alternate glyphs
 // without a reverse cmap entry. Without this, PDF ToUnicode tables lose some
 // Chinese characters and text extraction/search returns U+FFFD.
@@ -182,6 +193,82 @@ func coversCJK(family *canvas.FontFamily) bool {
 		}
 	}
 	return true
+}
+
+// latinFontCandidates 返回各平台的拉丁无衬线字体候选（白底黑框样式的
+// 英文标签用）；全部不可用时回退主中文字体（中文字库通常自带拉丁字形）。
+func latinFontCandidates() []string {
+	switch runtime.GOOS {
+	case "darwin":
+		return []string{
+			"/System/Library/Fonts/Helvetica.ttc",
+			"/System/Library/Fonts/Supplemental/Arial.ttf",
+			"/System/Library/Fonts/Supplemental/Arial Unicode.ttf",
+			"/System/Library/Fonts/Supplemental/Verdana.ttf",
+		}
+	case "windows":
+		windowsDir := os.Getenv("WINDIR")
+		if windowsDir == "" {
+			windowsDir = `C:\Windows`
+		}
+		fonts := filepath.Join(windowsDir, "Fonts")
+		return []string{
+			filepath.Join(fonts, "arial.ttf"),
+			filepath.Join(fonts, "segoeui.ttf"),
+		}
+	default:
+		return []string{
+			"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+			"/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+			"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+			"/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+		}
+	}
+}
+
+// LoadLatinFamily 解析英文标签用的拉丁字体族：按平台候选逐个尝试，
+// 全部不可用时返回 nil（调用方回退中文字体族）。
+func LoadLatinFamily() *canvas.FontFamily {
+	for _, path := range latinFontCandidates() {
+		if _, err := os.Stat(path); err != nil {
+			continue
+		}
+		family := canvas.NewFontFamily("ztd-latin")
+		if err := family.LoadFontCollection(path, 0, canvas.FontRegular); err != nil {
+			continue
+		}
+		family.SetFeatures(safeFontFeatures)
+		if coversLatin(family.Face(12)) {
+			return family
+		}
+	}
+	return nil
+}
+
+// coversLatin 报告字体面是否覆盖英文标签所需的字母与数字。
+func coversLatin(face *canvas.FontFace) bool {
+	if face == nil || face.Font == nil {
+		return false
+	}
+	for _, r := range latinProbe {
+		if isSpace(r) {
+			continue
+		}
+		if face.Font.SFNT.GlyphIndex(r) == 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// latin 返回英文标签绘制用的字体族：优先系统拉丁无衬线字体（延迟解析，
+// 绿印样式不承担这项开销），解析失败时回退主中文字体族。
+func (g *Generator) latin() *canvas.FontFamily {
+	g.latinOnce.Do(func() { g.latinFamily = LoadLatinFamily() })
+	if g.latinFamily != nil {
+		return g.latinFamily
+	}
+	return g.family
 }
 
 // MissingGlyphs returns runes in s that the face cannot render.
