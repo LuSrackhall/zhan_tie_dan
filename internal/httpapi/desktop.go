@@ -18,7 +18,7 @@ type DesktopActions interface {
 // handlePrintSlip 渲染粘贴单 PDF 并用系统默认 PDF 阅读器打开。
 // 管理类接口：仅本机可访问（桌面窗口经 Wails 进程内资产通道）。
 func (s *Server) handlePrintSlip(w http.ResponseWriter, r *http.Request) {
-	if !requireJSONContent(w, r) {
+	if !requireJSONHeader(w, r) {
 		return
 	}
 	if s.desktop == nil {
@@ -41,7 +41,7 @@ func (s *Server) handlePrintSlip(w http.ResponseWriter, r *http.Request) {
 // handleSaveSlip 渲染粘贴单 PDF 并弹出系统保存对话框。
 // 用户取消返回 saved=false；headless 环境返回 503。
 func (s *Server) handleSaveSlip(w http.ResponseWriter, r *http.Request) {
-	if !requireJSONContent(w, r) {
+	if !requireJSONHeader(w, r) {
 		return
 	}
 	if s.desktop == nil || !s.desktop.CanSave() {

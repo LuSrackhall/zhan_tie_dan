@@ -84,9 +84,31 @@ func TestFormatID(t *testing.T) {
 	if !ValidID("PS-20261204-0042") {
 		t.Fatal("ValidID(合法 ID) = false，期望 true")
 	}
-	for _, id := range []string{"", "PS-20261204-42", "ps-20261204-0042", "PS-2026-0042", "PS-20261204-0042x"} {
+	for _, id := range []string{"", "PS-20261204-42", "PS-20261204-042", "ps-20261204-0042", "PS-2026-0042", "PS-20261204-0042x"} {
 		if ValidID(id) {
 			t.Fatalf("ValidID(%q) = true，期望 false", id)
+		}
+	}
+}
+
+// TestFormatIDSequenceBoundary 覆盖当日序号超过 9999 的边界：FormatID 的
+// %04d 会产出 5 位序号，ValidID 必须继续接受（此前正则固定 \d{4}，这类
+// ID 会被判非法，导致记录无法再通过 API 访问）。
+func TestFormatIDSequenceBoundary(t *testing.T) {
+	day := time.Date(2026, 12, 4, 10, 0, 0, 0, time.Local)
+	for _, tc := range []struct {
+		seq  int
+		want string
+	}{
+		{9999, "PS-20261204-9999"},
+		{10000, "PS-20261204-10000"},
+	} {
+		id := FormatID(day, tc.seq)
+		if id != tc.want {
+			t.Fatalf("FormatID(seq=%d) = %q，期望 %q", tc.seq, id, tc.want)
+		}
+		if !ValidID(id) {
+			t.Fatalf("ValidID(%q) = false，期望 true", id)
 		}
 	}
 }

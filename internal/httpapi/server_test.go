@@ -81,7 +81,8 @@ func (e *testEnv) do(req *http.Request) *httptest.ResponseRecorder {
 	return rec
 }
 
-// newRequest 构造请求并设置来源地址。
+// newRequest 构造请求并设置来源地址。真实 HTTP 请求总是携带 Host，这里
+// 默认填回环主机名；需要验证 Host 白名单的用例可覆盖 req.Host。
 func newRequest(method, target, body, remote string) *http.Request {
 	var rd io.Reader
 	if body != "" {
@@ -89,6 +90,15 @@ func newRequest(method, target, body, remote string) *http.Request {
 	}
 	req := httptest.NewRequest(method, target, rd)
 	req.RemoteAddr = remote
+	req.Host = "127.0.0.1:6680"
+	return req
+}
+
+// newAdminPost 构造管理类 POST（作废/打印/另存）请求：这些端点没有请求体，
+// 但按契约必须携带 JSON Content-Type。
+func newAdminPost(target, remote string) *http.Request {
+	req := newRequest(http.MethodPost, target, "", remote)
+	req.Header.Set("Content-Type", "application/json")
 	return req
 }
 
@@ -142,6 +152,17 @@ func TestHealthz(t *testing.T) {
 	}
 	if body["status"] != "ok" {
 		t.Fatalf("body = %v", body)
+	}
+}
+
+// TestHTTPServerTimeouts 确认对局域网开放的服务设置了各项超时，
+// 慢速/挂起连接不能无限占用资源。
+func TestHTTPServerTimeouts(t *testing.T) {
+	env := newTestEnv(t)
+	h := env.srv.http
+	if h.ReadHeaderTimeout <= 0 || h.ReadTimeout <= 0 || h.WriteTimeout <= 0 || h.IdleTimeout <= 0 {
+		t.Fatalf("timeouts not configured: header=%v read=%v write=%v idle=%v",
+			h.ReadHeaderTimeout, h.ReadTimeout, h.WriteTimeout, h.IdleTimeout)
 	}
 }
 

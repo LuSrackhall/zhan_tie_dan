@@ -91,7 +91,7 @@ func (s *Server) handleCreateSlip(w http.ResponseWriter, r *http.Request) {
 }
 
 // handleListSlips 列出粘贴单；status 查询参数可选（active|voided），
-// 为空表示全部。管理类接口：仅本机可访问（回环守卫在路由层）。
+// 为空表示全部。管理类接口：仅本机可访问（管理守卫在路由层）。
 func (s *Server) handleListSlips(w http.ResponseWriter, r *http.Request) {
 	status := slip.Status(strings.TrimSpace(r.URL.Query().Get("status")))
 	list, err := s.store.ListSlips(r.Context(), status)
@@ -161,9 +161,9 @@ func (s *Server) loadSlipPDF(w http.ResponseWriter, r *http.Request) (sl slip.Sl
 	return sl, pdf, true
 }
 
-// handleVoidSlip 作废粘贴单。管理类接口：仅本机可访问（回环守卫在路由层）。
+// handleVoidSlip 作废粘贴单。管理类接口：仅本机可访问（管理守卫在路由层）。
 func (s *Server) handleVoidSlip(w http.ResponseWriter, r *http.Request) {
-	if !requireJSONContent(w, r) {
+	if !requireJSONHeader(w, r) {
 		return
 	}
 	id, ok := pathID(w, r)
@@ -188,14 +188,30 @@ func pathID(w http.ResponseWriter, r *http.Request) (string, bool) {
 	return id, true
 }
 
-// requireJSONContent 要求请求体类型为 application/json。空 Content-Type 放行
-// （无请求体的 POST）；其余类型返回 415。严格的类型校验同时挡住跨站表单伪造
-// ——HTML 表单无法携带 application/json，而带该类型的跨站 fetch 会触发预检，
-// 本服务不响应 CORS，预检失败。
+// requireJSONContent 要求请求体类型为 application/json。空 Content-Type 放行：
+// create 端点必须有请求体，缺失类型会在 JSON 解码阶段被拒。其余类型返回 415，
+// 严格的类型校验挡住跨站表单伪造——HTML 表单无法携带 application/json。
 func requireJSONContent(w http.ResponseWriter, r *http.Request) bool {
+	return checkJSONContent(w, r, false)
+}
+
+// requireJSONHeader 用于没有请求体的管理类 POST（作废/打印/另存）：
+// 缺失 Content-Type 一律 415。浏览器跨站 no-cors POST 恰好是「无 body、
+// 无 Content-Type」的简单请求，不触发预检就能命中这些端点；强制声明
+// application/json 后，跨站调用必须携带该类型、触发预检，而本服务不响应
+// CORS，预检失败，请求被浏览器拦下。
+func requireJSONHeader(w http.ResponseWriter, r *http.Request) bool {
+	return checkJSONContent(w, r, true)
+}
+
+func checkJSONContent(w http.ResponseWriter, r *http.Request, requireHeader bool) bool {
 	ct := r.Header.Get("Content-Type")
 	if ct == "" {
-		return true
+		if !requireHeader {
+			return true
+		}
+		writeError(w, http.StatusUnsupportedMediaType, "json_required", "请求必须携带 Content-Type: application/json")
+		return false
 	}
 	mediaType, _, err := mime.ParseMediaType(ct)
 	if err != nil || mediaType != "application/json" {

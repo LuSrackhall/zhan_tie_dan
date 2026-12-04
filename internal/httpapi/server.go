@@ -59,7 +59,7 @@ type Server struct {
 
 // New 构建路由：静态入口（/app、/m）、健康检查与 /api 业务接口。
 // 手机端需要的接口（新建、查看、下载 PDF）面向局域网开放；管理类接口
-// （列表、作废、二维码）只接受本机来源，见 loopbackOnly。
+// （列表、作废、二维码）只接受本机来源，见 adminOnly。
 func New(opts Options) *Server {
 	logger := opts.Logger
 	if logger == nil {
@@ -91,11 +91,11 @@ func New(opts Options) *Server {
 	mux.HandleFunc("GET /api/slips/{id}", s.handleGetSlip)
 	mux.HandleFunc("GET /api/slips/{id}/pdf", s.handleSlipPDF)
 	// 管理类接口，仅本机（桌面窗口）可访问。
-	mux.Handle("GET /api/slips", s.loopbackOnly(http.HandlerFunc(s.handleListSlips)))
-	mux.Handle("POST /api/slips/{id}/void", s.loopbackOnly(http.HandlerFunc(s.handleVoidSlip)))
-	mux.Handle("POST /api/slips/{id}/print", s.loopbackOnly(http.HandlerFunc(s.handlePrintSlip)))
-	mux.Handle("POST /api/slips/{id}/save", s.loopbackOnly(http.HandlerFunc(s.handleSaveSlip)))
-	mux.Handle("GET /api/qrcode.png", s.loopbackOnly(http.HandlerFunc(s.handleQRCode)))
+	mux.Handle("GET /api/slips", s.adminOnly(http.HandlerFunc(s.handleListSlips)))
+	mux.Handle("POST /api/slips/{id}/void", s.adminOnly(http.HandlerFunc(s.handleVoidSlip)))
+	mux.Handle("POST /api/slips/{id}/print", s.adminOnly(http.HandlerFunc(s.handlePrintSlip)))
+	mux.Handle("POST /api/slips/{id}/save", s.adminOnly(http.HandlerFunc(s.handleSaveSlip)))
+	mux.Handle("GET /api/qrcode.png", s.adminOnly(http.HandlerFunc(s.handleQRCode)))
 	// 其余 /api/ 路径统一返回 JSON 404，便于前端统一处理。
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "接口不存在")
@@ -107,6 +107,11 @@ func New(opts Options) *Server {
 	s.http = &http.Server{
 		Handler:           mux,
 		ReadHeaderTimeout: 10 * time.Second,
+		// 服务对局域网开放，慢速/挂起连接不能无限占用资源。取值宽松：
+		// PDF 渲染为毫秒级，正常请求远达不到这些上限。
+		ReadTimeout:  30 * time.Second,
+		WriteTimeout: 120 * time.Second,
+		IdleTimeout:  180 * time.Second,
 	}
 	return s
 }
