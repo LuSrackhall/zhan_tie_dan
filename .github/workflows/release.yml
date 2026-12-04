@@ -137,6 +137,24 @@ jobs:
       - name: Build (wails3 task build)
         run: wails3 task build
 
+      # v0.1.1 热修：打包前对裸可执行文件与（如存在）.app 内主二进制做
+      # ad-hoc 签名（codesign --sign -），让二进制带稳定身份，降低 macOS
+      # 防火墙/AMFI 对未签名可执行文件的入站拦截风险；仍不做开发者签名
+      # 与公证，Gatekeeper 首次打开指引不变。
+      - name: Ad-hoc codesign (macOS)
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          bins=(bin/zhan-tie-dan)
+          for app in bin/*.app; do
+            bins+=("$app"/Contents/MacOS/*)
+          done
+          for bin in "${bins[@]}"; do
+            codesign --force --sign - "$bin"
+            codesign --verify --strict "$bin"
+            echo "ad-hoc signed: $bin"
+          done
+
       - name: Package zip
         run: |
           set -euo pipefail
@@ -190,7 +208,7 @@ jobs:
 
           ### macOS 使用说明
 
-          - 本版本为 Apple Silicon（arm64）构建，未签名、未公证；Intel Mac 请从源码构建。
+          - 本版本为 Apple Silicon（arm64）构建，仅做 ad-hoc 签名（codesign），未公证；Intel Mac 请从源码构建。
           - 解压后在「终端」进入解压目录，先清除隔离标记再运行：
             xattr -dr com.apple.quarantine zhan-tie-dan
             chmod +x zhan-tie-dan && ./zhan-tie-dan

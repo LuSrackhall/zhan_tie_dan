@@ -1,8 +1,12 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+
+import { formatTime } from "../format";
 
 // 手机扫码入口：二维码由后端按当前局域网 IP 实时生成（GET /api/qrcode.png），
 // 因此 IP 变化后重启应用或点击「刷新二维码」即可得到新地址。
+// 「最近一次手机访问」来自 GET /api/mobile-status（管理接口，仅本机可读），
+// 用于排查「扫码打不开」：手机一旦成功访问，这里会显示时间与来源 IP。
 
 type State = "loading" | "ready" | "no-lan" | "error";
 
@@ -11,6 +15,16 @@ const qrSrc = ref("");
 const mobileUrl = ref("");
 const candidates = ref<string[]>([]);
 const errorDetail = ref("");
+const lastSeenAt = ref<string | null>(null);
+const lastSeenIP = ref<string | null>(null);
+
+const lastSeenText = computed(() => {
+  if (!lastSeenAt.value) {
+    return "尚未有手机访问";
+  }
+  const from = lastSeenIP.value ? `（来自 ${lastSeenIP.value}）` : "";
+  return `最近一次手机访问：${formatTime(lastSeenAt.value)}${from}`;
+});
 
 let objectUrl = "";
 
@@ -58,19 +72,55 @@ async function loadQr() {
   }
 }
 
-onMounted(loadQr);
-onBeforeUnmount(revokeQr);
+async function loadMobileStatus() {
+  try {
+    const resp = await fetch("/api/mobile-status", { cache: "no-store" });
+    if (!resp.ok) {
+      return;
+    }
+    const body: { last_seen_at?: string | null; remote_ip?: string | null } = await resp.json();
+    lastSeenAt.value = body.last_seen_at ?? null;
+    lastSeenIP.value = body.remote_ip ?? null;
+  } catch {
+    // 状态探测失败不影响二维码主流程，保留上一次结果。
+  }
+}
+
+function refreshAll() {
+  void loadQr();
+  void loadMobileStatus();
+}
+
+let statusTimer: number | undefined;
+
+onMounted(() => {
+  refreshAll();
+  // 手机访问后无需手动刷新页面，状态每 10 秒自动更新。
+  statusTimer = window.setInterval(() => void loadMobileStatus(), 10_000);
+});
+
+onBeforeUnmount(() => {
+  revokeQr();
+  if (statusTimer !== undefined) {
+    window.clearInterval(statusTimer);
+  }
+});
 </script>
 
 <template>
   <section class="mobile-entry">
     <header class="head">
       <h2>手机扫码填单</h2>
-      <button type="button" class="refresh" :disabled="state === 'loading'" @click="loadQr">
+      <button type="button" class="refresh" :disabled="state === 'loading'" @click="refreshAll">
         {{ state === "loading" ? "生成中…" : "刷新二维码" }}
       </button>
     </header>
-    <p class="hint">手机与电脑需连接同一局域网（同一 Wi-Fi），扫码直达手机填单页。</p>
+    <p class="hint">
+      手机与电脑需连接同一局域网（同一 Wi-Fi），扫码直达手机填单页。
+      若扫码打不开：确认手机与电脑在同一 Wi-Fi；macOS 请在「系统设置 → 网络 → 防火墙」
+      中允许本应用接受传入连接；仍不行可依次尝试下方备选地址。
+    </p>
+    <p class="last-seen">{{ lastSeenText }}</p>
 
     <div v-if="state === 'loading'" class="status">正在生成二维码…</div>
 
@@ -140,6 +190,12 @@ h2 {
   color: var(--ink-muted);
   font-size: 0.85rem;
   line-height: 1.6;
+}
+
+.last-seen {
+  margin: 8px 0 0;
+  color: var(--ink-muted);
+  font-size: 0.8rem;
 }
 
 .ready {
