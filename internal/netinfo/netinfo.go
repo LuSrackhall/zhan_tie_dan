@@ -6,21 +6,50 @@ import (
 	"net"
 	"sort"
 	"strconv"
+	"strings"
 )
 
 // ErrNoLAN 表示当前没有可用的局域网 IPv4 地址。
 var ErrNoLAN = errors.New("未找到局域网 IPv4 地址，请确认电脑已连接网络并与手机处于同一局域网")
 
-// LANIPv4 返回首选的局域网 IPv4 地址。优先级见 rank：常见局域网段
-// 优先，其余非回环、非链路本地地址兜底。
+// defaultRouteDialAddr 是默认路由探测的目标地址：向公网 UDP 地址发起
+// connect 只让内核按当前路由表选出出口地址，不会真正发送报文（UDP 无
+// 握手）。223.5.5.5 是公共 DNS，仅作为取路由决策的锚点。
+const defaultRouteDialAddr = "223.5.5.5:53"
+
+// ifaceIPv4 描述一个网络接口上的 IPv4 地址。由 OS 采集层填充；过滤/排序
+// 等纯函数只消费该结构，测试可注入任意数据而不依赖真实网卡。
+type ifaceIPv4 struct {
+	// Iface 是接口名（如 en1、bridge100、"vEthernet (WSL)"）。
+	Iface string
+	// IP 是接口上的 IPv4 地址（可能是 IPv6，由过滤函数剔除）。
+	IP net.IP
+	// Mask 是接口自身的子网掩码；nil 表示未知（跳过网络/广播地址校验）。
+	Mask net.IPMask
+}
+
+// 采集与默认路由探测保留为包级变量，便于测试注入替身；
+// 生产路径始终使用下面的默认实现。
+var (
+	collectIPv4s      = collectInterfaceIPv4s
+	defaultRouteProbe = probeDefaultRouteIP
+)
+
+// LANIPv4 返回首选的局域网 IPv4 地址（LANIPv4s 的第一个）。
 func LANIPv4() (net.IP, error) {
-	return pick(localIPv4s())
+	ranked, err := LANIPv4s()
+	if err != nil {
+		return nil, err
+	}
+	return ranked[0], nil
 }
 
 // LANIPv4s 返回全部可用的局域网 IPv4 候选，已去重并按推荐优先级排序，
-// 首个即 LANIPv4 的选择。多网卡机器上供界面展示全部候选地址。
+// 首个即 LANIPv4 的选择。候选只来自物理接口：虚拟/隧道接口（虚拟机网桥、
+// VPN 等）的地址对手机不可达，一律排除。默认路由出口地址永远排在最前，
+// 其余按 rank 档位排序。多网卡机器上供界面展示全部候选地址。
 func LANIPv4s() ([]net.IP, error) {
-	ranked := rank(localIPv4s())
+	ranked := selectLANIPv4s(collectIPv4s(), defaultRouteProbe())
 	if len(ranked) == 0 {
 		return nil, ErrNoLAN
 	}
@@ -42,13 +71,15 @@ func URLFor(ip net.IP, port int) string {
 	return "http://" + net.JoinHostPort(ip.String(), strconv.Itoa(port)) + "/m"
 }
 
-// localIPv4s 收集所有启用接口上的非回环、非链路本地 IPv4 地址。
-func localIPv4s() []net.IP {
+// collectInterfaceIPv4s 是 OS 采集薄层：返回所有已启用接口上的 IPv4 地址。
+// 虚拟接口、回环、链路本地、网络/广播地址等过滤全部由 selectLANIPv4s
+// 完成，这里不做判断。
+func collectInterfaceIPv4s() []ifaceIPv4 {
 	ifaces, err := net.Interfaces()
 	if err != nil {
 		return nil
 	}
-	var out []net.IP
+	var out []ifaceIPv4
 	for _, iface := range ifaces {
 		if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 {
 			continue
@@ -58,39 +89,144 @@ func localIPv4s() []net.IP {
 			continue
 		}
 		for _, addr := range addrs {
-			var ip net.IP
 			switch v := addr.(type) {
 			case *net.IPNet:
-				ip = v.IP
+				out = append(out, ifaceIPv4{Iface: iface.Name, IP: v.IP, Mask: v.Mask})
 			case *net.IPAddr:
-				ip = v.IP
+				out = append(out, ifaceIPv4{Iface: iface.Name, IP: v.IP})
 			}
-			if ip == nil || ip.To4() == nil || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
-				continue
-			}
-			out = append(out, ip.To4())
 		}
 	}
 	return out
 }
 
-// pick 从候选地址中选出首选局域网 IPv4（rank 排序后的第一个）。
-func pick(addrs []net.IP) (net.IP, error) {
-	ranked := rank(addrs)
-	if len(ranked) == 0 {
-		return nil, ErrNoLAN
+// probeDefaultRouteIP 探测承载默认路由的出口 IPv4；探测失败返回 nil。
+func probeDefaultRouteIP() net.IP {
+	conn, err := net.Dial("udp4", defaultRouteDialAddr)
+	if err != nil {
+		return nil
 	}
-	return ranked[0], nil
+	defer conn.Close()
+	addr, ok := conn.LocalAddr().(*net.UDPAddr)
+	if !ok || addr.IP == nil {
+		return nil
+	}
+	return addr.IP.To4()
+}
+
+// selectLANIPv4s 是地址选择的纯函数核心：从注入的接口地址中过滤出物理
+// 局域网候选，按 rank 排序；若默认路由出口地址在候选集中，将其置顶。
+// 无候选时返回 nil。
+func selectLANIPv4s(addrs []ifaceIPv4, routeIP net.IP) []net.IP {
+	physical := make([]net.IP, 0, len(addrs))
+	for _, addr := range addrs {
+		if !isPhysicalLANIPv4(addr) {
+			continue
+		}
+		physical = append(physical, addr.IP.To4())
+	}
+	ranked := rank(physical)
+	if route4 := routeIP.To4(); route4 != nil {
+		for i, ip := range ranked {
+			if ip.Equal(route4) && i > 0 {
+				copy(ranked[1:i+1], ranked[:i])
+				ranked[0] = ip
+				break
+			}
+		}
+	}
+	return ranked
+}
+
+// isPhysicalLANIPv4 判断接口地址是否可作手机入口候选：
+//   - 排除虚拟/隧道接口（名单见 isVirtualInterface）；
+//   - 排除非 IPv4、回环、链路本地与未指派地址；
+//   - 排除接口掩码下的网络地址与广播地址（如 192.168.107.0/24 的 .0）。
+func isPhysicalLANIPv4(addr ifaceIPv4) bool {
+	if isVirtualInterface(addr.Iface) {
+		return false
+	}
+	ip4 := addr.IP.To4()
+	if ip4 == nil || ip4.IsLoopback() || ip4.IsLinkLocalUnicast() || ip4.IsUnspecified() {
+		return false
+	}
+	return !isNetworkOrBroadcast(ip4, addr.Mask)
+}
+
+// isNetworkOrBroadcast 判断 ip 是否是该掩码下的网络地址或广播地址。
+// 掩码未知或为 /31、/32（点对点/单主机，无网络与广播地址语义）时返回 false。
+func isNetworkOrBroadcast(ip net.IP, mask net.IPMask) bool {
+	if mask == nil {
+		return false
+	}
+	ones, bits := mask.Size()
+	if bits != 32 || ones >= 31 {
+		return false
+	}
+	network := ip.Mask(mask)
+	if ip.Equal(network) {
+		return true
+	}
+	broadcast := make(net.IP, net.IPv4len)
+	for i := range broadcast {
+		broadcast[i] = network[i] | ^mask[i]
+	}
+	return ip.Equal(broadcast)
+}
+
+// 各平台虚拟/隧道接口名单。手机只能访问真实局域网内的物理接口地址；
+// 虚拟机网桥、VPN、热点等接口的地址要么不可达、要么不属于手机所在网段，
+// 不能作为扫码入口（真实故障：bridge100/101 的 192.168.* 压过 Wi-Fi 的
+// 10.8.*，二维码指向了手机不可达的虚拟机网桥地址）。
+var (
+	// darwinVirtualPrefixes 是 macOS 虚拟/隧道接口前缀（接口名全小写）。
+	darwinVirtualPrefixes = []string{
+		"bridge", "utun", "vmenet", "awdl", "llw", "ap", "anpi", "gif", "stf", "nan",
+	}
+	// linuxVirtualPrefixes 是 Linux 常见虚拟接口前缀（docker0、br-xxxx、vethxxx 等）。
+	linuxVirtualPrefixes = []string{
+		"docker", "br-", "veth", "virbr", "tun", "tap",
+	}
+	// windowsVirtualKeywords 是 Windows 虚拟适配器名称关键字（不区分大小写的子串）。
+	windowsVirtualKeywords = []string{
+		"vEthernet", "Hyper-V", "VMware", "VirtualBox", "TAP", "Tailscale",
+		"ZeroTier", "WSL", "Docker", "Loopback", "Bluetooth",
+	}
+)
+
+// isVirtualInterface 按跨平台名单判断接口是否为虚拟/隧道接口。三份名单
+// 合并应用：各平台接口命名规则互不冲突（如 macOS 物理接口为 en*，不会
+// 命中其它平台的前缀），合并判断在任意平台上都更稳妥。
+func isVirtualInterface(name string) bool {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	for _, prefix := range darwinVirtualPrefixes {
+		if strings.HasPrefix(lower, prefix) {
+			return true
+		}
+	}
+	for _, prefix := range linuxVirtualPrefixes {
+		if strings.HasPrefix(lower, prefix) {
+			return true
+		}
+	}
+	for _, keyword := range windowsVirtualKeywords {
+		if strings.Contains(lower, strings.ToLower(keyword)) {
+			return true
+		}
+	}
+	return false
 }
 
 // rank 对候选地址去重并按推荐优先级排序：
 //  1. 192.168/16 —— 常见家庭/单位局域网；
 //  2. 172.16/12；
-//  3. 10/8 —— VPN 虚拟网卡多落在此段，排在 192.168 之后可避免把
-//     VPN 地址当作手机入口；
+//  3. 10/8 —— 常见企业网；排在 192.168 之后是因为历史上 VPN/虚拟网卡
+//     多落此段（v0.1.1 起虚拟接口已按接口名整类排除，档位保留以兼容
+//     既有语义：无默认路由时仍优先疑似的家庭/单位网段）；
 //  4. 其余非私网地址兜底。
 //
-// 同档按字符串序决出稳定顺序，与接口枚举顺序无关。
+// 同档按字符串序决出稳定顺序，与接口枚举顺序无关。默认路由出口地址的
+// 置顶在 selectLANIPv4s 中完成，本函数只负责档位内排序。
 func rank(addrs []net.IP) []net.IP {
 	seen := make(map[string]bool, len(addrs))
 	out := make([]net.IP, 0, len(addrs))

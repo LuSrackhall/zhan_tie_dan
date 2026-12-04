@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"sync/atomic"
 	"time"
 
 	"github.com/LuSrackhall/zhan_tie_dan/internal/config"
@@ -55,6 +56,9 @@ type Server struct {
 	lanIP   LANIPFunc
 	lanIPs  LANIPsFunc
 	http    *http.Server
+	// mobileAccess 是最近一次非回环来源访问手机端路径的快照，
+	// 供 GET /api/mobile-status 展示（内存值，无需持久化）。
+	mobileAccess atomic.Pointer[mobileAccessRecord]
 }
 
 // New 构建路由：静态入口（/app、/m）、健康检查与 /api 业务接口。
@@ -96,6 +100,7 @@ func New(opts Options) *Server {
 	mux.Handle("POST /api/slips/{id}/print", s.adminOnly(http.HandlerFunc(s.handlePrintSlip)))
 	mux.Handle("POST /api/slips/{id}/save", s.adminOnly(http.HandlerFunc(s.handleSaveSlip)))
 	mux.Handle("GET /api/qrcode.png", s.adminOnly(http.HandlerFunc(s.handleQRCode)))
+	mux.Handle("GET /api/mobile-status", s.adminOnly(http.HandlerFunc(s.handleMobileStatus)))
 	// 其余 /api/ 路径统一返回 JSON 404，便于前端统一处理。
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "接口不存在")
@@ -105,7 +110,8 @@ func New(opts Options) *Server {
 	})
 
 	s.http = &http.Server{
-		Handler:           mux,
+		// 外层中间件记录手机端访问，供桌面页展示「最近一次手机访问」。
+		Handler:           s.trackMobileAccess(mux),
 		ReadHeaderTimeout: 10 * time.Second,
 		// 服务对局域网开放，慢速/挂起连接不能无限占用资源。取值宽松：
 		// PDF 渲染为毫秒级，正常请求远达不到这些上限。

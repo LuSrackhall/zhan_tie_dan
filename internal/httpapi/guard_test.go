@@ -74,9 +74,10 @@ func TestAdminRoutesRejectForeignHost(t *testing.T) {
 	created := env.createSlip("事项", "甲", "desktop", loopbackAddr)
 
 	reqs := map[string]*http.Request{
-		"list":   newRequest(http.MethodGet, "/api/slips", "", loopbackAddr),
-		"qrcode": newRequest(http.MethodGet, "/api/qrcode.png", "", loopbackAddr),
-		"void":   newAdminPost("/api/slips/"+created.ID+"/void", loopbackAddr),
+		"list":          newRequest(http.MethodGet, "/api/slips", "", loopbackAddr),
+		"qrcode":        newRequest(http.MethodGet, "/api/qrcode.png", "", loopbackAddr),
+		"mobile-status": newRequest(http.MethodGet, "/api/mobile-status", "", loopbackAddr),
+		"void":          newAdminPost("/api/slips/"+created.ID+"/void", loopbackAddr),
 	}
 	for name, req := range reqs {
 		t.Run(name, func(t *testing.T) {
