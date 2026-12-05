@@ -31,11 +31,15 @@
  *   dist 是最新构建），产物 `static{` 静态检查在其后进行——干净 clone
  *   首跑不会在构建前失败，校验的也总是本次（或显式跳过构建时既有的）产物；
  * - playwright-core：优先 PLAYWRIGHT_CORE_PATH，其次本目录/仓库
- *   node_modules，最后回退到本机共享工作区的既有安装；
+ *   node_modules；
  * - Chromium：优先 SMOKE_CHROMIUM（可执行文件路径），否则自动搜索
- *   ~/Library/Caches/ms-playwright 与 ~/.cache/ms-playwright 的 chromium-*，
- *   再回退系统 Chrome；
+ *   ~/Library/Caches/ms-playwright（macOS）、~/.cache/ms-playwright（Linux）、
+ *   %LOCALAPPDATA%\ms-playwright（Windows）的 chromium-*，再回退系统 Chrome；
  * - SMOKE_KEEP=1 保留临时目录（数据目录/日志）便于排查。
+ *
+ * 跨平台约定：Windows 下 npm 等 .cmd 垫片通过 npm.cmd 启动、go build 产物
+ * 带 .exe 后缀、Playwright 浏览器缓存位于 %LOCALAPPDATA%——
+ * CI 的 windows-latest 冒烟 job 与 macOS/Linux 执行的是同一份脚本。
  */
 import { spawn } from "node:child_process";
 import { createServer as createNetServer } from "node:net";
@@ -95,7 +99,7 @@ function run(command, args, options = {}) {
       if (code === 0) {
         resolve();
       } else {
-        reject(new Error(`${command} ${args.join(" ")} 退出码 ${code}`));
+        reject(new Error(`${[command, ...args].join(" ")} 退出码 ${code}`));
       }
     });
   });
@@ -168,7 +172,11 @@ async function startServer(bin, workDir) {
       ...process.env,
       ZTD_HTTP_PORT: String(preferredPort),
       ZTD_DATA_DIR: dataDir,
+      // 临时目录沙箱：Unix 读 TMPDIR；Windows 上 Go 的 os.TempDir 读
+      // TMP/TEMP/USERPROFILE（忽略 TMPDIR），三个变量都指向同一沙箱目录（F4）。
       TMPDIR: tempDir,
+      TMP: tempDir,
+      TEMP: tempDir,
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -204,16 +212,27 @@ function stopServer(server) {
   if (!server || server.child.exitCode !== null) {
     return Promise.resolve();
   }
+  const child = server.child;
   return new Promise((resolve) => {
-    const timer = setTimeout(() => {
-      server.child.kill("SIGKILL");
-      resolve();
-    }, 5000);
-    server.child.once("exit", () => {
+    const finish = () => {
       clearTimeout(timer);
       resolve();
-    });
-    server.child.kill("SIGTERM");
+    };
+    const forceKill = () => {
+      if (process.platform === "win32") {
+        // Windows 上 child.kill 是 TerminateProcess 的映射；遇顽固进程用
+        // taskkill /T 连子进程树一起清理，保证临时目录可删除。
+        const killer = spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+        killer.on("exit", resolve);
+        killer.on("error", () => resolve());
+      } else {
+        child.kill("SIGKILL");
+        resolve();
+      }
+    };
+    const timer = setTimeout(forceKill, 5000);
+    child.once("exit", finish);
+    child.kill("SIGTERM");
   });
 }
 
@@ -225,19 +244,27 @@ function stopServer(server) {
 function startProxy(backendPort, { patchWorker }) {
   const state = { backendPort, patchWorker, workerChunkServed: 0 };
   const server = http.createServer((req, res) => {
+    // 浏览器在收尾阶段直接断开连接时，向已关闭 socket 的写入会以 error 事件
+    // 形式出现；冒烟代理忽略它，避免 teardown 竞态变成未捕获异常（F2）。
+    res.on("error", () => {});
+    // 代理上游请求禁用 keep-alive（F2）：浏览器关闭/服务被 kill 时，池化的
+    // 空闲上游连接会收到 RST，error 事件若落在已完成响应上会二次 writeHead
+    // 崩溃（ERR_HTTP_HEADERS_SENT）。agent:false + Connection: close 双保险。
     const upstream = http.request(
       {
         host: "127.0.0.1",
         port: state.backendPort,
         path: req.url,
         method: req.method,
-        headers: req.headers,
+        headers: { ...req.headers, connection: "close" },
+        agent: false,
       },
       (up) => {
         const headers = { ...up.headers };
         const contentType = String(up.headers["content-type"] || "");
         const cleanPath = String(req.url || "").split("?")[0];
         const isWorkerChunk = /\/assets\/pdfjs-worker-entry-[\w-]+\.js$/.test(cleanPath);
+        up.on("error", () => res.destroy());
         if (state.patchWorker && isWorkerChunk && contentType.includes("javascript")) {
           const chunks = [];
           up.on("data", (chunk) => chunks.push(chunk));
@@ -257,9 +284,16 @@ function startProxy(backendPort, { patchWorker }) {
       },
     );
     upstream.on("error", (err) => {
+      // 响应已开始/完成（或连接已销毁）时禁止二次 writeHead（F2）：收尾竞态下
+      // 上游 RST 的 error 会落在已完成响应上，只能销毁连接。
+      if (res.headersSent || res.writableEnded || res.destroyed) {
+        res.destroy();
+        return;
+      }
       res.writeHead(502, { "content-type": "text/plain; charset=utf-8" });
       res.end(`反向代理失败：${err.message}`);
     });
+    req.on("error", () => upstream.destroy());
     req.pipe(upstream);
   });
   return new Promise((resolve) => {
@@ -278,8 +312,6 @@ function resolvePlaywrightCore() {
   }
   candidates.push(path.join(frontendDir, "node_modules", "playwright-core"));
   candidates.push(path.join(repoRoot, "node_modules", "playwright-core"));
-  // 本机共享工作区里的既有安装（无 repo 依赖时的兜底，可用环境变量覆盖）。
-  candidates.push("/Users/srackhalllu/.workbuddy/binaries/node/workspace/node_modules/playwright-core");
   const errors = [];
   for (const candidate of candidates) {
     try {
@@ -299,8 +331,10 @@ function resolveChromium() {
     return process.env.SMOKE_CHROMIUM;
   }
   const cacheRoots = [
-    path.join(homedir(), "Library", "Caches", "ms-playwright"),
-    path.join(homedir(), ".cache", "ms-playwright"),
+    path.join(homedir(), "Library", "Caches", "ms-playwright"), // macOS
+    path.join(homedir(), ".cache", "ms-playwright"), // Linux
+    // Windows：playwright-core install 把浏览器装到 %LOCALAPPDATA%\ms-playwright。
+    path.join(process.env.LOCALAPPDATA || path.join(homedir(), "AppData", "Local"), "ms-playwright"),
   ];
   const innerPaths = [
     // Chrome for Testing 布局（playwright ≥1.49 安装到 chromium-<rev>/）：
@@ -330,9 +364,14 @@ function resolveChromium() {
       }
     }
   }
-  const systemChrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-  if (existsSync(systemChrome)) {
-    return systemChrome;
+  const systemChromeCandidates = [
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", // macOS
+    path.join(process.env.ProgramFiles || "C:\\Program Files", "Google", "Chrome", "Application", "chrome.exe"), // Windows
+  ];
+  for (const candidate of systemChromeCandidates) {
+    if (existsSync(candidate)) {
+      return candidate;
+    }
   }
   throw new Error("未找到 Chromium。请设置 SMOKE_CHROMIUM 指向可执行文件。");
 }
@@ -540,7 +579,15 @@ async function main() {
     if (!EXPECT_FAILURE) {
       if (process.env.SKIP_FRONTEND_BUILD !== "1") {
         console.log("-- npm run build（frontend）");
-        await run(process.platform === "win32" ? "npm.cmd" : "npm", ["run", "build"], { cwd: frontendDir });
+        if (process.platform === "win32") {
+          // Windows 的 npm 是 .cmd 垫片：Node ≥18.20.2/≥20.12.2 起禁止直接
+          // spawn .cmd（CVE-2024-27980 加固，会报 EINVAL），必须经 shell 启动。
+          // 用单命令字符串 + 空 args，避免 shell:true 携带 args 触发
+          // DEP0190 弃用告警（F5）。
+          await run("npm.cmd run build", [], { cwd: frontendDir, shell: true });
+        } else {
+          await run("npm", ["run", "build"], { cwd: frontendDir });
+        }
       }
       checkStaticBlocks();
     }
@@ -614,7 +661,8 @@ async function main() {
     if (KEEP_TMP) {
       console.log(`-- 临时目录保留：${workDir}`);
     } else {
-      rmSync(workDir, { recursive: true, force: true });
+      // Windows 上刚退出的进程可能短暂占住文件句柄，重试几次再放弃。
+      rmSync(workDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
     }
   }
 }

@@ -1,7 +1,7 @@
 name: CI
 
 # 触发方式：
-#   1. pull_request    —— 每个 PR 跑四个 job（仅改文档即 docs/** 与根目录 *.md 时不触发）；
+#   1. pull_request    —— 每个 PR 跑五个 job（仅改文档即 docs/** 与根目录 *.md 时不触发）；
 #   2. push main       —— 合入 main 后再跑同一套检查（同样忽略纯文档改动）；
 #   3. workflow_dispatch —— 手动触发。
 # 发版构建由 release.yml（tag v*）独占，本工作流不匹配任何 tag。
@@ -22,7 +22,10 @@ on:
 permissions:
   contents: read
 
-# PR 连推取消旧 run；main 的 run 不取消，保证每笔合入都有完整结果。
+# 与 GitHub 实际语义对齐：cancel-in-progress 只作用于正在进行的 run。
+# PR 连推时取消旧的在跑 run；同一 group 里排队中（尚未开始）的旧 run
+# 无论 cancel-in-progress 与否都会被新 run 取代。main 的 run 不取消，
+# 保证每笔合入都有完整结果。
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -43,17 +46,28 @@ jobs:
 
       # wails v3 的 Linux 实现走 CGO（pkg-config: gtk4 / webkitgtk-6.0 / x11），
       # go vet 与 go test 编译 cmd 及 internal/desktop 时依赖这些开发包的头文件。
-      - name: Install GTK4/WebKitGTK dev packages (CGO 编译依赖)
+      #
+      # 同时安装 CJK 字体，让字体相关测试在 Linux 上真正执行（而非 Skip）：
+      #   - fonts-arphic-uming：TrueType 的 uming.ttc，落在 pdfgen 的 Linux 候选
+      #     路径上，TestOpenAssemblySmoke 借此真正执行装配（选型与 smoke job 一致）；
+      #   - fonts-noto-cjk：提供 CFF-in-TTC 的 NotoSansCJK-Regular.ttc，会被
+      #     checkPDFEmbeddable 拒绝，TestLoadCandidateRejectsCFFInTTC 借此真正执行
+      #     CFF-in-TTC 拒绝路径（LoadFont 拒绝它后回落 uming，不影响装配测试）。
+      - name: Install GTK4/WebKitGTK dev packages + CJK fonts (CGO 编译与字体测试依赖)
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev libx11-dev
+            build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev libx11-dev \
+            fonts-arphic-uming fonts-noto-cjk
 
       - name: go vet
         run: go vet ./...
 
+      # -v 输出每个测试的 PASS/SKIP 行：字体相关测试（TestOpenAssemblySmoke /
+      # TestLoadCandidateRejectsCFFInTTC）的执行状态需要在 CI 日志中可核对，
+      # 非 verbose 输出不会打印被跳过的测试。
       - name: go test
-        run: go test ./...
+        run: go test -v ./...
 
   frontend:
     name: Frontend build
@@ -113,9 +127,12 @@ jobs:
 
       # 冒烟脚本优先从 frontend/node_modules 解析 playwright-core；
       # --no-save 不改动 package.json / package-lock.json（冒烟专用依赖，不入库）。
-      - name: Install playwright-core (冒烟依赖，不入库)
+      # 固定 1.62.1（评审 O-2）：CI 此前未固定版本、实际安装且全绿的即
+      # 1.62.x 系列，锁定以避免上游新版本改变浏览器行为导致冒烟误报。
+      # Windows 冒烟 job 使用同一版本。
+      - name: Install playwright-core (冒烟依赖，固定版本，不入库)
         working-directory: frontend
-        run: npm i --no-save playwright-core
+        run: npm i --no-save playwright-core@1.62.1
 
       # 安装 Chromium 到 ~/.cache/ms-playwright（冒烟脚本自动搜索该目录）；
       # --with-deps 一并安装无头运行所需的系统库。用 playwright-core 的 CLI
@@ -137,6 +154,51 @@ jobs:
 
       # 与本地发布前冒烟同一脚本：npm build → 产物静态检查 → go build →
       # 无头 Chromium 回归（预览渲染 / resize 复渲染 / 旧 API 删除模拟）。
+      - name: Run headless smoke
+        working-directory: frontend
+        run: npm run smoke:headless
+
+  # Windows 运行时冒烟（ztd-08cs）：开发在 macOS、用户绝大多数在 Windows，
+  # 不能只验证「能构建」——本 job 在 windows-latest 上真实启动 -headless
+  # 服务并跑无头 Chromium 回归，与 macOS 本机/Linux CI 同一份脚本。
+  smoke-headless-windows:
+    name: Headless smoke (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go (版本取自 go.mod)
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies (以 package-lock.json 为准)
+        working-directory: frontend
+        run: npm ci
+
+      # 与 Ubuntu 冒烟 job 相同的固定版本（见该 job 注释）。
+      - name: Install playwright-core (冒烟依赖，固定版本，不入库)
+        working-directory: frontend
+        run: npm i --no-save playwright-core@1.62.1
+
+      # 冒烟脚本构建的是纯 Go 的 -headless 二进制（wails 桌面壳在 Windows
+      # 上不需要 CGO 参与该构建），因此无需 MinGW；浏览器装入
+      # %LOCALAPPDATA%\ms-playwright，冒烟脚本会自动搜索该目录。
+      - name: Install Chromium for Playwright
+        working-directory: frontend
+        run: npx playwright-core install chromium
+
+      # Windows runner 自带 simsun/msyh 等中文字体（pdfgen 的 Windows
+      # 候选路径），服务启动成功即证明字体候选可用，无需安装字体。
       - name: Run headless smoke
         working-directory: frontend
         run: npm run smoke:headless
@@ -180,7 +242,7 @@ jobs:
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
       # 与仓库 Taskfile 对齐：wails3 task build（内部执行 go mod tidy →
-      # npm ci/install → npm run build → go build）。本 job 只验证构建，
+      # npm ci → npm run build → go build）。本 job 只验证构建，
       # 不创建 Release、不上传 Release 资产（发版由 release.yml 负责）。
       - name: Build (wails3 task build)
         run: wails3 task build
