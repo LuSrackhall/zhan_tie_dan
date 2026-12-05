@@ -40,45 +40,35 @@
  * 跨平台约定：Windows 下 npm 等 .cmd 垫片通过 npm.cmd 启动、go build 产物
  * 带 .exe 后缀、Playwright 浏览器缓存位于 %LOCALAPPDATA%——
  * CI 的 windows-latest 冒烟 job 与 macOS/Linux 执行的是同一份脚本。
+ *
+ * 共享底座在 scripts/lib/headless-common.mjs（与 acceptance-headless.mjs
+ * 共用服务构建/启动、反向代理、浏览器解析与 canvas 断言）。
  */
-import { spawn } from "node:child_process";
-import { createServer as createNetServer } from "node:net";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { createRequire } from "node:module";
-import http from "node:http";
+import {
+  assertNoErrorPanel,
+  buildServerBinary,
+  canvasCount,
+  checkStaticBlocks,
+  delay,
+  oldApisInitScript,
+  printResults,
+  resolveChromium,
+  resolvePlaywrightCore,
+  runNpm,
+  startProxy,
+  startServer,
+  stopServer,
+  waitCanvasRendered,
+} from "./lib/headless-common.mjs";
 
-const require = createRequire(import.meta.url);
 const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const frontendDir = path.resolve(scriptDir, "..");
 const repoRoot = path.resolve(frontendDir, "..");
 const distDir = path.join(repoRoot, "internal", "webassets", "dist");
-
-/** Safari 15 缺失 API 全集合：页面 realm 的删除（Playwright init script）。 */
-function oldApisInitScript() {
-  delete Promise.try;
-  delete Promise.withResolvers;
-  delete window.structuredClone;
-  delete Object.hasOwn;
-  delete Array.prototype.at;
-  delete Array.prototype.findLast;
-  delete window.DecompressionStream;
-  delete window.OffscreenCanvas;
-}
-
-/** Safari 15 缺失 API 全集合：worker realm 的删除（代理注入到 worker 产物首部）。 */
-const OLD_APIS_WORKER_PREAMBLE = `/* headless 冒烟：模拟 Safari 15 的 worker realm（删除缺失 API 全集合） */
-delete self.Promise.try;
-delete self.Promise.withResolvers;
-delete self.structuredClone;
-delete self.Object.hasOwn;
-delete self.Array.prototype.at;
-delete self.Array.prototype.findLast;
-delete self.DecompressionStream;
-delete self.OffscreenCanvas;
-`;
 
 const EXPECT_FAILURE = process.env.SMOKE_EXPECT_OLD_API_FAILURE === "1";
 const KEEP_TMP = process.env.SMOKE_KEEP === "1";
@@ -87,346 +77,6 @@ const results = [];
 function record(name, ok, detail = "") {
   results.push({ name, ok, detail });
   console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? ` — ${detail}` : ""}`);
-}
-
-const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-function run(command, args, options = {}) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { stdio: "inherit", ...options });
-    child.on("error", reject);
-    child.on("exit", (code) => {
-      if (code === 0) {
-        resolve();
-      } else {
-        reject(new Error(`${[command, ...args].join(" ")} 退出码 ${code}`));
-      }
-    });
-  });
-}
-
-/** 递归收集目录下的 .js 文件。 */
-function collectJsFiles(dir) {
-  const out = [];
-  for (const name of readdirSync(dir)) {
-    const full = path.join(dir, name);
-    const st = statSync(full);
-    if (st.isDirectory()) {
-      out.push(...collectJsFiles(full));
-    } else if (name.endsWith(".js")) {
-      out.push(full);
-    }
-  }
-  return out;
-}
-
-/** 检查 1：全部 JS 产物 `static{` 计数为 0。 */
-function checkStaticBlocks() {
-  if (!existsSync(distDir)) {
-    throw new Error(`未找到 ${distDir}：请先执行 npm run build`);
-  }
-  const files = collectJsFiles(distDir);
-  if (files.length === 0) {
-    throw new Error(`${distDir} 下没有 JS 产物：请先执行 npm run build`);
-  }
-  let total = 0;
-  const rows = [];
-  for (const file of files) {
-    const count = (readFileSync(file, "utf8").match(/static\s*\{/g) || []).length;
-    total += count;
-    rows.push(`${path.relative(repoRoot, file)}: ${count}`);
-  }
-  record("static{ 计数为 0", total === 0, `${files.length} 个 JS 产物；${rows.join("，")}`);
-}
-
-function freePort() {
-  return new Promise((resolve, reject) => {
-    const server = createNetServer();
-    server.on("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const port = server.address().port;
-      server.close(() => resolve(port));
-    });
-  });
-}
-
-/** 构建 Go 服务二进制（go:embed 会把当前 dist 打进二进制）。 */
-async function buildServerBinary(workDir) {
-  if (process.env.SMOKE_BIN) {
-    return process.env.SMOKE_BIN;
-  }
-  const bin = path.join(workDir, process.platform === "win32" ? "zhan-tie-dan-smoke.exe" : "zhan-tie-dan-smoke");
-  await run("go", ["build", "-o", bin, "./cmd/zhan-tie-dan"], { cwd: repoRoot });
-  return bin;
-}
-
-/** 启动 -headless 服务并等待 /healthz；返回 { child, port, log, stop }。 */
-async function startServer(bin, workDir) {
-  const preferredPort = await freePort();
-  const dataDir = path.join(workDir, "data");
-  const tempDir = path.join(workDir, "tmp");
-  mkdirSync(dataDir, { recursive: true });
-  mkdirSync(tempDir, { recursive: true });
-  const child = spawn(bin, ["-headless"], {
-    env: {
-      ...process.env,
-      ZTD_HTTP_PORT: String(preferredPort),
-      ZTD_DATA_DIR: dataDir,
-      // 临时目录沙箱：Unix 读 TMPDIR；Windows 上 Go 的 os.TempDir 读
-      // TMP/TEMP/USERPROFILE（忽略 TMPDIR），三个变量都指向同一沙箱目录（F4）。
-      TMPDIR: tempDir,
-      TMP: tempDir,
-      TEMP: tempDir,
-    },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  let log = "";
-  child.stdout.on("data", (chunk) => (log += chunk.toString()));
-  child.stderr.on("data", (chunk) => (log += chunk.toString()));
-  child.on("exit", (code) => {
-    log += `\n[server exited with code ${code}]`;
-  });
-
-  const deadline = Date.now() + 20000;
-  let port = preferredPort;
-  while (Date.now() < deadline) {
-    // 端口被占用时服务会向后顺延；以启动日志里的实际地址为准。
-    const match = log.match(/http:\/\/127\.0\.0\.1:(\d+)\/app\//);
-    if (match) {
-      port = Number(match[1]);
-    }
-    try {
-      const resp = await fetch(`http://127.0.0.1:${port}/healthz`);
-      if (resp.ok) {
-        return { child, port, log: () => log };
-      }
-    } catch {
-      // 服务尚未就绪，继续等待。
-    }
-    await delay(150);
-  }
-  throw new Error(`服务未在超时内就绪；日志：\n${log}`);
-}
-
-function stopServer(server) {
-  if (!server || server.child.exitCode !== null) {
-    return Promise.resolve();
-  }
-  const child = server.child;
-  return new Promise((resolve) => {
-    const finish = () => {
-      clearTimeout(timer);
-      resolve();
-    };
-    const forceKill = () => {
-      if (process.platform === "win32") {
-        // Windows 上 child.kill 是 TerminateProcess 的映射；遇顽固进程用
-        // taskkill /T 连子进程树一起清理，保证临时目录可删除。
-        const killer = spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" });
-        killer.on("exit", resolve);
-        killer.on("error", () => resolve());
-      } else {
-        child.kill("SIGKILL");
-        resolve();
-      }
-    };
-    const timer = setTimeout(forceKill, 5000);
-    child.once("exit", finish);
-    child.kill("SIGTERM");
-  });
-}
-
-/**
- * 反向代理：把浏览器请求转发给本机服务；patchWorker 为 true 时，在 pdf.js
- * worker 产物响应首部注入 Safari 15 缺失 API 删除（模拟旧 WebKit 的 worker realm）。
- * 用代理而不是 Playwright route 拦截，确保模块 worker 的脚本请求也经过修改。
- */
-function startProxy(backendPort, { patchWorker }) {
-  const state = { backendPort, patchWorker, workerChunkServed: 0 };
-  const server = http.createServer((req, res) => {
-    // 浏览器在收尾阶段直接断开连接时，向已关闭 socket 的写入会以 error 事件
-    // 形式出现；冒烟代理忽略它，避免 teardown 竞态变成未捕获异常（F2）。
-    res.on("error", () => {});
-    // 代理上游请求禁用 keep-alive（F2）：浏览器关闭/服务被 kill 时，池化的
-    // 空闲上游连接会收到 RST，error 事件若落在已完成响应上会二次 writeHead
-    // 崩溃（ERR_HTTP_HEADERS_SENT）。agent:false + Connection: close 双保险。
-    const upstream = http.request(
-      {
-        host: "127.0.0.1",
-        port: state.backendPort,
-        path: req.url,
-        method: req.method,
-        headers: { ...req.headers, connection: "close" },
-        agent: false,
-      },
-      (up) => {
-        const headers = { ...up.headers };
-        const contentType = String(up.headers["content-type"] || "");
-        const cleanPath = String(req.url || "").split("?")[0];
-        const isWorkerChunk = /\/assets\/pdfjs-worker-entry-[\w-]+\.js$/.test(cleanPath);
-        up.on("error", () => res.destroy());
-        if (state.patchWorker && isWorkerChunk && contentType.includes("javascript")) {
-          const chunks = [];
-          up.on("data", (chunk) => chunks.push(chunk));
-          up.on("end", () => {
-            const body = Buffer.concat([Buffer.from(OLD_APIS_WORKER_PREAMBLE), Buffer.concat(chunks)]);
-            headers["content-length"] = String(body.length);
-            delete headers["content-encoding"];
-            delete headers["transfer-encoding"];
-            state.workerChunkServed += 1;
-            res.writeHead(up.statusCode || 200, headers);
-            res.end(body);
-          });
-        } else {
-          res.writeHead(up.statusCode || 200, headers);
-          up.pipe(res);
-        }
-      },
-    );
-    upstream.on("error", (err) => {
-      // 响应已开始/完成（或连接已销毁）时禁止二次 writeHead（F2）：收尾竞态下
-      // 上游 RST 的 error 会落在已完成响应上，只能销毁连接。
-      if (res.headersSent || res.writableEnded || res.destroyed) {
-        res.destroy();
-        return;
-      }
-      res.writeHead(502, { "content-type": "text/plain; charset=utf-8" });
-      res.end(`反向代理失败：${err.message}`);
-    });
-    req.on("error", () => upstream.destroy());
-    req.pipe(upstream);
-  });
-  return new Promise((resolve) => {
-    server.listen(0, "127.0.0.1", () => {
-      state.port = server.address().port;
-      state.close = () => new Promise((done) => server.close(done));
-      resolve(state);
-    });
-  });
-}
-
-function resolvePlaywrightCore() {
-  const candidates = [];
-  if (process.env.PLAYWRIGHT_CORE_PATH) {
-    candidates.push(process.env.PLAYWRIGHT_CORE_PATH);
-  }
-  candidates.push(path.join(frontendDir, "node_modules", "playwright-core"));
-  candidates.push(path.join(repoRoot, "node_modules", "playwright-core"));
-  const errors = [];
-  for (const candidate of candidates) {
-    try {
-      return require(candidate);
-    } catch (err) {
-      errors.push(`${candidate}: ${err.code || err.message}`);
-    }
-  }
-  throw new Error(
-    "未找到 playwright-core。请安装（npm i -D playwright-core）或设置 PLAYWRIGHT_CORE_PATH。尝试过：\n" +
-      errors.join("\n"),
-  );
-}
-
-function resolveChromium() {
-  if (process.env.SMOKE_CHROMIUM) {
-    return process.env.SMOKE_CHROMIUM;
-  }
-  const cacheRoots = [
-    path.join(homedir(), "Library", "Caches", "ms-playwright"), // macOS
-    path.join(homedir(), ".cache", "ms-playwright"), // Linux
-    // Windows：playwright-core install 把浏览器装到 %LOCALAPPDATA%\ms-playwright。
-    path.join(process.env.LOCALAPPDATA || path.join(homedir(), "AppData", "Local"), "ms-playwright"),
-  ];
-  const innerPaths = [
-    // Chrome for Testing 布局（playwright ≥1.49 安装到 chromium-<rev>/）：
-    // mac / linux / win 三平台的实际解包路径。
-    path.join("chrome-mac-arm64", "Google Chrome for Testing.app", "Contents", "MacOS", "Google Chrome for Testing"),
-    path.join("chrome-mac-x64", "Google Chrome for Testing.app", "Contents", "MacOS", "Google Chrome for Testing"),
-    path.join("chrome-linux64", "chrome"),
-    path.join("chrome-linux-arm64", "chrome"),
-    path.join("chrome-win64", "chrome.exe"),
-    // 旧版 playwright（<1.49）的 chromium 构建布局。
-    path.join("chrome-linux", "chrome"),
-    path.join("chrome-win", "chrome.exe"),
-  ];
-  for (const root of cacheRoots) {
-    if (!existsSync(root)) {
-      continue;
-    }
-    const dirs = readdirSync(root)
-      .filter((name) => /^chromium-\d+$/.test(name))
-      .sort((a, b) => Number(b.split("-")[1]) - Number(a.split("-")[1]));
-    for (const dir of dirs) {
-      for (const inner of innerPaths) {
-        const candidate = path.join(root, dir, inner);
-        if (existsSync(candidate)) {
-          return candidate;
-        }
-      }
-    }
-  }
-  const systemChromeCandidates = [
-    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", // macOS
-    path.join(process.env.ProgramFiles || "C:\\Program Files", "Google", "Chrome", "Application", "chrome.exe"), // Windows
-  ];
-  for (const candidate of systemChromeCandidates) {
-    if (existsSync(candidate)) {
-      return candidate;
-    }
-  }
-  throw new Error("未找到 Chromium。请设置 SMOKE_CHROMIUM 指向可执行文件。");
-}
-
-/** 等待 selector 匹配的 canvas 渲染出非纯白内容；返回非白像素占比。 */
-async function waitCanvasRendered(page, selector, timeoutMs = 20000) {
-  const deadline = Date.now() + timeoutMs;
-  let ratio = -1;
-  while (Date.now() < deadline) {
-    ratio = await page.evaluate((sel) => {
-      const canvas = document.querySelector(sel);
-      if (!(canvas instanceof HTMLCanvasElement) || !canvas.width || !canvas.height) {
-        return -1;
-      }
-      const context = canvas.getContext("2d");
-      if (!context) {
-        return -2;
-      }
-      let data;
-      try {
-        data = context.getImageData(0, 0, canvas.width, canvas.height).data;
-      } catch {
-        return -3;
-      }
-      const total = data.length / 4;
-      const threshold = Math.max(32, Math.floor(total * 0.002));
-      let nonWhite = 0;
-      for (let i = 0; i < data.length; i += 4) {
-        if (data[i] < 245 || data[i + 1] < 245 || data[i + 2] < 245) {
-          nonWhite += 1;
-          if (nonWhite > threshold) {
-            return nonWhite / total;
-          }
-        }
-      }
-      return nonWhite / total;
-    }, selector);
-    if (ratio > 0.002) {
-      return ratio;
-    }
-    await delay(120);
-  }
-  throw new Error(`canvas 未正常渲染（${selector}，非白像素占比 ${ratio}）`);
-}
-
-async function canvasCount(page, selector) {
-  return page.locator(selector).count();
-}
-
-async function assertNoErrorPanel(page) {
-  const count = await page.locator(".state-panel.is-error").count();
-  if (count > 0) {
-    const text = await page.locator(".state-panel.is-error").first().innerText();
-    throw new Error(`出现错误态面板：${text.replace(/\s+/g, " ").trim()}`);
-  }
 }
 
 /** 桌面 /app：建单行 → 预览渲染 → resize x2 → 返回列表再进入。 */
@@ -579,21 +229,14 @@ async function main() {
     if (!EXPECT_FAILURE) {
       if (process.env.SKIP_FRONTEND_BUILD !== "1") {
         console.log("-- npm run build（frontend）");
-        if (process.platform === "win32") {
-          // Windows 的 npm 是 .cmd 垫片：Node ≥18.20.2/≥20.12.2 起禁止直接
-          // spawn .cmd（CVE-2024-27980 加固，会报 EINVAL），必须经 shell 启动。
-          // 用单命令字符串 + 空 args，避免 shell:true 携带 args 触发
-          // DEP0190 弃用告警（F5）。
-          await run("npm.cmd run build", [], { cwd: frontendDir, shell: true });
-        } else {
-          await run("npm", ["run", "build"], { cwd: frontendDir });
-        }
+        await runNpm(["run", "build"], { cwd: frontendDir });
       }
-      checkStaticBlocks();
+      const check = checkStaticBlocks(distDir, repoRoot);
+      record("static{ 计数为 0", check.total === 0, `${check.files} 个 JS 产物；${check.rows.join("，")}`);
     }
 
     console.log("-- go build（嵌入 dist 的 -headless 服务）");
-    const bin = await buildServerBinary(workDir);
+    const bin = await buildServerBinary({ repoRoot, workDir });
     server = await startServer(bin, workDir);
     console.log(`-- 服务已就绪：http://127.0.0.1:${server.port}`);
 
@@ -614,7 +257,7 @@ async function main() {
     }
     const seedSlip = await seedResp.json();
 
-    const { chromium } = resolvePlaywrightCore();
+    const { chromium } = resolvePlaywrightCore(frontendDir, repoRoot);
     const executablePath = resolveChromium();
     console.log(`-- Chromium：${executablePath}`);
     browser = await chromium.launch({ executablePath, headless: true });
@@ -668,10 +311,7 @@ async function main() {
 }
 
 function finish(ok) {
-  console.log("\n== 结果 ==");
-  for (const item of results) {
-    console.log(`${item.ok ? "PASS" : "FAIL"}  ${item.name}${item.detail ? ` — ${item.detail}` : ""}`);
-  }
+  printResults(results);
   if (!ok) {
     process.exitCode = 1;
   } else {
@@ -681,9 +321,6 @@ function finish(ok) {
 
 main().catch((err) => {
   console.error(`冒烟失败：${err && err.stack ? err.stack : err}`);
-  console.log("\n== 结果 ==");
-  for (const item of results) {
-    console.log(`${item.ok ? "PASS" : "FAIL"}  ${item.name}${item.detail ? ` — ${item.detail}` : ""}`);
-  }
+  printResults(results);
   process.exitCode = 1;
 });

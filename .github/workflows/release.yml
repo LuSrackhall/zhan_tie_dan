@@ -177,12 +177,95 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      # 读取同 commit 的 main CI run 与三端 acceptance 工件（不重跑验收）。
+      actions: read
     steps:
+      - name: Checkout (打包脚本需要)
+        uses: actions/checkout@v4
+
       - name: Download build artifacts
         uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
+
+      # 发版前提：tag 指向的 commit 必须已在 main 上全绿。轮询 main 上同一
+      # commit 的 push run（≤20 分钟），不重跑验收；找不到 / 未完成 / 结论
+      # 非 success 一律失败——把「打 tag 前 main 全绿」从约定变成机制。
+      - name: Wait for main CI run on the tagged commit (≤20 min)
+        id: main-run
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 40); do
+            line="$(gh run list --commit "$GITHUB_SHA" --branch main --workflow CI \
+              --json databaseId,event,status,conclusion --limit 20 \
+              --jq 'first(.[] | select(.event == "push")) | "\(.databaseId) \(.status) \(.conclusion // "")"')"
+            run_id="${line%% *}"
+            status="${line#* }"
+            status="${status%% *}"
+            if [ -n "$run_id" ] && [ "$status" = "completed" ]; then
+              conclusion="${line##* }"
+              if [ "$conclusion" != "success" ]; then
+                echo "错误：main 上同一 commit 的 CI run $run_id 结论为 $conclusion，按发版规则不应打 tag；请 rerun main 后重跑本 job" >&2
+                exit 1
+              fi
+              echo "main 上 CI run $run_id 已全绿"
+              echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "第 $attempt/40 次：main 上同一 commit 的 CI run 尚未完成（${line:-未找到}），30 秒后重试..."
+            sleep 30
+          done
+          echo "错误：20 分钟内未等到 main 上同一 commit 的 CI 全绿（找不到 run 或未完成）；按发版规则不应打 tag；请 rerun main 后重跑本 job" >&2
+          exit 1
+
+      # 三端 acceptance 工件来自 main 上同一 commit 的 CI run（保留 90 天），
+      # 失败重试 3 次；下载失败直接终止发布。
+      - name: Download acceptance artifacts from the main run (retry 3x)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MAIN_RUN_ID: ${{ steps.main-run.outputs.run_id }}
+        run: |
+          set -euo pipefail
+          for platform in linux-chromium macos-webkit windows-chromium; do
+            ok=0
+            for attempt in 1 2 3; do
+              if gh run download "$MAIN_RUN_ID" -n "acceptance-$platform" -D "evidence/$platform"; then
+                ok=1
+                break
+              fi
+              echo "下载 acceptance-$platform 失败（第 $attempt/3 次），重试..." >&2
+              sleep 10
+            done
+            if [ "$ok" -ne 1 ]; then
+              echo "错误：无法从 main run $MAIN_RUN_ID 下载 acceptance-$platform" >&2
+              exit 1
+            fi
+          done
+
+      # 生成 3 个平台验收包 + 1 个教程包（教程包取 Windows 端工件）；
+      # 每个包写入 SHA256SUMS 并在脚本内自校验。
+      - name: Package acceptance & tutorial zips (3 + 1, self-verified)
+        run: |
+          set -euo pipefail
+          python3 -I scripts/package-acceptance.py \
+            --tag "$GITHUB_REF_NAME" \
+            --evidence-dir evidence \
+            --out-dir dist
+
+      # 发布资产共 6 个 zip：双平台程序 + 3 个验收包 + 1 个教程包。
+      - name: Assert exactly 6 release assets
+        run: |
+          set -euo pipefail
+          count="$(find dist -maxdepth 1 -name '*.zip' -type f | wc -l | tr -d ' ')"
+          if [ "$count" -ne 6 ]; then
+            echo "错误：发布资产应为 6 个 zip，实际 $count 个" >&2
+            ls -lh dist >&2
+            exit 1
+          fi
+          ls -lh dist
 
       - name: Create release and upload assets
         env:
@@ -195,10 +278,18 @@ jobs:
 
           绿色免安装版：下载对应平台的 zip，解压即用；数据只存本机，不出内网。
 
-          | 平台 | 资产文件 | 说明 |
+          | 资产 | 内容 | 说明 |
           | --- | --- | --- |
-          | Windows 10/11（x64） | zhan-tie-dan-${version}-windows-amd64.zip | 解压得到 zhan-tie-dan.exe，双击运行 |
-          | macOS（Apple Silicon） | zhan-tie-dan-${version}-macos-arm64.zip | 解压得到 zhan-tie-dan 可执行文件 |
+          | zhan-tie-dan-${version}-windows-amd64.zip | Windows 10/11（x64）程序 | 解压得到 zhan-tie-dan.exe，双击运行 |
+          | zhan-tie-dan-${version}-macos-arm64.zip | macOS（Apple Silicon）程序 | 解压得到 zhan-tie-dan 可执行文件 |
+          | zhan-tie-dan-tutorial-${version}.zip | 使用教程包 | 粘贴单使用教程.html + 演示录像 + 示例 PDF |
+          | zhan-tie-dan-acceptance-${version}-linux-chromium.zip | Linux 验收包 | 业务验收报告 + 过程录像 + 手机侧录像 + 示例 PDF |
+          | zhan-tie-dan-acceptance-${version}-windows-chromium.zip | Windows 验收包 | 同上（Windows 运行时证据） |
+          | zhan-tie-dan-acceptance-${version}-macos-webkit.zip | macOS 验收包 | 同上（WebKit 运行时证据） |
+
+          ### 怎么看验收报告
+
+          下载对应平台的验收包，解压后双击「业务验收报告.html」即可离线查看：每一步有判定、过程截图与「▶ 看本步过程」录像跳转；「手机侧录像.webm」是手机页面的独立录像；「示例粘贴单.pdf」是本次运行真实生成的示例（含金额大写）。教程包面向最终用户：解压后打开「粘贴单使用教程.html」。
 
           ### Windows 使用说明
 

@@ -76,5 +76,7 @@ build/linux/bin/
 # ================= 测试 / 本地调试产物 =================
 # 注意：不要忽略 *.pdf —— testdata 里的 golden PDF 需要入库
 test-results/
+# 三端验收脚本的本地产物（报告/录像/示例 PDF/教程，CI 以 artifact 上传）
+acceptance-out/
 *.tmp
 *.log

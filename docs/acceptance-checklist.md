@@ -105,11 +105,12 @@
 > 脚本在真实 `-headless` 服务 + 打包产物上跑无头 Chromium，不替代下方
 > A–G 真机项，但应在打 tag 前全部通过。
 >
-> CI 同步：同一套 headless 冒烟已接入 GitHub Actions（`.github/workflows/ci.yml`
-> 的 smoke-headless 与 smoke-headless-windows 两个 job），PR 与 main 推送时
-> 分别在 Linux 与 Windows 上自动执行——Windows job 在真实 Windows runner 上
-> 启动服务并跑同一份脚本，覆盖「用户主要在 Windows」的运行时回归；本节本地
-> 手工冒烟保留为发版前在目标机上的步骤，H-1 / H-2 的操作方式不变。
+> CI 同步：headless 冒烟已升级为三端 acceptance 矩阵（`.github/workflows/ci.yml`
+> 的 acceptance job，Linux·Chromium / Windows·Chromium / macOS·WebKit 各一份），
+> PR 与 main 推送时自动执行：每端在真实 runner 上启动服务、跑完整业务验收
+> （含本节全部冒烟断言），并上传 `acceptance-<平台>` 工件（报告/录像/示例 PDF/
+> 教程，保留 90 天）。本节本地手工冒烟保留为发版前在目标机上的步骤，H-1 / H-2
+> 的操作方式不变；三端验收报告怎么看见 J 节。
 
 | 编号 | 步骤 | 预期结果 | 实测结果 |
 |---|---|---|---|
@@ -136,6 +137,33 @@
 |---|---|---|---|
 | I-1 | 在仓库根目录执行 `scripts/verify-release.sh <tag>`（如 `scripts/verify-release.sh v0.3.1`；需已登录 `gh`） | 退出码 0：双平台 zip 下载成功、`unzip -t` 完整性通过、根目录仅含对应平台二进制（`zhan-tie-dan.exe` / `zhan-tie-dan`）且大小在合理区间；macOS 包内二进制 `codesign --verify --strict` 通过（ad-hoc）；输出「核验结论」表格，可整段粘贴到本清单/PR 描述 | |
 
+## J. 三端自动验收报告与教程包怎么看（自动项，CI / Release 产出）
+
+> 目的：发布产品里自带「一眼能看的验证报告」与「面向用户的使用教程」，
+> 开发（macOS/WebKit）、测试（CI 三端）、发布（Release 资产）保持一致
+> （ztd-b1zo 起）。CI 的 acceptance 矩阵每端产出 5 个文件；发版时 release job
+> 从 main 同 commit 的 CI run 取回三端工件，打包成 3 个验收包与 1 个教程包
+> 随 Release 发布（资产共 6 个）。
+
+| 编号 | 步骤 | 预期结果 | 实测结果 |
+|---|---|---|---|
+| J-1 | CI：打开 PR / main 的 Actions run，查看 Acceptance（Linux·Chromium / Windows·Chromium / macOS·WebKit）三个 job | 全部绿色；每个 job 的 artifacts 里有 `acceptance-<平台>`（保留 90 天），含业务验收报告.html、验收过程录像.webm、手机侧录像.webm、示例粘贴单.pdf、粘贴单使用教程.html | |
+| J-2 | 下载任一端的 `acceptance-<平台>` 工件并解压，双击「业务验收报告.html」 | 单文件离线打开：顶部显示版本/commit/运行环境/浏览器/时间与总分；每一步有判定、过程截图（点击放大）与「▶ 看本步过程」；两段录像可播放并可按步骤跳转；示例 PDF 可打开，含中文与金额大写 | |
+| J-3 | 打开「粘贴单使用教程.html」 | 面向用户的 5 步教程（安装启动 / 建单 / 预览与打印 / 样式切换 / 手机扫码），三段式文案与截图齐全，不出现测试元信息；演示录像可播放、可调速度 | |
+| J-4 | 发版后检查 Release 资产 | 共 6 个：双平台程序包、`zhan-tie-dan-tutorial-<tag>.zip`、3 个 `zhan-tie-dan-acceptance-<tag>-<平台>.zip`；每个包内 SHA256SUMS 与文件一致（解压后 `shasum -a 256 -c SHA256SUMS`） | |
+| J-5 | release job 发版前提 | tag 指向的 commit 在 main 上的 CI run 必须 completed 且 success（release job 轮询 ≤20 分钟）；否则发布失败——「打 tag 前 main 全绿」是机制而不是约定 | |
+
+本地发版前自测（不替代 J-1 的 CI 三端证据）：
+
+```bash
+cd frontend
+npm run acceptance:headless -- --browser=chromium   # Linux/Windows 形态
+npm run acceptance:headless -- --browser=webkit     # macOS WKWebView 形态
+# 产物在 acceptance-out/；打包演练（三端工件目录可用占位文件）：
+python3 -I scripts/package-acceptance.py --tag v0.0.0 \
+  --evidence-dir <三端工件目录> --out-dir /tmp/acceptance
+```
+
 ## 结果汇总
 
 | 分区 | 通过 | 失败 | 备注 |
@@ -149,6 +177,7 @@
 | G macOS 热修 | | | |
 | H 发布前自动冒烟 | | | |
 | I 发版后核验 | | | |
+| J 三端验收报告与教程包 | | | |
 
 验收结论：☐ 通过　☐ 有条件通过（附问题清单）　☐ 不通过
 

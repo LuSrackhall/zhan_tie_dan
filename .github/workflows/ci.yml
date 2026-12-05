@@ -1,10 +1,12 @@
 name: CI
 
 # 触发方式：
-#   1. pull_request    —— 每个 PR 跑五个 job（仅改文档即 docs/** 与根目录 *.md 时不触发）；
+#   1. pull_request    —— 每个 PR 跑六 job（仅改文档即 docs/** 与根目录 *.md 时不触发）；
 #   2. push main       —— 合入 main 后再跑同一套检查（同样忽略纯文档改动）；
 #   3. workflow_dispatch —— 手动触发。
-# 发版构建由 release.yml（tag v*）独占，本工作流不匹配任何 tag。
+# 六 job = test-linux / frontend / acceptance × 3（Linux·Chromium、Windows·Chromium、
+# macOS·WebKit）/ build-windows。发版构建由 release.yml（tag v*）独占，本工作流
+# 不匹配任何 tag。
 on:
   pull_request:
     paths-ignore:
@@ -93,10 +95,34 @@ jobs:
         working-directory: frontend
         run: npm run build
 
-  smoke-headless:
-    name: Headless smoke
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
+  # 三端业务验收（ztd-b1zo）：把 headless 冒烟升级为三端 acceptance 矩阵。
+  # 每端在真实 -headless 服务 + go:embed 打包产物上跑完整业务路径（建单与
+  # 大写断言 / 样式切换 / 预览非白 / resize / 旧 API 全集合删除模拟 / 手机页），
+  # 产出业务验收报告 HTML、两段过程录像、示例 PDF 与使用教程；artifact 保留
+  # 90 天，发版时由 release.yml 从 main 同 commit 的 run 汇总为发布资产。
+  # 既有断言不弱化：static{ 计数 0、预览非白、resize、旧 API 模拟（含
+  # workerChunkServed 断言）全部包含在 acceptance 脚本内。
+  acceptance:
+    name: Acceptance (${{ matrix.label }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            label: Linux · Chromium
+            artifact: linux-chromium
+            browser: chromium
+          - os: windows-latest
+            label: Windows · Chromium
+            artifact: windows-chromium
+            browser: chromium
+          # macOS 用 WebKit：生产桌面壳是 WKWebView，与真实渲染引擎一致。
+          - os: macos-latest
+            label: macOS · WebKit
+            artifact: macos-webkit
+            browser: webkit
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -113,9 +139,10 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
-      # 冒烟脚本会用 go build 构建 -headless 服务二进制，Linux 上同样需要
+      # 验收脚本会用 go build 构建 -headless 服务二进制，Linux 上需要
       # GTK4/WebKitGTK 头文件（见 test-linux 的说明）。
-      - name: Install GTK4/WebKitGTK dev packages (CGO 编译依赖)
+      - name: Install GTK4/WebKitGTK dev packages (Linux，CGO 编译依赖)
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
@@ -125,83 +152,55 @@ jobs:
         working-directory: frontend
         run: npm ci
 
-      # 冒烟脚本优先从 frontend/node_modules 解析 playwright-core；
-      # --no-save 不改动 package.json / package-lock.json（冒烟专用依赖，不入库）。
-      # 固定 1.62.1（评审 O-2）：CI 此前未固定版本、实际安装且全绿的即
-      # 1.62.x 系列，锁定以避免上游新版本改变浏览器行为导致冒烟误报。
-      # Windows 冒烟 job 使用同一版本。
-      - name: Install playwright-core (冒烟依赖，固定版本，不入库)
+      # 验收脚本优先从 frontend/node_modules 解析 playwright-core；
+      # --no-save 不改动 package.json / package-lock.json（验收专用依赖，不入库）。
+      # 固定 1.62.1（评审 O-2）：锁定以避免上游新版本改变浏览器行为导致误报。
+      - name: Install playwright-core (验收依赖，固定版本，不入库)
         working-directory: frontend
         run: npm i --no-save playwright-core@1.62.1
 
-      # 安装 Chromium 到 ~/.cache/ms-playwright（冒烟脚本自动搜索该目录）；
-      # --with-deps 一并安装无头运行所需的系统库。用 playwright-core 的 CLI
-      # （上一步装的正是它），避免 npx 另行下载独立的 playwright 包。
-      - name: Install Chromium for Playwright
+      # 浏览器安装：Linux 一并装无头运行所需的系统库；Windows 装入
+      # %LOCALAPPDATA%\ms-playwright；macOS 安装 WebKit（生产 WKWebView 形态）。
+      - name: Install Chromium for Playwright (Linux)
+        if: runner.os == 'Linux'
         working-directory: frontend
         run: npx playwright-core install --with-deps chromium
 
-      # 服务启动时要求存在 CJK 字体（PDF 生成用）；macOS 本机自带，Linux
-      # runner 需显式安装。字体必须同时满足：tdewolff/font 可解析（排除
-      # fonts-wqy-zenhei：cmap 格式 2 不支持）且 tdewolff/canvas 的 PDF 子集化
-      # 可处理（排除 fonts-noto-cjk：CFF-in-TTC 会 panic）。fonts-arphic-uming
-      # 是 TrueType 的 uming.ttc，正好落在 pdfgen 的 Linux 候选路径上，本地
-      # 已验证冒烟全绿。
-      - name: Install CJK font (PDF 生成运行时依赖)
+      - name: Install Chromium for Playwright (Windows)
+        if: runner.os == 'Windows'
+        working-directory: frontend
+        run: npx playwright-core install chromium
+
+      - name: Install WebKit for Playwright (macOS)
+        if: runner.os == 'macOS'
+        working-directory: frontend
+        run: npx playwright-core install webkit
+
+      # 服务启动时要求存在 CJK 字体（PDF 生成用）；macOS / Windows runner
+      # 自带系统中文字体，Linux runner 需显式安装。字体必须同时满足
+      # tdewolff/font 可解析且 tdewolff/canvas 的 PDF 子集化可处理，
+      # fonts-arphic-uming（TrueType）正好落在 pdfgen 的 Linux 候选路径上。
+      - name: Install CJK font (Linux，PDF 生成运行时依赖)
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends fonts-arphic-uming
 
-      # 与本地发布前冒烟同一脚本：npm build → 产物静态检查 → go build →
-      # 无头 Chromium 回归（预览渲染 / resize 复渲染 / 旧 API 删除模拟）。
-      - name: Run headless smoke
+      # 与本地发版前验收同一脚本：npm build → 产物静态检查 → go build →
+      # 无头浏览器走完整业务路径，产出报告/录像/示例 PDF/教程。
+      - name: Run acceptance
         working-directory: frontend
-        run: npm run smoke:headless
+        run: node scripts/acceptance-headless.mjs --browser=${{ matrix.browser }} --out-dir=acceptance-out
 
-  # Windows 运行时冒烟（ztd-08cs）：开发在 macOS、用户绝大多数在 Windows，
-  # 不能只验证「能构建」——本 job 在 windows-latest 上真实启动 -headless
-  # 服务并跑无头 Chromium 回归，与 macOS 本机/Linux CI 同一份脚本。
-  smoke-headless-windows:
-    name: Headless smoke (Windows)
-    runs-on: windows-latest
-    timeout-minutes: 30
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Go (版本取自 go.mod)
-        uses: actions/setup-go@v5
+      # 失败时也上传已有产物便于排查；绿 run 必须包含报告与两段录像。
+      - name: Upload acceptance artifacts (报告/录像/示例 PDF/教程，保留 90 天)
+        if: always()
+        uses: actions/upload-artifact@v4
         with:
-          go-version-file: go.mod
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "24"
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-
-      - name: Install dependencies (以 package-lock.json 为准)
-        working-directory: frontend
-        run: npm ci
-
-      # 与 Ubuntu 冒烟 job 相同的固定版本（见该 job 注释）。
-      - name: Install playwright-core (冒烟依赖，固定版本，不入库)
-        working-directory: frontend
-        run: npm i --no-save playwright-core@1.62.1
-
-      # 冒烟脚本构建的是纯 Go 的 -headless 二进制（wails 桌面壳在 Windows
-      # 上不需要 CGO 参与该构建），因此无需 MinGW；浏览器装入
-      # %LOCALAPPDATA%\ms-playwright，冒烟脚本会自动搜索该目录。
-      - name: Install Chromium for Playwright
-        working-directory: frontend
-        run: npx playwright-core install chromium
-
-      # Windows runner 自带 simsun/msyh 等中文字体（pdfgen 的 Windows
-      # 候选路径），服务启动成功即证明字体候选可用，无需安装字体。
-      - name: Run headless smoke
-        working-directory: frontend
-        run: npm run smoke:headless
+          name: acceptance-${{ matrix.artifact }}
+          path: frontend/acceptance-out
+          retention-days: 90
+          if-no-files-found: warn
 
   build-windows:
     name: Build Windows amd64
