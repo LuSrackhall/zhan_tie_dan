@@ -46,17 +46,28 @@ jobs:
 
       # wails v3 的 Linux 实现走 CGO（pkg-config: gtk4 / webkitgtk-6.0 / x11），
       # go vet 与 go test 编译 cmd 及 internal/desktop 时依赖这些开发包的头文件。
-      - name: Install GTK4/WebKitGTK dev packages (CGO 编译依赖)
+      #
+      # 同时安装 CJK 字体，让字体相关测试在 Linux 上真正执行（而非 Skip）：
+      #   - fonts-arphic-uming：TrueType 的 uming.ttc，落在 pdfgen 的 Linux 候选
+      #     路径上，TestOpenAssemblySmoke 借此真正执行装配（选型与 smoke job 一致）；
+      #   - fonts-noto-cjk：提供 CFF-in-TTC 的 NotoSansCJK-Regular.ttc，会被
+      #     checkPDFEmbeddable 拒绝，TestLoadCandidateRejectsCFFInTTC 借此真正执行
+      #     CFF-in-TTC 拒绝路径（LoadFont 拒绝它后回落 uming，不影响装配测试）。
+      - name: Install GTK4/WebKitGTK dev packages + CJK fonts (CGO 编译与字体测试依赖)
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev libx11-dev
+            build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev libx11-dev \
+            fonts-arphic-uming fonts-noto-cjk
 
       - name: go vet
         run: go vet ./...
 
+      # -v 输出每个测试的 PASS/SKIP 行：字体相关测试（TestOpenAssemblySmoke /
+      # TestLoadCandidateRejectsCFFInTTC）的执行状态需要在 CI 日志中可核对，
+      # 非 verbose 输出不会打印被跳过的测试。
       - name: go test
-        run: go test ./...
+        run: go test -v ./...
 
   frontend:
     name: Frontend build
