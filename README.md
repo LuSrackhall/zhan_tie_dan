@@ -28,6 +28,12 @@ Line Tools（macOS）、wails3 CLI（与 go.mod 中 wails 版本一致，当前 
 窗口 resize 复渲染与旧 WebKit 缺失 API 模拟；运行依赖见
 [验收清单](docs/acceptance-checklist.md) 的 H 节）。
 
+发布前业务验收：`cd frontend && npm run acceptance:headless -- --browser=chromium`
+（macOS 可加 `--browser=webkit` 验证 WKWebView 形态）。脚本在真实 `-headless`
+服务上走完整业务路径，产出业务验收报告 HTML、两段过程录像、示例 PDF 与用户教程
+（默认写入 `acceptance-out/`，查看方式见验收清单 J 节）。CI 的三端 acceptance
+矩阵执行的就是同一份脚本。
+
 ## 前端第三方库
 
 - PDF 渲染使用 [pdf.js](https://mozilla.github.io/pdf.js/)（npm 包 `pdfjs-dist`
@@ -47,6 +53,21 @@ Line Tools（macOS）、wails3 CLI（与 go.mod 中 wails 版本一致，当前 
 自动在 Windows/macOS 构建并创建 GitHub Release；手动触发（workflow_dispatch）只产出
 Actions artifacts，用于验证构建。
 
+Release 资产共 6 个（验收证据链随版本发布）：
+
+- 双平台程序包：`zhan-tie-dan-<版本>-windows-amd64.zip`、
+  `zhan-tie-dan-<版本>-macos-arm64.zip`；
+- 使用教程包：`zhan-tie-dan-tutorial-<版本>.zip`（教程 HTML + 演示录像 + 示例 PDF）；
+- 三端验收包：`zhan-tie-dan-acceptance-<版本>-<平台>.zip`（业务验收报告 HTML +
+  过程录像 + 手机侧录像 + 示例 PDF），平台为 `linux-chromium` /
+  `windows-chromium` / `macos-webkit`。
+
+验收包来自 main 上同一 commit 的 CI acceptance 工件：release job 会先等该 run
+全绿（≤20 分钟，把「打 tag 前 main 全绿」变成机制），再下载三端工件并由
+`scripts/package-acceptance.py` 汇总打包（每包附 SHA256SUMS 并在打包后自校验）。
+解压验收包后双击「业务验收报告.html」即可离线查看逐步判定、过程截图与
+「▶ 看本步过程」录像跳转。
+
 Release 创建后，在 macOS 开发机执行发版核验（下载双平台资产 → zip 结构与
 二进制大小校验 → macOS 包内二进制 `codesign --verify --strict`），输出可
 直接粘贴进验收记录的结论：
@@ -56,9 +77,9 @@ scripts/verify-release.sh v0.3.1   # 换成当前发版 tag
 ```
 
 PR 与 main 的持续集成由 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 负责：
-PR 与合入 main 时自动跑五个 job——Linux 上的 `go vet` / `go test`、前端构建
-（`vue-tsc` + Vite）、两个 headless 冒烟（Linux 与 Windows 各一，与本地
-`npm run smoke:headless` 同一脚本：真实启动 `-headless` 服务并在无头 Chromium
-里回归两端口预览），以及 Windows 构建（`wails3 task build`，产物留作 Actions
-artifact 排障，不创建 Release）。仅改文档（`docs/**`、根目录 `*.md`）不触发；
-发版构建仍由 `v*` tag 单独触发 release.yml，两者互不影响。
+PR 与合入 main 时自动跑六个 job——Linux 上的 `go vet` / `go test`、前端构建
+（`vue-tsc` + Vite）、三端 acceptance 矩阵（Linux·Chromium / Windows·Chromium /
+macOS·WebKit，每端真实启动 `-headless` 服务走完整业务路径，上传
+`acceptance-<平台>` 工件保留 90 天），以及 Windows 构建（`wails3 task build`，
+产物留作 Actions artifact 排障，不创建 Release）。仅改文档（`docs/**`、根目录
+`*.md`）不触发；发版构建仍由 `v*` tag 单独触发 release.yml，两者互不影响。
