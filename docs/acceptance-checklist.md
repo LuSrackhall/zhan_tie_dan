@@ -106,8 +106,10 @@
 > A–G 真机项，但应在打 tag 前全部通过。
 >
 > CI 同步：同一套 headless 冒烟已接入 GitHub Actions（`.github/workflows/ci.yml`
-> 的 smoke-headless job），PR 与 main 推送时自动执行；本节本地手工冒烟保留为
-> 发版前在目标机上的步骤，H-1 / H-2 的操作方式不变。
+> 的 smoke-headless 与 smoke-headless-windows 两个 job），PR 与 main 推送时
+> 分别在 Linux 与 Windows 上自动执行——Windows job 在真实 Windows runner 上
+> 启动服务并跑同一份脚本，覆盖「用户主要在 Windows」的运行时回归；本节本地
+> 手工冒烟保留为发版前在目标机上的步骤，H-1 / H-2 的操作方式不变。
 
 | 编号 | 步骤 | 预期结果 | 实测结果 |
 |---|---|---|---|
@@ -117,12 +119,22 @@
 脚本依赖（开发机，不随发布包分发）：
 
 - Node.js 20.19+ 与 Go 1.26+（与构建依赖一致）；前端依赖已 `npm ci`。
-- `playwright-core`：脚本依次查找 `PLAYWRIGHT_CORE_PATH`、仓库 `node_modules`、
-  本机共享工作区既有安装；都没有时 `npm i -D playwright-core`（不下载浏览器）。
+- `playwright-core`：脚本依次查找 `PLAYWRIGHT_CORE_PATH`、仓库
+  `node_modules`；都没有时 `npm i -D playwright-core`（不下载浏览器）。
 - Chromium：优先 `SMOKE_CHROMIUM=<可执行文件>`；否则自动搜索
-  `~/Library/Caches/ms-playwright` / `~/.cache/ms-playwright` 下的 `chromium-*`，
-  再回退系统 Chrome。
+  `~/Library/Caches/ms-playwright`（macOS）/ `~/.cache/ms-playwright`（Linux）/
+  `%LOCALAPPDATA%\ms-playwright`（Windows）下的 `chromium-*`，再回退系统 Chrome。
 - 其他：`SKIP_FRONTEND_BUILD=1` 复用现有 dist；`SMOKE_KEEP=1` 保留临时数据目录。
+
+## I. 发版后核验（自动项，macOS 开发机执行）
+
+> 目的：Release 发布后立即核验 GitHub 上的实际资产，防止「CI 绿但发布
+> 资产缺文件/传错包」这类只在下载侧暴露的问题（v0.2.1 起）。脚本只读取
+> 资产，不运行下载的二进制。
+
+| 编号 | 步骤 | 预期结果 | 实测结果 |
+|---|---|---|---|
+| I-1 | 在仓库根目录执行 `scripts/verify-release.sh <tag>`（如 `scripts/verify-release.sh v0.3.1`；需已登录 `gh`） | 退出码 0：双平台 zip 下载成功、`unzip -t` 完整性通过、根目录仅含对应平台二进制（`zhan-tie-dan.exe` / `zhan-tie-dan`）且大小在合理区间；macOS 包内二进制 `codesign --verify --strict` 通过（ad-hoc）；输出「核验结论」表格，可整段粘贴到本清单/PR 描述 | |
 
 ## 结果汇总
 
@@ -136,6 +148,7 @@
 | F 可靠性与数据 | | | |
 | G macOS 热修 | | | |
 | H 发布前自动冒烟 | | | |
+| I 发版后核验 | | | |
 
 验收结论：☐ 通过　☐ 有条件通过（附问题清单）　☐ 不通过
 

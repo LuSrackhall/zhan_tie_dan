@@ -2,6 +2,7 @@ package pdfgen
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -51,6 +52,9 @@ const safeFontFeatures = "-ccmp,-locl,-vert,-vrt2,-fwid,-hwid,-pwid,-twid,-jp78,
 //  1. explicit path (Options.FontPath or ZTD_PDF_FONT)
 //  2. user font directory (per-installation fonts take precedence)
 //  3. platform system fonts, 宋体 style first
+//
+// 某候选失败不会中断解析：错误汇总后再报告每个候选的失败原因，
+// 避免「只报最后一个错误」掩盖真因（例如 CFF-in-TTC 不支持的真正原因）。
 func LoadFont(opts Options) (*canvas.FontFamily, FontSpec, error) {
 	if opts.FontPath == "" {
 		opts.FontPath = os.Getenv(fontEnvVar)
@@ -58,28 +62,36 @@ func LoadFont(opts Options) (*canvas.FontFamily, FontSpec, error) {
 	if opts.FontPath != "" {
 		family, spec, err := loadCandidate(opts.FontPath, opts.FontIndex)
 		if err != nil {
-			return nil, FontSpec{}, fmt.Errorf("load configured font %s: %w", opts.FontPath, err)
+			return nil, FontSpec{}, fmt.Errorf("加载指定字体失败: %w", err)
 		}
 		return family, spec, nil
 	}
+	var failures []string
 	for _, path := range discoverDataFonts(opts.DataFontsDir) {
-		if family, spec, err := loadCandidate(path, 0); err == nil {
+		family, spec, err := loadCandidate(path, 0)
+		if err == nil {
 			return family, spec, nil
 		}
+		failures = append(failures, err.Error())
 	}
-	var tried []string
-	for _, path := range systemFontCandidates() {
+	candidates := systemFontCandidates()
+	for _, path := range candidates {
 		if _, err := os.Stat(path); err != nil {
 			continue
 		}
-		tried = append(tried, path)
-		if family, spec, err := loadCandidate(path, 0); err == nil {
+		family, spec, err := loadCandidate(path, 0)
+		if err == nil {
 			return family, spec, nil
 		}
+		failures = append(failures, err.Error())
 	}
-	return nil, FontSpec{}, fmt.Errorf(
-		"no CJK-capable font found; install a Chinese font or set pdf.font_path / %s (tried: %s)",
-		fontEnvVar, strings.Join(tried, ", "))
+	msg := fmt.Sprintf(
+		"未找到可用的中文字体；请安装中文字体或设置 pdf.font_path / %s。检查过的系统字体：%s",
+		fontEnvVar, strings.Join(candidates, ", "))
+	if len(failures) > 0 {
+		msg += fmt.Sprintf("。候选失败原因：%s", summarizeFailures(failures))
+	}
+	return nil, FontSpec{}, fmt.Errorf("%s", msg)
 }
 
 func discoverDataFonts(dir string) []string {
@@ -101,10 +113,21 @@ func discoverDataFonts(dir string) []string {
 	return out
 }
 
-// systemFontCandidates 返回各平台的中文字体候选，宋体风格优先：
+// systemFontCandidates 返回当前平台的中文字体候选，宋体风格优先：
 // macOS Songti、Windows SimSun、Linux 思源宋体，其后是黑体类与通用回落字体。
 func systemFontCandidates() []string {
-	switch runtime.GOOS {
+	return systemFontCandidatesFor(runtime.GOOS, os.Getenv("WINDIR"))
+}
+
+// systemFontCandidatesFor 返回指定平台的候选列表（goos 与 windowsDir 参数化
+// 只为单元测试可断言各平台清单；运行路径始终取 runtime.GOOS）。
+//
+// 已知死候选不从列表里出现：wqy-zenhei 的 cmap 依赖格式 2 子表，
+// tdewolff/font 加载时报「cmap: unsupported subtable format 2」，永远
+// 无法通过解析；继续尝试只会拖慢解析并产生噪音错误。需要文泉驿时用
+// TrueType 的 wqy-microhei（cmap 格式 4，已验证可加载并出单）。
+func systemFontCandidatesFor(goos, windowsDir string) []string {
+	switch goos {
 	case "darwin":
 		return []string{
 			"/System/Library/Fonts/Supplemental/Songti.ttc",
@@ -117,7 +140,6 @@ func systemFontCandidates() []string {
 			"/System/Library/Fonts/PingFang.ttc",
 		}
 	case "windows":
-		windowsDir := os.Getenv("WINDIR")
 		if windowsDir == "" {
 			windowsDir = `C:\Windows`
 		}
@@ -139,14 +161,24 @@ func systemFontCandidates() []string {
 			"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
 			"/usr/share/fonts/opentype/noto/NotoSansCJKsc-Regular.otf",
 			"/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+			// arphic uming（TrueType TTC）是 Debian/Ubuntu 的
+			// fonts-arphic-uming 包路径，下面再补 Fedora/Arch 的常见安装位置。
 			"/usr/share/fonts/truetype/arphic/uming.ttc",
-			"/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+			"/usr/share/fonts/arphic-uming/uming.ttc",
+			"/usr/share/fonts/TTF/uming.ttc",
+			// 文泉驿微米黑（TrueType TTC）：wqy-zenhei 之外的可用文泉驿字体。
+			"/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+			"/usr/share/fonts/wqy-microhei/wqy-microhei.ttc",
+			"/usr/share/fonts/TTF/wqy-microhei.ttc",
 			"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
 		}
 	}
 }
 
 func loadCandidate(path string, preferredIndex int) (*canvas.FontFamily, FontSpec, error) {
+	if _, err := os.Stat(path); err != nil {
+		return nil, FontSpec{}, fmt.Errorf("字体 %s: %w", path, err)
+	}
 	indices := []int{preferredIndex}
 	maxIndex := 0
 	switch strings.ToLower(filepath.Ext(path)) {
@@ -158,25 +190,89 @@ func loadCandidate(path string, preferredIndex int) (*canvas.FontFamily, FontSpe
 			indices = append(indices, i)
 		}
 	}
-	var lastErr error
+	var failures []string
 	for _, index := range indices {
 		family := canvas.NewFontFamily("ztd-cjk")
 		if err := family.LoadFontCollection(path, index, canvas.FontRegular); err != nil {
-			lastErr = err
+			failures = append(failures, fmt.Sprintf("字体面 %d: %v", index, err))
 			continue
 		}
 		family.SetFeatures(safeFontFeatures)
 		if !coversCJK(family) {
-			lastErr = fmt.Errorf("font face %d does not cover Chinese glyphs", index)
+			failures = append(failures, fmt.Sprintf("字体面 %d: 不覆盖版式所需的中文字形", index))
+			continue
+		}
+		if err := checkPDFEmbeddable(path, family); err != nil {
+			failures = append(failures, fmt.Sprintf("字体面 %d: %v", index, err))
 			continue
 		}
 		face := family.Face(12)
 		return family, FontSpec{Path: path, Index: index, Name: face.Font.Name()}, nil
 	}
-	if lastErr == nil {
-		lastErr = fmt.Errorf("no usable font face")
+	return nil, FontSpec{}, fmt.Errorf("字体 %s: %s", path, summarizeFailures(failures))
+}
+
+// maxReportedFailures 限制错误汇总里列出的候选失败条目数：TTC 最多有 16 个
+// 字体面，逐个列出会淹没真正有用的原因；超出的折叠为「另有 N 项」。
+const maxReportedFailures = 8
+
+// summarizeFailures 汇总候选失败原因：按出现顺序去重（同一原因只列一次），
+// 超过上限时折叠剩余条目，保证错误信息完整且可读。
+func summarizeFailures(failures []string) string {
+	if len(failures) == 0 {
+		return "无可用字体面"
 	}
-	return nil, FontSpec{}, lastErr
+	seen := make(map[string]bool, len(failures))
+	uniq := make([]string, 0, len(failures))
+	for _, failure := range failures {
+		if seen[failure] {
+			continue
+		}
+		seen[failure] = true
+		uniq = append(uniq, failure)
+	}
+	if maxReportedFailures < len(uniq) {
+		hidden := len(uniq) - maxReportedFailures
+		uniq = append(uniq[:maxReportedFailures], fmt.Sprintf("另有 %d 项失败原因未列出", hidden))
+	}
+	return strings.Join(uniq, "；")
+}
+
+// checkPDFEmbeddable 在渲染前排除 tdewolff/canvas PDF 子集化无法处理的
+// 轮廓格式，返回可直接展示的中文错误；不在这里拦下的话，RenderPDF 会在
+// 子集化阶段 panic（如 "font subsetting failed: only single-font CFFs are supported"）：
+//   - CFF-in-TTC：集合字体共用一张多字体 CFF 表，子集化固定失败；
+//   - CFF2：子集化明确不支持。
+func checkPDFEmbeddable(path string, family *canvas.FontFamily) error {
+	face := family.Face(12)
+	if face == nil || face.Font == nil || face.Font.SFNT == nil {
+		return nil
+	}
+	sfnt := face.Font.SFNT
+	if !sfnt.IsCFF {
+		return nil
+	}
+	if _, ok := sfnt.Tables["CFF2"]; ok {
+		return fmt.Errorf("CFF2 轮廓字体不受 PDF 子集化支持，请改用 TrueType 字体（如 uming.ttc / wqy-microhei.ttc）")
+	}
+	if isFontCollection(path) {
+		return fmt.Errorf("CFF 轮廓的集合字体（CFF-in-TTC）不受 PDF 子集化支持（会崩溃），请改用 TrueType 轮廓字体（如 uming.ttc / wqy-microhei.ttc）")
+	}
+	return nil
+}
+
+// isFontCollection 报告文件是否以 TrueType/OpenType 集合（"ttcf" 魔数）封装。
+func isFontCollection(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	var magic [4]byte
+	if _, err := io.ReadFull(f, magic[:]); err != nil {
+		return false
+	}
+	return string(magic[:]) == "ttcf"
 }
 
 func coversCJK(family *canvas.FontFamily) bool {
@@ -195,10 +291,16 @@ func coversCJK(family *canvas.FontFamily) bool {
 	return true
 }
 
-// latinFontCandidates 返回各平台的拉丁无衬线字体候选（白底黑框样式的
+// latinFontCandidates 返回当前平台的拉丁无衬线字体候选（白底黑框样式的
 // 英文标签用）；全部不可用时回退主中文字体（中文字库通常自带拉丁字形）。
 func latinFontCandidates() []string {
-	switch runtime.GOOS {
+	return latinFontCandidatesFor(runtime.GOOS, os.Getenv("WINDIR"))
+}
+
+// latinFontCandidatesFor 返回指定平台的拉丁字体候选（参数化只为单测断言，
+// 与 systemFontCandidatesFor 同一约定）。
+func latinFontCandidatesFor(goos, windowsDir string) []string {
+	switch goos {
 	case "darwin":
 		return []string{
 			"/System/Library/Fonts/Helvetica.ttc",
@@ -207,7 +309,6 @@ func latinFontCandidates() []string {
 			"/System/Library/Fonts/Supplemental/Verdana.ttf",
 		}
 	case "windows":
-		windowsDir := os.Getenv("WINDIR")
 		if windowsDir == "" {
 			windowsDir = `C:\Windows`
 		}
@@ -221,7 +322,8 @@ func latinFontCandidates() []string {
 			"/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
 			"/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
 			"/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
-			"/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+			"/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+			"/usr/share/fonts/wqy-microhei/wqy-microhei.ttc",
 		}
 	}
 }
@@ -238,6 +340,10 @@ func LoadLatinFamily() *canvas.FontFamily {
 			continue
 		}
 		family.SetFeatures(safeFontFeatures)
+		// 与主字体同一道渲染前检查：CFF-in-TTC 等轮廓进 PDF 会 panic。
+		if err := checkPDFEmbeddable(path, family); err != nil {
+			continue
+		}
 		if coversLatin(family.Face(12)) {
 			return family
 		}

@@ -19,8 +19,10 @@ tasks:
       - sh: npm version
         msg: "需要 npm（随 Node.js 安装）：https://nodejs.org/"
     cmds:
-      # 不用 npm ci：锁文件的可选依赖条目在不同 npm 版本间存在严格度差异（CI 上会误报 Missing @emnapi/*），npm install 同样尊重锁文件版本。
-      - npm install --no-audit --no-fund
+      # 评审 O-4：锁文件已补齐 @emnapi 可选依赖条目（PR #7 e219de8），
+      # npm ci 在 macOS 本机与 GitHub Actions（Node 24 / npm 11）均验证通过，
+      # 恢复严格按 package-lock.json 安装，避免 npm install 意外改动锁文件。
+      - npm ci --no-audit --no-fund
 
   build:frontend:
     summary: 构建 Vue 前端到 internal/webassets/dist（go:embed 的打包源）

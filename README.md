@@ -47,9 +47,18 @@ Line Tools（macOS）、wails3 CLI（与 go.mod 中 wails 版本一致，当前 
 自动在 Windows/macOS 构建并创建 GitHub Release；手动触发（workflow_dispatch）只产出
 Actions artifacts，用于验证构建。
 
+Release 创建后，在 macOS 开发机执行发版核验（下载双平台资产 → zip 结构与
+二进制大小校验 → macOS 包内二进制 `codesign --verify --strict`），输出可
+直接粘贴进验收记录的结论：
+
+```bash
+scripts/verify-release.sh v0.3.1   # 换成当前发版 tag
+```
+
 PR 与 main 的持续集成由 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 负责：
-PR 与合入 main 时自动跑四个 job——Linux 上的 `go vet` / `go test`、前端构建
-（`vue-tsc` + Vite）、headless 冒烟（与本地 `npm run smoke:headless` 同一脚本），
-以及 Windows 构建（`wails3 task build`，产物留作 Actions artifact 排障，不创建
-Release）。仅改文档（`docs/**`、根目录 `*.md`）不触发；发版构建仍由 `v*` tag
-单独触发 release.yml，两者互不影响。
+PR 与合入 main 时自动跑五个 job——Linux 上的 `go vet` / `go test`、前端构建
+（`vue-tsc` + Vite）、两个 headless 冒烟（Linux 与 Windows 各一，与本地
+`npm run smoke:headless` 同一脚本：真实启动 `-headless` 服务并在无头 Chromium
+里回归两端口预览），以及 Windows 构建（`wails3 task build`，产物留作 Actions
+artifact 排障，不创建 Release）。仅改文档（`docs/**`、根目录 `*.md`）不触发；
+发版构建仍由 `v*` tag 单独触发 release.yml，两者互不影响。
