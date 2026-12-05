@@ -124,6 +124,13 @@ jobs:
         working-directory: frontend
         run: npx playwright-core install --with-deps chromium
 
+      # 服务启动时要求存在 CJK 字体（PDF 生成用）；macOS 本机自带，Linux
+      # runner 需显式安装（pdfgen 探测路径 /usr/share/fonts/truetype/wqy/wqy-zenhei.ttc）。
+      - name: Install CJK font (PDF 生成运行时依赖)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-wqy-zenhei
+
       # 与本地发布前冒烟同一脚本：npm build → 产物静态检查 → go build →
       # 无头 Chromium 回归（预览渲染 / resize 复渲染 / 旧 API 删除模拟）。
       - name: Run headless smoke
