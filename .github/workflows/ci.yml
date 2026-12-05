@@ -125,14 +125,15 @@ jobs:
         run: npx playwright-core install --with-deps chromium
 
       # 服务启动时要求存在 CJK 字体（PDF 生成用）；macOS 本机自带，Linux
-      # runner 需显式安装。注意不能用 fonts-wqy-zenhei：其 cmap 格式 2 不被
-      # tdewolff/font 解析（实测 faces 0/1 报 unsupported subtable format 2），
-      # 装了也无法加载。fonts-noto-cjk 提供的 NotoSerifCJK-Regular.ttc 是
-      # pdfgen 的 Linux 首选探测路径，可正常解析。
+      # runner 需显式安装。字体必须同时满足：tdewolff/font 可解析（排除
+      # fonts-wqy-zenhei：cmap 格式 2 不支持）且 tdewolff/canvas 的 PDF 子集化
+      # 可处理（排除 fonts-noto-cjk：CFF-in-TTC 会 panic）。fonts-arphic-uming
+      # 是 TrueType 的 uming.ttc，正好落在 pdfgen 的 Linux 候选路径上，本地
+      # 已验证冒烟全绿。
       - name: Install CJK font (PDF 生成运行时依赖)
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+          sudo apt-get install -y --no-install-recommends fonts-arphic-uming
 
       # 与本地发布前冒烟同一脚本：npm build → 产物静态检查 → go build →
       # 无头 Chromium 回归（预览渲染 / resize 复渲染 / 旧 API 删除模拟）。
