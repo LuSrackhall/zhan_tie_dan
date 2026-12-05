@@ -1,12 +1,53 @@
 package pdfgen
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+// TestLoadFirstUsableFontReturnsErrNoUsableFont 锁定哨兵错误契约：自动探测
+// 穷尽全部候选时返回的错误必须可被 errors.Is 命中 ErrNoUsableFont，且用户
+// 可见的中文提示与候选失败原因汇总保持不变。用损坏字体制造确定的候选失败，
+// 不依赖本机是否安装中文字体。
+func TestLoadFirstUsableFontReturnsErrNoUsableFont(t *testing.T) {
+	corrupt := filepath.Join(t.TempDir(), "corrupt.ttf")
+	if err := os.WriteFile(corrupt, []byte("not a font"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := loadFirstUsableFont([]string{corrupt}, nil)
+	if err == nil {
+		t.Fatal("全部候选失败时应返回错误")
+	}
+	if !errors.Is(err, ErrNoUsableFont) {
+		t.Fatalf("自动探测穷尽应命中 ErrNoUsableFont：%v", err)
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "未找到可用的中文字体") {
+		t.Errorf("错误应保留用户可见的中文提示：%s", msg)
+	}
+	if !strings.Contains(msg, "候选失败原因") {
+		t.Errorf("错误应保留候选失败原因汇总：%s", msg)
+	}
+}
+
+// TestExplicitFontPathFailureIsNotNoUsableFont 锁定负向契约：显式指定字体
+// （Options.FontPath / ZTD_PDF_FONT）的失败是配置错误，不得命中
+// ErrNoUsableFont——否则测试的 Skip 守卫会掩盖真实故障。
+func TestExplicitFontPathFailureIsNotNoUsableFont(t *testing.T) {
+	t.Setenv(fontEnvVar, "")
+	missing := filepath.Join(t.TempDir(), "missing.ttf")
+	_, _, err := LoadFont(Options{FontPath: missing})
+	if err == nil {
+		t.Fatal("显式指定的缺失字体应加载失败")
+	}
+	if errors.Is(err, ErrNoUsableFont) {
+		t.Fatalf("显式字体路径失败不应命中 ErrNoUsableFont：%v", err)
+	}
+}
 
 // TestSummarizeFailures 覆盖错误汇总的三条规则：空列表、同因去重、
 // 超出上限时折叠剩余条目（TTC 最多 16 个字体面，不能全量倾泻）。

@@ -1,6 +1,7 @@
 package pdfgen
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -11,6 +12,11 @@ import (
 
 	"github.com/tdewolff/canvas"
 )
+
+// ErrNoUsableFont 表示自动探测穷尽了全部候选（用户字体目录与平台系统字体）
+// 仍未找到可用的中文字体。调用方应使用 errors.Is 判定该状态，不要匹配
+// 错误文案——文案会随提示语调整，控制流不能依赖它。
+var ErrNoUsableFont = errors.New("未找到可用的中文字体")
 
 // FontSpec identifies the font file used for a document.
 type FontSpec struct {
@@ -62,20 +68,28 @@ func LoadFont(opts Options) (*canvas.FontFamily, FontSpec, error) {
 	if opts.FontPath != "" {
 		family, spec, err := loadCandidate(opts.FontPath, opts.FontIndex)
 		if err != nil {
+			// 显式字体失败是「用户指定的字体不可用」，不是「系统无可用字体」：
+			// 不包装 ErrNoUsableFont，避免调用方把配置错误误判为环境缺字体。
 			return nil, FontSpec{}, fmt.Errorf("加载指定字体失败: %w", err)
 		}
 		return family, spec, nil
 	}
+	return loadFirstUsableFont(discoverDataFonts(opts.DataFontsDir), systemFontCandidates())
+}
+
+// loadFirstUsableFont 依次尝试用户字体目录与平台系统字体候选，返回第一个
+// 可用的中文字体。全部候选失败时返回包装 ErrNoUsableFont 的错误（errors.Is
+// 可命中），并保留用户可见的中文提示与各候选的失败原因汇总。
+func loadFirstUsableFont(dataFonts, systemCandidates []string) (*canvas.FontFamily, FontSpec, error) {
 	var failures []string
-	for _, path := range discoverDataFonts(opts.DataFontsDir) {
+	for _, path := range dataFonts {
 		family, spec, err := loadCandidate(path, 0)
 		if err == nil {
 			return family, spec, nil
 		}
 		failures = append(failures, err.Error())
 	}
-	candidates := systemFontCandidates()
-	for _, path := range candidates {
+	for _, path := range systemCandidates {
 		if _, err := os.Stat(path); err != nil {
 			continue
 		}
@@ -86,12 +100,12 @@ func LoadFont(opts Options) (*canvas.FontFamily, FontSpec, error) {
 		failures = append(failures, err.Error())
 	}
 	msg := fmt.Sprintf(
-		"未找到可用的中文字体；请安装中文字体或设置 pdf.font_path / %s。检查过的系统字体：%s",
-		fontEnvVar, strings.Join(candidates, ", "))
+		"；请安装中文字体或设置 pdf.font_path / %s。检查过的系统字体：%s",
+		fontEnvVar, strings.Join(systemCandidates, ", "))
 	if len(failures) > 0 {
 		msg += fmt.Sprintf("。候选失败原因：%s", summarizeFailures(failures))
 	}
-	return nil, FontSpec{}, fmt.Errorf("%s", msg)
+	return nil, FontSpec{}, fmt.Errorf("%w%s", ErrNoUsableFont, msg)
 }
 
 func discoverDataFonts(dir string) []string {

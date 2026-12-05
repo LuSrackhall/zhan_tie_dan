@@ -1,12 +1,13 @@
 package app
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/LuSrackhall/zhan_tie_dan/internal/config"
+	"github.com/LuSrackhall/zhan_tie_dan/internal/pdfgen"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/store"
 )
 
@@ -18,7 +19,9 @@ func TestOpenAssemblySmoke(t *testing.T) {
 
 	a, err := Open()
 	if err != nil {
-		if strings.Contains(err.Error(), "no CJK-capable font found") {
+		// 以哨兵错误判定「本机无可用中文字体」；不匹配错误文案，
+		// 文案调整不能让本测试从 Skip 退化为 Fatal。
+		if errors.Is(err, pdfgen.ErrNoUsableFont) {
 			t.Skipf("跳过：本机无可用中文字体，PDF 生成器无法装配（%v）；安装中文字体或设置 ZTD_PDF_FONT 后重跑", err)
 		}
 		t.Fatalf("Open: %v", err)
