@@ -99,7 +99,7 @@ function run(command, args, options = {}) {
       if (code === 0) {
         resolve();
       } else {
-        reject(new Error(`${command} ${args.join(" ")} 退出码 ${code}`));
+        reject(new Error(`${[command, ...args].join(" ")} 退出码 ${code}`));
       }
     });
   });
@@ -172,7 +172,11 @@ async function startServer(bin, workDir) {
       ...process.env,
       ZTD_HTTP_PORT: String(preferredPort),
       ZTD_DATA_DIR: dataDir,
+      // 临时目录沙箱：Unix 读 TMPDIR；Windows 上 Go 的 os.TempDir 读
+      // TMP/TEMP/USERPROFILE（忽略 TMPDIR），三个变量都指向同一沙箱目录（F4）。
       TMPDIR: tempDir,
+      TMP: tempDir,
+      TEMP: tempDir,
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -240,19 +244,27 @@ function stopServer(server) {
 function startProxy(backendPort, { patchWorker }) {
   const state = { backendPort, patchWorker, workerChunkServed: 0 };
   const server = http.createServer((req, res) => {
+    // 浏览器在收尾阶段直接断开连接时，向已关闭 socket 的写入会以 error 事件
+    // 形式出现；冒烟代理忽略它，避免 teardown 竞态变成未捕获异常（F2）。
+    res.on("error", () => {});
+    // 代理上游请求禁用 keep-alive（F2）：浏览器关闭/服务被 kill 时，池化的
+    // 空闲上游连接会收到 RST，error 事件若落在已完成响应上会二次 writeHead
+    // 崩溃（ERR_HTTP_HEADERS_SENT）。agent:false + Connection: close 双保险。
     const upstream = http.request(
       {
         host: "127.0.0.1",
         port: state.backendPort,
         path: req.url,
         method: req.method,
-        headers: req.headers,
+        headers: { ...req.headers, connection: "close" },
+        agent: false,
       },
       (up) => {
         const headers = { ...up.headers };
         const contentType = String(up.headers["content-type"] || "");
         const cleanPath = String(req.url || "").split("?")[0];
         const isWorkerChunk = /\/assets\/pdfjs-worker-entry-[\w-]+\.js$/.test(cleanPath);
+        up.on("error", () => res.destroy());
         if (state.patchWorker && isWorkerChunk && contentType.includes("javascript")) {
           const chunks = [];
           up.on("data", (chunk) => chunks.push(chunk));
@@ -272,9 +284,16 @@ function startProxy(backendPort, { patchWorker }) {
       },
     );
     upstream.on("error", (err) => {
+      // 响应已开始/完成（或连接已销毁）时禁止二次 writeHead（F2）：收尾竞态下
+      // 上游 RST 的 error 会落在已完成响应上，只能销毁连接。
+      if (res.headersSent || res.writableEnded || res.destroyed) {
+        res.destroy();
+        return;
+      }
       res.writeHead(502, { "content-type": "text/plain; charset=utf-8" });
       res.end(`反向代理失败：${err.message}`);
     });
+    req.on("error", () => upstream.destroy());
     req.pipe(upstream);
   });
   return new Promise((resolve) => {
@@ -560,12 +579,15 @@ async function main() {
     if (!EXPECT_FAILURE) {
       if (process.env.SKIP_FRONTEND_BUILD !== "1") {
         console.log("-- npm run build（frontend）");
-        // Windows 的 npm 是 .cmd 垫片：Node ≥18.20.2/≥20.12.2 起禁止直接
-        // spawn .cmd（CVE-2024-27980 加固，会报 EINVAL），必须经 shell 启动。
-        await run(process.platform === "win32" ? "npm.cmd" : "npm", ["run", "build"], {
-          cwd: frontendDir,
-          shell: process.platform === "win32",
-        });
+        if (process.platform === "win32") {
+          // Windows 的 npm 是 .cmd 垫片：Node ≥18.20.2/≥20.12.2 起禁止直接
+          // spawn .cmd（CVE-2024-27980 加固，会报 EINVAL），必须经 shell 启动。
+          // 用单命令字符串 + 空 args，避免 shell:true 携带 args 触发
+          // DEP0190 弃用告警（F5）。
+          await run("npm.cmd run build", [], { cwd: frontendDir, shell: true });
+        } else {
+          await run("npm", ["run", "build"], { cwd: frontendDir });
+        }
       }
       checkStaticBlocks();
     }
