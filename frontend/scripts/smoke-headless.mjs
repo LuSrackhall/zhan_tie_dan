@@ -303,8 +303,14 @@ function resolveChromium() {
     path.join(homedir(), ".cache", "ms-playwright"),
   ];
   const innerPaths = [
+    // Chrome for Testing 布局（playwright ≥1.49 安装到 chromium-<rev>/）：
+    // mac / linux / win 三平台的实际解包路径。
     path.join("chrome-mac-arm64", "Google Chrome for Testing.app", "Contents", "MacOS", "Google Chrome for Testing"),
     path.join("chrome-mac-x64", "Google Chrome for Testing.app", "Contents", "MacOS", "Google Chrome for Testing"),
+    path.join("chrome-linux64", "chrome"),
+    path.join("chrome-linux-arm64", "chrome"),
+    path.join("chrome-win64", "chrome.exe"),
+    // 旧版 playwright（<1.49）的 chromium 构建布局。
     path.join("chrome-linux", "chrome"),
     path.join("chrome-win", "chrome.exe"),
   ];

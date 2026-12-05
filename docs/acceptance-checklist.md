@@ -104,6 +104,10 @@
 > WebKit 缺失 API」这类只能在发布前自动发现的回归固化下来（v0.2.1 起）。
 > 脚本在真实 `-headless` 服务 + 打包产物上跑无头 Chromium，不替代下方
 > A–G 真机项，但应在打 tag 前全部通过。
+>
+> CI 同步：同一套 headless 冒烟已接入 GitHub Actions（`.github/workflows/ci.yml`
+> 的 smoke-headless job），PR 与 main 推送时自动执行；本节本地手工冒烟保留为
+> 发版前在目标机上的步骤，H-1 / H-2 的操作方式不变。
 
 | 编号 | 步骤 | 预期结果 | 实测结果 |
 |---|---|---|---|

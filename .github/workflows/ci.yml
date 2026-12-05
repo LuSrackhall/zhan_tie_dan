@@ -1,0 +1,184 @@
+name: CI
+
+# 触发方式：
+#   1. pull_request    —— 每个 PR 跑四个 job（仅改文档即 docs/** 与根目录 *.md 时不触发）；
+#   2. push main       —— 合入 main 后再跑同一套检查（同样忽略纯文档改动）；
+#   3. workflow_dispatch —— 手动触发。
+# 发版构建由 release.yml（tag v*）独占，本工作流不匹配任何 tag。
+on:
+  pull_request:
+    paths-ignore:
+      - "docs/**"
+      - "*.md"
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - "docs/**"
+      - "*.md"
+  workflow_dispatch:
+
+# 全部 job 只读仓库内容即可完成检查，不引入任何密钥。
+permissions:
+  contents: read
+
+# PR 连推取消旧 run；main 的 run 不取消，保证每笔合入都有完整结果。
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test-linux:
+    name: Go vet & test (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go (版本取自 go.mod)
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      # wails v3 的 Linux 实现走 CGO（pkg-config: gtk4 / webkitgtk-6.0 / x11），
+      # go vet 与 go test 编译 cmd 及 internal/desktop 时依赖这些开发包的头文件。
+      - name: Install GTK4/WebKitGTK dev packages (CGO 编译依赖)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev libx11-dev
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: go test
+        run: go test ./...
+
+  frontend:
+    name: Frontend build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies (以 package-lock.json 为准)
+        working-directory: frontend
+        run: npm ci
+
+      # build = clean-dist + vue-tsc --noEmit + vite build，与本地构建完全一致。
+      - name: Build (clean-dist + vue-tsc + vite)
+        working-directory: frontend
+        run: npm run build
+
+  smoke-headless:
+    name: Headless smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go (版本取自 go.mod)
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      # 冒烟脚本会用 go build 构建 -headless 服务二进制，Linux 上同样需要
+      # GTK4/WebKitGTK 头文件（见 test-linux 的说明）。
+      - name: Install GTK4/WebKitGTK dev packages (CGO 编译依赖)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config libgtk-4-dev libwebkitgtk-6.0-dev libx11-dev
+
+      - name: Install dependencies (以 package-lock.json 为准)
+        working-directory: frontend
+        run: npm ci
+
+      # 冒烟脚本优先从 frontend/node_modules 解析 playwright-core；
+      # --no-save 不改动 package.json / package-lock.json（冒烟专用依赖，不入库）。
+      - name: Install playwright-core (冒烟依赖，不入库)
+        working-directory: frontend
+        run: npm i --no-save playwright-core
+
+      # 安装 Chromium 到 ~/.cache/ms-playwright（冒烟脚本自动搜索该目录）；
+      # --with-deps 一并安装无头运行所需的系统库。用 playwright-core 的 CLI
+      # （上一步装的正是它），避免 npx 另行下载独立的 playwright 包。
+      - name: Install Chromium for Playwright
+        working-directory: frontend
+        run: npx playwright-core install --with-deps chromium
+
+      # 与本地发布前冒烟同一脚本：npm build → 产物静态检查 → go build →
+      # 无头 Chromium 回归（预览渲染 / resize 复渲染 / 旧 API 删除模拟）。
+      - name: Run headless smoke
+        working-directory: frontend
+        run: npm run smoke:headless
+
+  build-windows:
+    name: Build Windows amd64
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go (版本取自 go.mod)
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      # build/windows/Taskfile.yml 以 CGO_ENABLED=1 编译，需要 gcc（与 release.yml 一致）。
+      - name: Install MinGW gcc (CGO 工具链)
+        run: choco install mingw --no-progress -y
+
+      # 与 release.yml 一致：wails3 CLI 版本取 go.mod 中的 wails 模块版本。
+      - name: Install wails3 CLI (版本取自 go.mod)
+        shell: bash
+        run: |
+          set -euo pipefail
+          wails_version="$(sed -nE 's|.*github\.com/wailsapp/wails/v3 (v[^ ]+).*|\1|p' go.mod | head -n1)"
+          if [ -z "${wails_version}" ]; then
+            echo "go.mod 中未找到 github.com/wailsapp/wails/v3 版本" >&2
+            exit 1
+          fi
+          echo "wails3 CLI 版本：${wails_version}"
+          go install "github.com/wailsapp/wails/v3/cmd/wails3@${wails_version}"
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      # 与仓库 Taskfile 对齐：wails3 task build（内部执行 go mod tidy →
+      # npm ci/install → npm run build → go build）。本 job 只验证构建，
+      # 不创建 Release、不上传 Release 资产（发版由 release.yml 负责）。
+      - name: Build (wails3 task build)
+        run: wails3 task build
+
+      # 保留构建产物供排障（不参与发布）。
+      - name: Upload build output (排障用)
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-amd64-ci
+          path: bin/zhan-tie-dan.exe
+          if-no-files-found: error
+          retention-days: 7
