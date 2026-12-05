@@ -17,7 +17,9 @@
  *
  * 另有对照模式 SMOKE_EXPECT_OLD_API_FAILURE=1：只跑旧 API 删除模拟并期望
  * 预览失败——用于验证模拟本身有效（例如对 7d723ce 这类现代 pdf.js 构建
- * 应必然失败）。
+ * 应必然失败）。对照模式不构建前端、不做产物静态检查（对照树可能不是本仓库
+ * 构建，使用其既有 dist），且在给出「应失败」结论前断言 worker realm 注入
+ * 确实生效（workerChunkServed > 0）。
  *
  * 运行方式（在本文件上级 frontend 目录）：
  *   npm run smoke:headless
@@ -26,7 +28,8 @@
  * 依赖与环境变量：
  * - Go 1.26+（脚本会用当前工作树构建 -headless 服务二进制并嵌入最新 dist）；
  * - 脚本默认先跑 `npm run build`（SKIP_FRONTEND_BUILD=1 跳过，需自行保证
- *   dist 是最新构建）；
+ *   dist 是最新构建），产物 `static{` 静态检查在其后进行——干净 clone
+ *   首跑不会在构建前失败，校验的也总是本次（或显式跳过构建时既有的）产物；
  * - playwright-core：优先 PLAYWRIGHT_CORE_PATH，其次本目录/仓库
  *   node_modules，最后回退到本机共享工作区的既有安装；
  * - Chromium：优先 SMOKE_CHROMIUM（可执行文件路径），否则自动搜索
@@ -500,6 +503,12 @@ async function checkExpectedFailure(browser, baseUrl) {
       record("旧 API 模拟应导致预览失败", false, "预览仍然渲染成功——模拟未生效或该构建自带降级");
       return false;
     }
+    // 给出「应失败」结论前，先确认模拟确实注入到了 worker realm（评审 O-4）。
+    if (proxy.workerChunkServed === 0) {
+      record("worker realm 注入生效", false, "worker 产物未经过注入代理：旧 API 模拟未生效，不能据此断定「应失败」成立");
+      return false;
+    }
+    record("worker realm 注入生效", true, `拦截并注入 ${proxy.workerChunkServed} 次 worker 产物`);
     record(
       "旧 API 模拟应导致预览失败",
       true,
@@ -519,14 +528,15 @@ async function main() {
   let server = null;
   let browser = null;
   try {
-    // 前置：静态检查（对照模式下跳过——对照树可能不是本仓库构建）。
+    // 构建先于静态检查（评审 O-4）：干净 clone 首跑要先构建出 dist 才能检查，
+    // 且只有构建后才能保证校验的是本次产物而非旧 dist。对照模式两者都跳过
+    // ——对照树可能不是本仓库构建，使用其既有 dist。
     if (!EXPECT_FAILURE) {
+      if (process.env.SKIP_FRONTEND_BUILD !== "1") {
+        console.log("-- npm run build（frontend）");
+        await run(process.platform === "win32" ? "npm.cmd" : "npm", ["run", "build"], { cwd: frontendDir });
+      }
       checkStaticBlocks();
-    }
-
-    if (process.env.SKIP_FRONTEND_BUILD !== "1") {
-      console.log("-- npm run build（frontend）");
-      await run(process.platform === "win32" ? "npm.cmd" : "npm", ["run", "build"], { cwd: frontendDir });
     }
 
     console.log("-- go build（嵌入 dist 的 -headless 服务）");
