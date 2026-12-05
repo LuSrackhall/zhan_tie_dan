@@ -108,7 +108,7 @@
 | 编号 | 步骤 | 预期结果 | 实测结果 |
 |---|---|---|---|
 | H-1 | 在 `frontend/` 下执行 `npm run smoke:headless`（脚本会自动 `npm run build`、`go build` 并启动隔离服务；依赖见下） | 全部检查 PASS，退出码 0：产物 `static{` 计数为 0；/app 预览渲染出 canvas；resize 两次与「返回列表再进入」均有画面；删除 Safari 15 缺失 API 全集合（page/worker realm）后 /app 与 /m 预览仍正常渲染 | |
-| H-2 | 用对照模式验证模拟有效：在任意现代 pdf.js 构建（如修复前 7d723ce）上执行 `SMOKE_EXPECT_OLD_API_FAILURE=1 node scripts/smoke-headless.mjs` | 输出 PASS：模拟下预览必然失败（canvas 不出现，页面报 `TypeError: Promise.try is not a function` 或同类） | |
+| H-2 | 用对照模式验证模拟有效：在任意现代 pdf.js 构建（如修复前 7d723ce）上执行 `SMOKE_EXPECT_OLD_API_FAILURE=1 node scripts/smoke-headless.mjs`（对照模式不自动构建前端，需该树 `dist` 已构建） | 输出 PASS：模拟下预览必然失败（canvas 不出现，页面报 `TypeError: Promise.try is not a function` 或同类；且「worker realm 注入生效」断言通过） | |
 
 脚本依赖（开发机，不随发布包分发）：
 
