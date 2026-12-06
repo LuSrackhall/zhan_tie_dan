@@ -1,11 +1,37 @@
 /**
  * 手机端 API 客户端：只调用面向局域网开放的接口
- * （新建粘贴单、读取粘贴单、下载 PDF），管理类接口不经手机端。
+ * （读取当前模板、新建粘贴单、下载 PDF），管理类接口不经手机端。
+ *
+ * 扫码端不能选模板：建单请求永远不带 template_id，服务端对
+ * source=mobile 强制使用桌面设定的当前模板。
  */
+
+/** 字段的数据类型，与服务端 template.FieldKind 对应。 */
+export type FieldKind = "date" | "text" | "summary" | "amount" | "count";
+
+/** 一个字段定义；label 已应用该模板的标签覆盖。 */
+export interface FieldDef {
+  key: string;
+  kind: FieldKind;
+  label: string;
+  required: boolean;
+  core: boolean;
+  /** count 类字段的单位（张 / 页），随模板而定。 */
+  unit?: string;
+}
+
+/** GET /api/template/current 的响应体。 */
+export interface CurrentTemplate {
+  template_id: string;
+  template_name: string;
+  fields: FieldDef[];
+}
 
 /** 粘贴单的 API 表示，与 internal/httpapi 的 slipJSON 对应。 */
 export interface SlipRecord {
   id: string;
+  template_id: string;
+  template_name: string;
   summary: string;
   handler: string;
   source: string;
@@ -19,8 +45,24 @@ export interface SlipRecord {
   amount_upper?: string;
   /** 日期 YYYY-MM-DD；未填时省略。 */
   slip_date?: string;
+  /** 附件数；未填（旧数据）时为 null。 */
+  attachments: number | null;
+  /** 模板专有字段值（如 witness）。 */
+  extra: Record<string, string>;
+  /** 该单绑定模板的字段定义（标签已应用覆盖）。 */
+  fields: FieldDef[];
   /** 相对路径，如 /api/slips/PS-20261204-0001/pdf。 */
   pdf_url: string;
+}
+
+/** 新建粘贴单的输入；模板由服务端按当前模板决定。 */
+export interface CreateSlipInput {
+  summary: string;
+  handler: string;
+  amount_cents: number;
+  slip_date: string;
+  attachments: number;
+  extra: Record<string, string>;
 }
 
 /** SlipApiError 携带后端机器可读错误码与 HTTP 状态，便于界面分流提示。 */
@@ -41,15 +83,51 @@ interface errorBody {
   detail?: string;
 }
 
-/** 新建粘贴单（来源固定为 mobile），返回含 pdf_url 的记录。
- * 金额（分）与日期（YYYY-MM-DD）可选：金额省略时服务端落库为未填，
- * 日期省略时取服务器当天。 */
-export async function createSlip(input: {
-  summary: string;
-  handler: string;
-  amount_cents?: number;
-  slip_date?: string;
-}): Promise<SlipRecord> {
+/** 把非 2xx 响应转成 SlipApiError；错误体不是 JSON 时按状态码兜底。 */
+async function toApiError(resp: Response, fallback: string): Promise<SlipApiError> {
+  let body: errorBody = {};
+  try {
+    body = (await resp.json()) as errorBody;
+  } catch {
+    // 后端错误体固定为 JSON；解析失败时按状态码兜底。
+  }
+  return new SlipApiError(
+    body.error ?? "unknown",
+    body.detail ?? `${fallback}（HTTP ${resp.status}）`,
+    resp.status,
+  );
+}
+
+/**
+ * 读取桌面设定的当前模板及其字段定义（含标签覆盖），手机端据此渲染表单。
+ * 不缓存：桌面切换模板或改标签后，刷新手机页即跟随。
+ */
+export async function fetchCurrentTemplate(): Promise<CurrentTemplate> {
+  let resp: Response;
+  try {
+    resp = await fetch("/api/template/current", {
+      headers: { Accept: "application/json" },
+      cache: "no-store",
+    });
+  } catch {
+    throw new SlipApiError(
+      "network",
+      "网络连接失败，请确认手机与电脑在同一网络后重试",
+      0,
+    );
+  }
+  if (!resp.ok) {
+    throw await toApiError(resp, "加载表单失败");
+  }
+  const body = (await resp.json()) as CurrentTemplate;
+  if (!body || !Array.isArray(body.fields) || body.fields.length === 0) {
+    throw new SlipApiError("invalid_response", "表单定义加载失败，请刷新重试", 0);
+  }
+  return body;
+}
+
+/** 新建粘贴单（来源固定为 mobile），返回含 pdf_url 的记录。 */
+export async function createSlip(input: CreateSlipInput): Promise<SlipRecord> {
   let resp: Response;
   try {
     resp = await fetch("/api/slips", {
@@ -66,17 +144,7 @@ export async function createSlip(input: {
   }
 
   if (!resp.ok) {
-    let body: errorBody = {};
-    try {
-      body = (await resp.json()) as errorBody;
-    } catch {
-      // 后端错误体固定为 JSON；解析失败时按状态码兜底。
-    }
-    throw new SlipApiError(
-      body.error ?? "unknown",
-      body.detail ?? `提交失败（HTTP ${resp.status}）`,
-      resp.status,
-    );
+    throw await toApiError(resp, "提交失败");
   }
 
   return (await resp.json()) as SlipRecord;

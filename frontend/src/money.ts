@@ -12,6 +12,39 @@
 /** 金额上限（分）：10 亿元，与服务端 slip.AmountMaxCents 对齐。 */
 export const AMOUNT_MAX_CENTS = 100_000_000_000;
 
+/** 摘要有效字数下限：与服务端 slip.SummaryMinRunes 对齐。 */
+export const SUMMARY_MIN_RUNES = 6;
+
+/** 附件数上限：与服务端 slip.AttachmentsMax 对齐。 */
+export const ATTACHMENTS_MAX = 9999;
+
+/**
+ * 姓名类文本字段的长度上限：与服务端 slip.ExtraValueMaxRunes 对齐。
+ * 经办人服务端只要求非空，这里取同一上限避免无意义的超长输入。
+ */
+export const NAME_MAX_RUNES = 20;
+
+/**
+ * Go `unicode.IsSpace` 的 JS 等价字符类。刻意与 `\s` 区分开：
+ * `\s` 多算 U+FEFF（Go 不视其为空白）、少算 U+0085（Go 视为空白），
+ * 两端口径不一致会让「刚好 6 个字」的摘要在前端放行、服务端拒绝。
+ */
+const GO_SPACE = /[\t\n\v\f\r \u00a0\u0085\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/u;
+
+/**
+ * 去掉所有空白字符（含全角空格 U+3000 与换行）后的字符数，
+ * 与服务端 slip.EffectiveRunes 同一口径；按码点计数。
+ */
+export function effectiveRunes(s: string): number {
+  let n = 0;
+  for (const ch of s) {
+    if (!GO_SPACE.test(ch)) {
+      n += 1;
+    }
+  }
+  return n;
+}
+
 /** 大写数字，charAt 取值。 */
 const DIGITS = "零壹贰叁肆伍陆柒捌玖";
 /** 4 位一组的组单位（自低组起）。 */
