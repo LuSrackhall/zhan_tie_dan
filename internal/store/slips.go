@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -11,14 +12,17 @@ import (
 )
 
 // slipColumns 是读取 slip 的固定列序，与 scanSlip 对应。
-const slipColumns = `id, summary, handler, source, status, created_at, updated_at, voided_at, amount_cents, slip_date`
+const slipColumns = `id, template_id, summary, handler, source, status, created_at, updated_at, voided_at, amount_cents, slip_date, attachments, extra`
+
+// slipInsertColumns 是建单写入的列序（voided_at 由默认值 NULL 承担）。
+const slipInsertColumns = `id, template_id, summary, handler, source, status, created_at, updated_at, amount_cents, slip_date, attachments, extra`
 
 // dateLayout 是 slip_date 列的存储格式（仅年月日，无时区）。
 const dateLayout = "2006-01-02"
 
 // CreateSlip 校验草稿、在同一事务内分配当日序号 ID 并落库。
 // 校验失败返回 slip 包的哨兵错误，不触碰数据库。
-// 草稿未填日期时缺省取服务器当天；未填金额时落库为 NULL（兼容旧数据）。
+// 草稿未填日期时缺省取服务器当天；模板在草稿里给出并随单落库，之后不变。
 func (s *Store) CreateSlip(ctx context.Context, d slip.Draft) (slip.Slip, error) {
 	now := s.now()
 	d = d.Normalize()
@@ -52,8 +56,17 @@ func (s *Store) CreateSlip(ctx context.Context, d slip.Draft) (slip.Slip, error)
 	if d.AmountCents != nil {
 		amountArg = *d.AmountCents
 	}
+	var attachmentsArg any // NULL 表示未填
+	if d.Attachments != nil {
+		attachmentsArg = *d.Attachments
+	}
+	extraText, err := marshalExtra(d.Extra)
+	if err != nil {
+		return slip.Slip{}, err
+	}
 	sl := slip.Slip{
 		ID:          slip.FormatID(now, int(seq)),
+		TemplateID:  d.TemplateID,
 		Summary:     d.Summary,
 		Handler:     d.Handler,
 		Source:      d.Source,
@@ -62,12 +75,14 @@ func (s *Store) CreateSlip(ctx context.Context, d slip.Draft) (slip.Slip, error)
 		UpdatedAt:   now,
 		AmountCents: d.AmountCents,
 		SlipDate:    &slipDate,
+		Attachments: d.Attachments,
+		Extra:       d.Extra,
 	}
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO slips(`+slipColumns+`) VALUES(?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`,
-		sl.ID, sl.Summary, sl.Handler, string(sl.Source), string(sl.Status),
+		`INSERT INTO slips(`+slipInsertColumns+`) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		sl.ID, sl.TemplateID, sl.Summary, sl.Handler, string(sl.Source), string(sl.Status),
 		toMillis(sl.CreatedAt), toMillis(sl.UpdatedAt),
-		amountArg, slipDate.Format(dateLayout)); err != nil {
+		amountArg, slipDate.Format(dateLayout), attachmentsArg, extraText); err != nil {
 		return slip.Slip{}, fmt.Errorf("写入粘贴单：%w", err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -170,9 +185,12 @@ func scanSlip(row rowScanner, id string) (slip.Slip, error) {
 		voidedMs       sql.NullInt64
 		amountCents    sql.NullInt64
 		slipDateText   sql.NullString
+		attachments    sql.NullInt64
+		extraText      string
 	)
-	if err := row.Scan(&sl.ID, &sl.Summary, &sl.Handler, &source, &status,
-		&createdMs, &updatedMs, &voidedMs, &amountCents, &slipDateText); err != nil {
+	if err := row.Scan(&sl.ID, &sl.TemplateID, &sl.Summary, &sl.Handler, &source, &status,
+		&createdMs, &updatedMs, &voidedMs, &amountCents, &slipDateText,
+		&attachments, &extraText); err != nil {
 		if errors.Is(err, sql.ErrNoRows) && id != "" {
 			return slip.Slip{}, fmt.Errorf("%w：%s", ErrNotFound, id)
 		}
@@ -197,7 +215,44 @@ func scanSlip(row rowScanner, id string) (slip.Slip, error) {
 		}
 		sl.SlipDate = &slipDate
 	}
+	if attachments.Valid {
+		n := int(attachments.Int64)
+		sl.Attachments = &n
+	}
+	extra, err := unmarshalExtra(extraText)
+	if err != nil {
+		return slip.Slip{}, fmt.Errorf("读取粘贴单 %s 的专有字段：%w", sl.ID, err)
+	}
+	sl.Extra = extra
 	return sl, nil
+}
+
+// marshalExtra 把模板专有字段编码成列文本；空 map 存为 "{}"。
+func marshalExtra(extra map[string]string) (string, error) {
+	if len(extra) == 0 {
+		return "{}", nil
+	}
+	data, err := json.Marshal(extra)
+	if err != nil {
+		return "", fmt.Errorf("编码专有字段失败：%w", err)
+	}
+	return string(data), nil
+}
+
+// unmarshalExtra 解码专有字段列；未知 key 原样保留（向前兼容）。
+// 空串与 "{}" 都读成空 map，slip.Slip.Extra 因此永不为 nil。
+func unmarshalExtra(text string) (map[string]string, error) {
+	out := map[string]string{}
+	if text == "" || text == "{}" {
+		return out, nil
+	}
+	if err := json.Unmarshal([]byte(text), &out); err != nil {
+		return nil, fmt.Errorf("解析 %q：%w", text, err)
+	}
+	if out == nil {
+		out = map[string]string{}
+	}
+	return out, nil
 }
 
 // dateOnly 把时间截断到当天零时（UTC 表示，仅供日期字段使用。

@@ -6,56 +6,158 @@ import (
 	"net/http"
 
 	"github.com/LuSrackhall/zhan_tie_dan/internal/config"
-	"github.com/LuSrackhall/zhan_tie_dan/internal/pdfgen"
+	"github.com/LuSrackhall/zhan_tie_dan/internal/template"
 )
 
-// printStyleJSON 是打印样式设置的 API 表示。
-type printStyleJSON struct {
-	Style string `json:"style"`
+// templateJSON 是一个模板的 API 表示：ID、显示名与字段定义（标签已应用覆盖）。
+type templateJSON struct {
+	ID     string      `json:"id"`
+	Name   string      `json:"name"`
+	Fields []fieldJSON `json:"fields"`
 }
 
-// handleGetPrintStyle 返回当前打印样式（管理类接口：仅本机可访问）。
-func (s *Server) handleGetPrintStyle(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, printStyleJSON{Style: s.settings.PrintStyle()})
+// templateSettingJSON 是 GET /api/settings/template 的响应体：
+// 当前模板 + 全部内置模板及字段。
+type templateSettingJSON struct {
+	Template  string         `json:"template"`
+	Templates []templateJSON `json:"templates"`
 }
 
-// handleSetPrintStyle 保存打印样式到 config.json，保存后新的打印/预览请求
-// 立即按新样式渲染（管理类接口：仅本机可访问）。
-func (s *Server) handleSetPrintStyle(w http.ResponseWriter, r *http.Request) {
-	if !requireJSONContent(w, r) {
+// currentTemplateJSON 是 GET /api/template/current 的响应体：
+// 当前模板 ID、名称与字段定义（含标签），手机端据此渲染表单。
+type currentTemplateJSON struct {
+	TemplateID   string      `json:"template_id"`
+	TemplateName string      `json:"template_name"`
+	Fields       []fieldJSON `json:"fields"`
+}
+
+// setTemplateRequest 是 PUT /api/settings/template 的请求体。
+type setTemplateRequest struct {
+	Template string `json:"template"`
+}
+
+// setTemplateLabelsRequest 是 PUT /api/settings/template-labels 的请求体：
+// labels 整体替换该模板的覆盖表（空对象表示清除全部覆盖）。
+type setTemplateLabelsRequest struct {
+	Template string            `json:"template"`
+	Labels   map[string]string `json:"labels"`
+}
+
+// templatesJSON 把全部内置模板转成 API 表示，标签应用各自的覆盖。
+func (s *Server) templatesJSON() []templateJSON {
+	all := template.All()
+	out := make([]templateJSON, 0, len(all))
+	for _, tmpl := range all {
+		out = append(out, templateJSON{
+			ID:     tmpl.ID,
+			Name:   tmpl.Name,
+			Fields: fieldsJSON(tmpl, s.settings.Labels(tmpl.ID)),
+		})
+	}
+	return out
+}
+
+// handleGetTemplateSetting 返回当前模板与全部内置模板及字段。
+// 管理类接口：仅本机可访问。
+func (s *Server) handleGetTemplateSetting(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, templateSettingJSON{
+		Template:  s.settings.Template(),
+		Templates: s.templatesJSON(),
+	})
+}
+
+// handleSetTemplateSetting 保存当前模板到 config.json：只影响之后新建的
+// 粘贴单，已建的单子永远按它自己的模板渲染。管理类接口：仅本机可访问。
+func (s *Server) handleSetTemplateSetting(w http.ResponseWriter, r *http.Request) {
+	var req setTemplateRequest
+	if !decodeJSONBody(w, r, &req) {
 		return
+	}
+	if !template.Valid(req.Template) {
+		writeError(w, http.StatusBadRequest, "invalid_template",
+			"模板必须是 "+template.PhotoA4+" 或 "+template.Scan1601A4)
+		return
+	}
+	if err := s.settings.SetTemplate(req.Template); err != nil {
+		s.logger.Error("保存当前模板失败", "error", err)
+		writeError(w, http.StatusInternalServerError, "settings_save_failed", "保存当前模板失败")
+		return
+	}
+	writeJSON(w, http.StatusOK, templateSettingJSON{
+		Template:  s.settings.Template(),
+		Templates: s.templatesJSON(),
+	})
+}
+
+// handleSetTemplateLabels 整体替换某模板的标签覆盖表。
+// 管理类接口：仅本机可访问。
+func (s *Server) handleSetTemplateLabels(w http.ResponseWriter, r *http.Request) {
+	var req setTemplateLabelsRequest
+	if !decodeJSONBody(w, r, &req) {
+		return
+	}
+	if !template.Valid(req.Template) {
+		writeError(w, http.StatusBadRequest, "invalid_template",
+			"模板必须是 "+template.PhotoA4+" 或 "+template.Scan1601A4)
+		return
+	}
+	if req.Labels == nil {
+		req.Labels = map[string]string{}
+	}
+	if err := s.settings.SetLabels(req.Template, req.Labels); err != nil {
+		switch {
+		case errors.Is(err, config.ErrUnknownLabelField):
+			writeError(w, http.StatusBadRequest, "unknown_field", err.Error())
+		case errors.Is(err, config.ErrInvalidLabel):
+			writeError(w, http.StatusBadRequest, "invalid_label", err.Error())
+		default:
+			s.logger.Error("保存标签覆盖失败", "template", req.Template, "error", err)
+			writeError(w, http.StatusInternalServerError, "settings_save_failed", "保存标签覆盖失败")
+		}
+		return
+	}
+	tmpl, _ := template.Get(req.Template)
+	writeJSON(w, http.StatusOK, templateJSON{
+		ID:     tmpl.ID,
+		Name:   tmpl.Name,
+		Fields: fieldsJSON(tmpl, s.settings.Labels(tmpl.ID)),
+	})
+}
+
+// handleCurrentTemplate 返回当前模板及其字段定义（含标签）。
+// 非管理类接口：局域网可访问，手机端在加载表单时调用。
+func (s *Server) handleCurrentTemplate(w http.ResponseWriter, r *http.Request) {
+	current := s.settings.Template()
+	tmpl, ok := template.Get(current)
+	if !ok {
+		// Settings 保证只返回已注册模板；这里只防御手工构造的设置。
+		s.logger.Error("当前模板未注册", "template", current)
+		writeError(w, http.StatusInternalServerError, "internal", "当前模板不可用")
+		return
+	}
+	writeJSON(w, http.StatusOK, currentTemplateJSON{
+		TemplateID:   tmpl.ID,
+		TemplateName: tmpl.Name,
+		Fields:       fieldsJSON(tmpl, s.settings.Labels(tmpl.ID)),
+	})
+}
+
+// decodeJSONBody 解析管理类 PUT 的 JSON 请求体（限制大小与类型）；
+// 出错时已写好 400/413/415 响应并返回 false。
+func decodeJSONBody(w http.ResponseWriter, r *http.Request, dst any) bool {
+	if !requireJSONContent(w, r) {
+		return false
 	}
 	defer r.Body.Close()
 	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBody)
-
-	var req printStyleJSON
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(r.Body).Decode(dst); err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
 			writeError(w, http.StatusRequestEntityTooLarge, "body_too_large", "请求体过大")
-			return
+			return false
 		}
 		writeError(w, http.StatusBadRequest, "invalid_json", "请求体不是合法 JSON")
-		return
+		return false
 	}
-	if !config.ValidPrintStyle(req.Style) {
-		writeError(w, http.StatusBadRequest, "invalid_style",
-			"打印样式必须是 green-a4 或 classic-a4")
-		return
-	}
-	if err := s.settings.SetPrintStyle(req.Style); err != nil {
-		s.logger.Error("保存打印样式失败", "error", err)
-		writeError(w, http.StatusInternalServerError, "settings_save_failed", "保存打印样式失败")
-		return
-	}
-	writeJSON(w, http.StatusOK, printStyleJSON{Style: req.Style})
-}
-
-// printStyle 把当前设置映射为 pdfgen 的样式值。配置加载与设置接口都已
-// 校验取值，这里的兜底只覆盖手工构造 Config 的测试场景。
-func (s *Server) printStyle() pdfgen.Style {
-	if s.settings.PrintStyle() == config.PrintStyleClassic {
-		return pdfgen.StyleClassicA4
-	}
-	return pdfgen.StyleGreenA4
+	return true
 }

@@ -21,10 +21,10 @@ import (
 	"github.com/LuSrackhall/zhan_tie_dan/internal/webassets"
 )
 
-// PDFRenderer 按打印样式渲染粘贴单 PDF。生产装配注入 *pdfgen.Generator，
+// PDFRenderer 按粘贴单绑定的模板渲染 PDF。生产装配注入 *pdfgen.Generator，
 // 测试可替换。
 type PDFRenderer interface {
-	RenderPDF(pdfgen.Slip, pdfgen.Style) ([]byte, error)
+	RenderPDF(pdfgen.Slip) ([]byte, error)
 }
 
 // LANIPFunc 返回手机入口使用的局域网 IPv4。
@@ -39,8 +39,8 @@ type Options struct {
 	Config config.Config
 	Store  *store.Store
 	PDF    PDFRenderer
-	// Settings 是运行时设置（打印样式）；nil 时按 Config 构建（不回写配置
-	// 文件的场景只会影响 PUT 设置端点）。
+	// Settings 是运行时设置（当前模板与标签覆盖）；nil 时按 Config 构建
+	// （不回写配置文件的场景只会影响 PUT 设置端点）。
 	Settings *config.Settings
 	// Desktop 提供打印/另存的原生动作；nil 时相应端点返回 503。
 	Desktop DesktopActions
@@ -110,13 +110,15 @@ func New(opts Options) *Server {
 	mux.HandleFunc("POST /api/slips", s.handleCreateSlip)
 	mux.HandleFunc("GET /api/slips/{id}", s.handleGetSlip)
 	mux.HandleFunc("GET /api/slips/{id}/pdf", s.handleSlipPDF)
+	mux.HandleFunc("GET /api/template/current", s.handleCurrentTemplate)
 	// 管理类接口，仅本机（桌面窗口）可访问。
 	mux.Handle("GET /api/slips", s.adminOnly(http.HandlerFunc(s.handleListSlips)))
 	mux.Handle("POST /api/slips/{id}/void", s.adminOnly(http.HandlerFunc(s.handleVoidSlip)))
 	mux.Handle("POST /api/slips/{id}/print", s.adminOnly(http.HandlerFunc(s.handlePrintSlip)))
 	mux.Handle("POST /api/slips/{id}/save", s.adminOnly(http.HandlerFunc(s.handleSaveSlip)))
-	mux.Handle("GET /api/settings/print-style", s.adminOnly(http.HandlerFunc(s.handleGetPrintStyle)))
-	mux.Handle("PUT /api/settings/print-style", s.adminOnly(http.HandlerFunc(s.handleSetPrintStyle)))
+	mux.Handle("GET /api/settings/template", s.adminOnly(http.HandlerFunc(s.handleGetTemplateSetting)))
+	mux.Handle("PUT /api/settings/template", s.adminOnly(http.HandlerFunc(s.handleSetTemplateSetting)))
+	mux.Handle("PUT /api/settings/template-labels", s.adminOnly(http.HandlerFunc(s.handleSetTemplateLabels)))
 	mux.Handle("GET /api/qrcode.png", s.adminOnly(http.HandlerFunc(s.handleQRCode)))
 	mux.Handle("GET /api/mobile-status", s.adminOnly(http.HandlerFunc(s.handleMobileStatus)))
 	// 其余 /api/ 路径统一返回 JSON 404，便于前端统一处理。

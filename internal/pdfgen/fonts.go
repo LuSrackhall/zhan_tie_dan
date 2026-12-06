@@ -30,22 +30,16 @@ const fontEnvVar = "ZTD_PDF_FONT"
 
 // cjkProbe 覆盖粘贴单版式与典型录入文本用到的汉字，用于在解析字体后
 // 确认该字库确实覆盖中文，避免选出仅覆盖西文的字体。
-const cjkProbe = "原始凭证粘贴单费用名称金额合计领导审批附单据张负责人复核审核报销人人民币大写年月日粘贴处发票收据等按顺序从左至右，。（）…"
+// 版式固定文字随模板增删而调整；新增栏目前请把用到的汉字并入这里，
+// 否则「字体可用」的判断可能通过、实际出单却缺字。
+const cjkProbe = "原始凭证粘贴单费用名称金额合计领导审批附单据张负责人复核审核报销人人民币大写年月日粘贴处发票收据等按顺序从左至右，。（）…事由证明人单据及附件共页日期亿仟佰拾万￥"
 
 // rmbGlyphProbe 覆盖人民币大写用到的全部字符（零壹贰…拾佰仟万亿），
 // 用于缺字探测与字体覆盖检查，保证金额大写的缺字日志有效。
 const rmbGlyphProbe = "零壹贰叁肆伍陆柒捌玖元角分整拾佰仟万亿"
 
-// classicCJKProbe 覆盖白底黑框样式的固定中文文字（标题、栏名、日期占位、
-// 单位与合计金额等），与绿印样式的探测串合并后做缺字检查。
-const classicCJKProbe = "金额（大写）合计原始凭证粘贴单部门事由报销人复核批准单据及附件共页日期年月日￥"
-
-// classicLatinText 是白底黑框样式的全部英文标签；这些文字用拉丁字体族
-// 绘制，缺字检查也针对实际绘制所用的字体面。
-const classicLatinText = "PASTE THE ORIGINAL RECEIPT DATE Y M D NUMBER OF ATTACHMENTS DEPARTMENT USE PREPARED CHECKED APPROVAL TOTAL AMOUNT IN WORDS"
-
-// latinProbe 是拉丁字体族候选的覆盖检查集（英文标签用到的字母与数字）。
-const latinProbe = classicLatinText + " 0123456789"
+// latinProbe 是拉丁字体族候选的覆盖检查集（英文副标签用到的字母与数字）。
+const latinProbe = "ABCDEFGHIJKLMNOPQRSTUVWXYZ 0123456789"
 
 // Disable typographic substitutions that map CJK runes to alternate glyphs
 // without a reverse cmap entry. Without this, PDF ToUnicode tables lose some
@@ -305,8 +299,8 @@ func coversCJK(family *canvas.FontFamily) bool {
 	return true
 }
 
-// latinFontCandidates 返回当前平台的拉丁无衬线字体候选（白底黑框样式的
-// 英文标签用）；全部不可用时回退主中文字体（中文字库通常自带拉丁字形）。
+// latinFontCandidates 返回当前平台的拉丁无衬线字体候选（英文副标签用）；
+// 全部不可用时回退主中文字体（中文字库通常自带拉丁字形）。
 func latinFontCandidates() []string {
 	return latinFontCandidatesFor(runtime.GOOS, os.Getenv("WINDIR"))
 }
@@ -382,7 +376,7 @@ func coversLatin(face *canvas.FontFace) bool {
 }
 
 // latin 返回英文标签绘制用的字体族：优先系统拉丁无衬线字体（延迟解析，
-// 绿印样式不承担这项开销），解析失败时回退主中文字体族。
+// 不需要英文的模板不承担这项开销），解析失败时回退主中文字体族。
 func (g *Generator) latin() *canvas.FontFamily {
 	g.latinOnce.Do(func() { g.latinFamily = LoadLatinFamily() })
 	if g.latinFamily != nil {

@@ -69,7 +69,7 @@ func TestPrintSlip(t *testing.T) {
 func TestPrintSlipLoopbackOnly(t *testing.T) {
 	fake := &fakeDesktop{printPath: "/tmp/x.pdf"}
 	env := newTestEnv(t, func(o *Options) { o.Desktop = fake })
-	sl := env.createSlip("事项", "甲", "desktop", loopbackAddr)
+	sl := env.createSlip("购买办公用品", "甲", "desktop", loopbackAddr)
 
 	wantError(t, env.do(newRequest(http.MethodPost, "/api/slips/"+sl.ID+"/print", "", lanAddr)),
 		http.StatusForbidden, "loopback_required")
@@ -80,7 +80,7 @@ func TestPrintSlipLoopbackOnly(t *testing.T) {
 
 func TestPrintSlipWithoutDesktop(t *testing.T) {
 	env := newTestEnv(t)
-	sl := env.createSlip("事项", "甲", "desktop", loopbackAddr)
+	sl := env.createSlip("购买办公用品", "甲", "desktop", loopbackAddr)
 
 	wantError(t, env.do(newAdminPost("/api/slips/"+sl.ID+"/print", loopbackAddr)),
 		http.StatusServiceUnavailable, "desktop_unavailable")
@@ -89,7 +89,7 @@ func TestPrintSlipWithoutDesktop(t *testing.T) {
 func TestPrintSlipRenderFailure(t *testing.T) {
 	env := newTestEnv(t, func(o *Options) { o.Desktop = &fakeDesktop{} })
 	env.pdf.err = errors.New("canvas boom")
-	sl := env.createSlip("事项", "甲", "desktop", loopbackAddr)
+	sl := env.createSlip("购买办公用品", "甲", "desktop", loopbackAddr)
 
 	wantError(t, env.do(newAdminPost("/api/slips/"+sl.ID+"/print", loopbackAddr)),
 		http.StatusInternalServerError, "pdf_render_failed")
@@ -99,7 +99,7 @@ func TestPrintSlipOpenFailure(t *testing.T) {
 	env := newTestEnv(t, func(o *Options) {
 		o.Desktop = &fakeDesktop{printErr: errors.New("no viewer")}
 	})
-	sl := env.createSlip("事项", "甲", "desktop", loopbackAddr)
+	sl := env.createSlip("购买办公用品", "甲", "desktop", loopbackAddr)
 
 	wantError(t, env.do(newAdminPost("/api/slips/"+sl.ID+"/print", loopbackAddr)),
 		http.StatusInternalServerError, "print_failed")
@@ -107,7 +107,7 @@ func TestPrintSlipOpenFailure(t *testing.T) {
 
 func TestPrintSlipRejectsFormContentType(t *testing.T) {
 	env := newTestEnv(t, func(o *Options) { o.Desktop = &fakeDesktop{} })
-	sl := env.createSlip("事项", "甲", "desktop", loopbackAddr)
+	sl := env.createSlip("购买办公用品", "甲", "desktop", loopbackAddr)
 
 	req := newRequest(http.MethodPost, "/api/slips/"+sl.ID+"/print", "summary=x", loopbackAddr)
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -124,7 +124,7 @@ func TestPrintSlipNotFound(t *testing.T) {
 func TestSaveSlip(t *testing.T) {
 	fake := &fakeDesktop{savePath: "/Users/me/Desktop/PS-20261204-0001.pdf", saveSaved: true, canSave: true}
 	env := newTestEnv(t, func(o *Options) { o.Desktop = fake })
-	sl := env.createSlip("事项", "甲", "desktop", loopbackAddr)
+	sl := env.createSlip("购买办公用品", "甲", "desktop", loopbackAddr)
 
 	rec := env.do(newAdminPost("/api/slips/"+sl.ID+"/save", loopbackAddr))
 	if rec.Code != http.StatusOK {
@@ -147,7 +147,7 @@ func TestSaveSlip(t *testing.T) {
 
 func TestSaveSlipCanceled(t *testing.T) {
 	env := newTestEnv(t, func(o *Options) { o.Desktop = &fakeDesktop{canSave: true} })
-	sl := env.createSlip("事项", "甲", "desktop", loopbackAddr)
+	sl := env.createSlip("购买办公用品", "甲", "desktop", loopbackAddr)
 
 	rec := env.do(newAdminPost("/api/slips/"+sl.ID+"/save", loopbackAddr))
 	if rec.Code != http.StatusOK {
@@ -167,7 +167,7 @@ func TestSaveSlipCanceled(t *testing.T) {
 
 func TestSaveSlipUnavailable(t *testing.T) {
 	env := newTestEnv(t, func(o *Options) { o.Desktop = &fakeDesktop{canSave: false} })
-	sl := env.createSlip("事项", "甲", "desktop", loopbackAddr)
+	sl := env.createSlip("购买办公用品", "甲", "desktop", loopbackAddr)
 
 	wantError(t, env.do(newAdminPost("/api/slips/"+sl.ID+"/save", loopbackAddr)),
 		http.StatusServiceUnavailable, "desktop_unavailable")
@@ -176,7 +176,7 @@ func TestSaveSlipUnavailable(t *testing.T) {
 func TestSaveSlipLoopbackOnly(t *testing.T) {
 	fake := &fakeDesktop{canSave: true, saveSaved: true}
 	env := newTestEnv(t, func(o *Options) { o.Desktop = fake })
-	sl := env.createSlip("事项", "甲", "desktop", loopbackAddr)
+	sl := env.createSlip("购买办公用品", "甲", "desktop", loopbackAddr)
 
 	wantError(t, env.do(newRequest(http.MethodPost, "/api/slips/"+sl.ID+"/save", "", lanAddr)),
 		http.StatusForbidden, "loopback_required")
@@ -189,7 +189,7 @@ func TestSaveSlipFailure(t *testing.T) {
 	env := newTestEnv(t, func(o *Options) {
 		o.Desktop = &fakeDesktop{canSave: true, saveErr: errors.New("disk full")}
 	})
-	sl := env.createSlip("事项", "甲", "desktop", loopbackAddr)
+	sl := env.createSlip("购买办公用品", "甲", "desktop", loopbackAddr)
 
 	wantError(t, env.do(newAdminPost("/api/slips/"+sl.ID+"/save", loopbackAddr)),
 		http.StatusInternalServerError, "save_failed")

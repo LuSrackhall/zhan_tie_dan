@@ -2,51 +2,235 @@ package slip
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/LuSrackhall/zhan_tie_dan/internal/template"
 )
+
+// validDraft 返回一张各字段都合法的草稿，测试只改关心的字段。
+func validDraft() Draft {
+	amount := int64(123456)
+	attachments := 3
+	slipDate := time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC)
+	return Draft{
+		TemplateID:  template.PhotoA4,
+		Summary:     "购买办公用品",
+		Handler:     "张三",
+		Source:      SourceDesktop,
+		AmountCents: &amount,
+		SlipDate:    &slipDate,
+		Attachments: &attachments,
+		Extra:       map[string]string{template.FieldWitness: "李四"},
+	}
+}
+
+// withTemplate 把草稿切到指定模板；photo-a4 的专有字段 witness 在其他模板下
+// 是未知 key，不影响校验。
+func withTemplate(d Draft, id string) Draft {
+	d.TemplateID = id
+	return d
+}
 
 func TestDraftNormalizeAndValidate(t *testing.T) {
 	amount := int64(123456)
+	attachments := 2
 	slipDate := time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC)
-	d := Draft{Summary: "  购买打印纸  ", Handler: " 张三 ", Source: " Desktop ", AmountCents: &amount, SlipDate: &slipDate}
+	d := Draft{
+		TemplateID:  "  " + template.PhotoA4 + "  ",
+		Summary:     "  购买办公用品  ",
+		Handler:     " 张三 ",
+		Source:      " Desktop ",
+		AmountCents: &amount,
+		SlipDate:    &slipDate,
+		Attachments: &attachments,
+		Extra:       map[string]string{template.FieldWitness: "  李四  ", template.FieldSummary: "   "},
+	}
 	n := d.Normalize()
-	if n.Summary != "购买打印纸" || n.Handler != "张三" || n.Source != SourceDesktop {
+	if n.TemplateID != template.PhotoA4 || n.Summary != "购买办公用品" || n.Handler != "张三" || n.Source != SourceDesktop {
 		t.Fatalf("Normalize() = %+v，期望修剪空白且来源转小写", n)
 	}
-	if n.AmountCents != d.AmountCents || n.SlipDate != d.SlipDate {
-		t.Fatalf("Normalize() 丢失金额/日期：%+v", n)
+	if n.AmountCents != d.AmountCents || n.SlipDate != d.SlipDate || n.Attachments != d.Attachments {
+		t.Fatalf("Normalize() 丢失金额/日期/附件数：%+v", n)
+	}
+	if got := n.Extra[template.FieldWitness]; got != "李四" {
+		t.Fatalf("Normalize() 未修剪专有字段值：%q", got)
+	}
+	if _, ok := n.Extra[template.FieldSummary]; ok {
+		t.Fatalf("Normalize() 应丢弃空白专有字段值：%v", n.Extra)
 	}
 	if err := n.Validate(); err != nil {
 		t.Fatalf("Validate() = %v，期望通过", err)
+	}
+
+	// Normalize 不改动调用方的 map。
+	if d.Extra[template.FieldWitness] != "  李四  " {
+		t.Fatalf("Normalize() 改动了调用方的 Extra：%v", d.Extra)
 	}
 }
 
 func TestDraftValidateRejects(t *testing.T) {
 	neg := int64(-1)
+	zero := int64(0)
 	tooMuch := AmountMaxCents + 1
+	negAttachments := -1
+	tooManyAttachments := AttachmentsMax + 1
 	tooEarly := time.Date(1899, 12, 31, 0, 0, 0, 0, time.UTC)
 	tooLate := time.Date(2101, 1, 1, 0, 0, 0, 0, time.UTC)
 	cases := []struct {
-		name string
-		d    Draft
-		want error
+		name   string
+		mutate func(*Draft)
+		want   error
 	}{
-		{"空摘要", Draft{Summary: "  ", Handler: "张三", Source: SourceDesktop}, ErrSummaryRequired},
-		{"空经办人", Draft{Summary: "办公用品", Handler: "\t\n", Source: SourceDesktop}, ErrHandlerRequired},
-		{"未知来源", Draft{Summary: "办公用品", Handler: "张三", Source: "web"}, ErrInvalidSource},
-		{"空来源", Draft{Summary: "办公用品", Handler: "张三"}, ErrInvalidSource},
-		{"负数金额", Draft{Summary: "办公用品", Handler: "张三", Source: SourceDesktop, AmountCents: &neg}, ErrInvalidAmount},
-		{"超额金额", Draft{Summary: "办公用品", Handler: "张三", Source: SourceDesktop, AmountCents: &tooMuch}, ErrInvalidAmount},
-		{"过早日期", Draft{Summary: "办公用品", Handler: "张三", Source: SourceDesktop, SlipDate: &tooEarly}, ErrInvalidDate},
-		{"过晚日期", Draft{Summary: "办公用品", Handler: "张三", Source: SourceDesktop, SlipDate: &tooLate}, ErrInvalidDate},
+		{"未知模板", func(d *Draft) { d.TemplateID = "green-a4" }, ErrInvalidTemplate},
+		{"空模板", func(d *Draft) { d.TemplateID = "" }, ErrInvalidTemplate},
+		{"空摘要", func(d *Draft) { d.Summary = "  " }, ErrSummaryRequired},
+		{"摘要只有空白", func(d *Draft) { d.Summary = "　　 \t\n" }, ErrSummaryRequired},
+		{"空经办人", func(d *Draft) { d.Handler = "\t\n" }, ErrHandlerRequired},
+		{"未知来源", func(d *Draft) { d.Source = "web" }, ErrInvalidSource},
+		{"空来源", func(d *Draft) { d.Source = "" }, ErrInvalidSource},
+		{"缺金额", func(d *Draft) { d.AmountCents = nil }, ErrInvalidAmount},
+		{"零金额", func(d *Draft) { d.AmountCents = &zero }, ErrInvalidAmount},
+		{"负数金额", func(d *Draft) { d.AmountCents = &neg }, ErrInvalidAmount},
+		{"超额金额", func(d *Draft) { d.AmountCents = &tooMuch }, ErrInvalidAmount},
+		{"过早日期", func(d *Draft) { d.SlipDate = &tooEarly }, ErrInvalidDate},
+		{"过晚日期", func(d *Draft) { d.SlipDate = &tooLate }, ErrInvalidDate},
+		{"缺附件数", func(d *Draft) { d.Attachments = nil }, ErrAttachmentsRequired},
+		{"负附件数", func(d *Draft) { d.Attachments = &negAttachments }, ErrInvalidAttachments},
+		{"超额附件数", func(d *Draft) { d.Attachments = &tooManyAttachments }, ErrInvalidAttachments},
+		{"缺证明人", func(d *Draft) { d.Extra = nil }, ErrFieldRequired},
+		{"空白证明人", func(d *Draft) { d.Extra = map[string]string{template.FieldWitness: "　 "} }, ErrFieldRequired},
+		{"证明人过长", func(d *Draft) {
+			d.Extra = map[string]string{template.FieldWitness: strings.Repeat("王", ExtraValueMaxRunes+1)}
+		}, ErrFieldTooLong},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if err := tc.d.Normalize().Validate(); !errors.Is(err, tc.want) {
+			d := validDraft()
+			tc.mutate(&d)
+			if err := d.Normalize().Validate(); !errors.Is(err, tc.want) {
 				t.Fatalf("Validate() = %v，期望 errors.Is %v", err, tc.want)
 			}
 		})
+	}
+}
+
+// TestDraftValidateAcceptsBoundaries 锁定各范围的两端：金额 1 分与上限、
+// 附件数 0 与上限、证明人恰好 20 字、scan1601-a4 不要求 witness。
+func TestDraftValidateAcceptsBoundaries(t *testing.T) {
+	minAmount := int64(1)
+	maxAmount := AmountMaxCents
+	noAttachments := 0
+	maxAttachments := AttachmentsMax
+
+	cases := []struct {
+		name   string
+		mutate func(*Draft)
+	}{
+		{"最小金额", func(d *Draft) { d.AmountCents = &minAmount }},
+		{"最大金额", func(d *Draft) { d.AmountCents = &maxAmount }},
+		{"零附件", func(d *Draft) { d.Attachments = &noAttachments }},
+		{"最大附件数", func(d *Draft) { d.Attachments = &maxAttachments }},
+		{"证明人 20 字", func(d *Draft) {
+			d.Extra = map[string]string{template.FieldWitness: strings.Repeat("王", ExtraValueMaxRunes)}
+		}},
+		{"无日期（store 补当天）", func(d *Draft) { d.SlipDate = nil }},
+		{"scan1601-a4 无 witness", func(d *Draft) {
+			d.TemplateID = template.Scan1601A4
+			d.Extra = nil
+		}},
+		{"scan1601-a4 携带未知 witness", func(d *Draft) {
+			d.TemplateID = template.Scan1601A4
+			d.Extra = map[string]string{template.FieldWitness: "李四"}
+		}},
+		{"未知专有 key 忽略", func(d *Draft) {
+			d.Extra = map[string]string{template.FieldWitness: "李四", "future_field": "x"}
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			d := validDraft()
+			tc.mutate(&d)
+			if err := d.Normalize().Validate(); err != nil {
+				t.Fatalf("Validate() = %v，期望通过", err)
+			}
+		})
+	}
+}
+
+// TestSummaryMinLength 覆盖摘要最短长度：空白、全角空格与换行不计入有效
+// 字数；5 个有效字符被拒，6 个通过。
+func TestSummaryMinLength(t *testing.T) {
+	cases := []struct {
+		name    string
+		summary string
+		wantErr error
+	}{
+		{"5 个字", "购买办公用", ErrSummaryTooShort},
+		{"6 个字", "购买办公用品", nil},
+		{"5 个字加半角空格", "购 买 办 公 用", ErrSummaryTooShort},
+		{"5 个字加全角空格", "购\u3000买\u3000办\u3000公\u3000用", ErrSummaryTooShort},
+		{"5 个字加换行与制表符", "购\n买\t办\r公\n用", ErrSummaryTooShort},
+		{"6 个字加全角空格", "购\u3000买\u3000办\u3000公\u3000用\u3000品", nil},
+		{"5 个字加不换行空格", "购\u00a0买\u00a0办\u00a0公\u00a0用", ErrSummaryTooShort},
+		// 零宽空格（U+200B）在 Unicode 里不是空白，按有效字符计；这条锁定
+		// 当前口径，前端计数不应把它算作空白。
+		{"4 个字加零宽空格", "购买办公\u200b", ErrSummaryTooShort},
+		{"5 个字加零宽空格", "购买办公用\u200b", nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			d := validDraft()
+			d.Summary = tc.summary
+			err := d.Normalize().Validate()
+			if tc.wantErr == nil {
+				if err != nil {
+					t.Fatalf("Validate() = %v，期望通过", err)
+				}
+				return
+			}
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("Validate() = %v，期望 errors.Is %v", err, tc.wantErr)
+			}
+			if !strings.Contains(err.Error(), "至少要 6 个字") {
+				t.Fatalf("错误信息应说明「至少要 6 个字」：%v", err)
+			}
+		})
+	}
+}
+
+func TestEffectiveRunes(t *testing.T) {
+	cases := map[string]int{
+		"":            0,
+		"   ":         0,
+		"　　 \t\n\r":   0,
+		"购买办公用":       5,
+		"购 买　打\n印\t用": 5,
+		"购买办公用品":      6,
+		"购买打印纸一批":     7,
+		"abc 123":     6,
+		"购买办公用\u200b": 6,
+		"😀😀":          2, // 按字符（rune）计数，不按字素簇
+	}
+	for in, want := range cases {
+		if got := EffectiveRunes(in); got != want {
+			t.Errorf("EffectiveRunes(%q) = %d，期望 %d", in, got, want)
+		}
+	}
+}
+
+// TestFieldRequiredErrorCarriesKey 确认专有字段缺失的错误携带字段 key，
+// httpapi 据此给出 field_required 与可展示的中文。
+func TestFieldRequiredErrorCarriesKey(t *testing.T) {
+	d := validDraft()
+	d.Extra = nil
+	err := d.Normalize().Validate()
+	if !errors.Is(err, ErrFieldRequired) {
+		t.Fatalf("Validate() = %v，期望 ErrFieldRequired", err)
+	}
+	if !strings.Contains(err.Error(), template.FieldWitness) || !strings.Contains(err.Error(), "证明人") {
+		t.Fatalf("错误信息应携带字段 key 与默认标签：%v", err)
 	}
 }
 

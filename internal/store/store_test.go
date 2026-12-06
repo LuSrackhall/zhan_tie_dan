@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/LuSrackhall/zhan_tie_dan/internal/slip"
+	"github.com/LuSrackhall/zhan_tie_dan/internal/template"
 )
 
 func TestOpenCreatesDirMigratesAndIsIdempotent(t *testing.T) {
@@ -29,7 +30,7 @@ func TestOpenCreatesDirMigratesAndIsIdempotent(t *testing.T) {
 		}
 	}
 	setClock(s1, testClock)
-	created, err := s1.CreateSlip(ctx, mustDraft(t, "幂等性检查"))
+	created, err := s1.CreateSlip(ctx, mustDraft(t, "幂等性检查单"))
 	if err != nil {
 		t.Fatalf("CreateSlip: %v", err)
 	}
@@ -50,7 +51,7 @@ func TestOpenCreatesDirMigratesAndIsIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("再次打开后 GetSlip: %v", err)
 	}
-	if got.Summary != "幂等性检查" {
+	if got.Summary != "幂等性检查单" {
 		t.Fatalf("再次打开后摘要 = %q", got.Summary)
 	}
 }
@@ -66,10 +67,11 @@ func TestWALEnabled(t *testing.T) {
 	}
 }
 
-// TestMigrateV1ToV2KeepsOldRows 手工构造一个 v1 库（v1 schema + 一行旧数据，
-// user_version=1），再经 OpenFile 升级到 v2：旧行必须可读、新字段为 NULL，
-// user_version 记录为当前迁移数，且新数据可以携带金额与日期。
-func TestMigrateV1ToV2KeepsOldRows(t *testing.T) {
+// TestMigrateV1ToV3KeepsOldRows 手工构造一个 v1 库（v1 schema + 一行旧数据，
+// user_version=1），再经 OpenFile 升级到当前版本：旧行必须可读、v2 的新字段
+// 为 NULL、v3 的旧行归 photo-a4 且附件数为 NULL、extra 为空，
+// user_version 记录为当前迁移数，且新数据可以携带全部字段。
+func TestMigrateV1ToV3KeepsOldRows(t *testing.T) {
 	path := filepath.Join(t.TempDir(), DBFileName)
 	ctx := context.Background()
 
@@ -105,8 +107,8 @@ func TestMigrateV1ToV2KeepsOldRows(t *testing.T) {
 		t.Fatalf("升级打开: %v", err)
 	}
 	t.Cleanup(func() { s.Close() })
-	if got, want := schemaVersion(t, s), len(migrations); got != want || got != 2 {
-		t.Fatalf("升级后 user_version = %d，期望 %d（v2）", got, want)
+	if got, want := schemaVersion(t, s), len(migrations); got != want || got != 3 {
+		t.Fatalf("升级后 user_version = %d，期望 %d（v3）", got, want)
 	}
 
 	old, err := s.GetSlip(ctx, oldID)
@@ -119,18 +121,162 @@ func TestMigrateV1ToV2KeepsOldRows(t *testing.T) {
 	if old.AmountCents != nil || old.SlipDate != nil {
 		t.Fatalf("旧行新字段应为 NULL，实际 AmountCents=%v SlipDate=%v", old.AmountCents, old.SlipDate)
 	}
+	if old.TemplateID != template.PhotoA4 {
+		t.Fatalf("旧行应归 photo-a4，实际 %q", old.TemplateID)
+	}
+	if old.Attachments != nil {
+		t.Fatalf("旧行附件数应为 NULL，实际 %d", *old.Attachments)
+	}
+	if old.Extra == nil || len(old.Extra) != 0 {
+		t.Fatalf("旧行 extra 应为空 map，实际 %v", old.Extra)
+	}
+	// 旧行不满足新校验（摘要不足 6 字、缺金额/附件数/证明人）也必须原样保留。
+	if old.Summary != "旧数据" {
+		t.Fatalf("旧行摘要被改写：%q", old.Summary)
+	}
 
-	// 升级后的库对新数据完整支持金额与日期。
+	// 升级后的库对新数据完整支持全部字段。
 	setClock(s, testClock)
 	amount := int64(999)
+	attachments := 5
 	newSlip, err := s.CreateSlip(ctx, slip.Draft{
-		Summary: "新数据", Handler: "李四", Source: slip.SourceMobile, AmountCents: &amount,
+		TemplateID:  template.PhotoA4,
+		Summary:     "新数据粘贴单",
+		Handler:     "李四",
+		Source:      slip.SourceMobile,
+		AmountCents: &amount,
+		Attachments: &attachments,
+		Extra:       map[string]string{template.FieldWitness: "王五"},
 	})
 	if err != nil {
 		t.Fatalf("升级后 CreateSlip: %v", err)
 	}
-	if newSlip.AmountCents == nil || *newSlip.AmountCents != amount || newSlip.SlipDate == nil {
+	if newSlip.AmountCents == nil || *newSlip.AmountCents != amount || newSlip.SlipDate == nil ||
+		newSlip.Attachments == nil || *newSlip.Attachments != attachments ||
+		newSlip.TemplateID != template.PhotoA4 || newSlip.Extra[template.FieldWitness] != "王五" {
 		t.Fatalf("升级后新单字段异常：%+v", newSlip)
+	}
+}
+
+// TestMigrateV2ToV3KeepsOldRows 构造一个真实的 v2 库（v1 + v2 迁移、一行
+// 带金额与日期的旧单、user_version=2），升级到 v3：旧单归 photo-a4、附件数
+// NULL、extra "{}"、金额与日期不变、摘要不被改写，仍可作废。
+func TestMigrateV2ToV3KeepsOldRows(t *testing.T) {
+	path := filepath.Join(t.TempDir(), DBFileName)
+	ctx := context.Background()
+
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatalf("打开 v2 库: %v", err)
+	}
+	for _, v := range []int{0, 1} {
+		for _, stmt := range migrations[v] {
+			if _, err := db.Exec(stmt); err != nil {
+				db.Close()
+				t.Fatalf("建立 v%d schema: %v", v+1, err)
+			}
+		}
+	}
+	const oldID = "PS-20260202-0001"
+	const shortID = "PS-20260202-0002"
+	createdMs := time.Date(2026, 2, 2, 9, 0, 0, 0, time.UTC).UnixMilli()
+	if _, err := db.Exec(
+		`INSERT INTO slips(id, summary, handler, source, status, created_at, updated_at, voided_at, amount_cents, slip_date)
+		 VALUES(?, '购买办公用品', '张三', 'desktop', 'active', ?, ?, NULL, 123456, '2026-02-01'),
+		        (?, '买纸', '李四', 'mobile', 'active', ?, ?, NULL, NULL, NULL)`,
+		oldID, createdMs, createdMs, shortID, createdMs, createdMs); err != nil {
+		db.Close()
+		t.Fatalf("写入 v2 旧数据: %v", err)
+	}
+	if _, err := db.Exec("PRAGMA user_version = 2"); err != nil {
+		db.Close()
+		t.Fatalf("标记 v2 版本: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("关闭 v2 库: %v", err)
+	}
+
+	s, err := OpenFile(path)
+	if err != nil {
+		t.Fatalf("升级打开: %v", err)
+	}
+	t.Cleanup(func() { s.Close() })
+	if got := schemaVersion(t, s); got != 3 {
+		t.Fatalf("升级后 user_version = %d，期望 3", got)
+	}
+
+	// v3 的列与索引都在。
+	for _, col := range []string{"template_id", "attachments", "extra"} {
+		if !columnExists(t, s, "slips", col) {
+			t.Fatalf("slips 缺少列 %s", col)
+		}
+	}
+	var idx int
+	if err := s.db.QueryRow(
+		`SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'idx_slips_template_id'`).Scan(&idx); err != nil {
+		t.Fatalf("查询索引: %v", err)
+	}
+	if idx != 1 {
+		t.Fatalf("idx_slips_template_id 数量 = %d，期望 1", idx)
+	}
+
+	old, err := s.GetSlip(ctx, oldID)
+	if err != nil {
+		t.Fatalf("读取旧行: %v", err)
+	}
+	if old.TemplateID != template.PhotoA4 {
+		t.Fatalf("旧行模板 = %q，期望 %q", old.TemplateID, template.PhotoA4)
+	}
+	if old.Attachments != nil {
+		t.Fatalf("旧行附件数应为 NULL，实际 %d", *old.Attachments)
+	}
+	if old.Extra == nil || len(old.Extra) != 0 {
+		t.Fatalf("旧行 extra 应为空 map，实际 %v", old.Extra)
+	}
+	if old.AmountCents == nil || *old.AmountCents != 123456 || old.SlipDate == nil ||
+		old.SlipDate.Format("2006-01-02") != "2026-02-01" {
+		t.Fatalf("旧行金额/日期被破坏：%+v", old)
+	}
+	if old.Summary != "购买办公用品" || old.Handler != "张三" || old.Source != slip.SourceDesktop {
+		t.Fatalf("旧行内容被破坏：%+v", old)
+	}
+	var extraText string
+	if err := s.db.QueryRow(`SELECT extra FROM slips WHERE id = ?`, oldID).Scan(&extraText); err != nil {
+		t.Fatalf("读取旧行 extra 列: %v", err)
+	}
+	if extraText != "{}" {
+		t.Fatalf("旧行 extra 列 = %q，期望 {}", extraText)
+	}
+
+	// 摘要不足 6 字的旧单不被回删、不被改写，仍可作废。
+	short, err := s.GetSlip(ctx, shortID)
+	if err != nil {
+		t.Fatalf("读取摘要过短的旧行: %v", err)
+	}
+	if short.Summary != "买纸" || short.TemplateID != template.PhotoA4 || short.AmountCents != nil {
+		t.Fatalf("摘要过短的旧行被改动：%+v", short)
+	}
+	if _, err := s.VoidSlip(ctx, shortID); err != nil {
+		t.Fatalf("旧单作废: %v", err)
+	}
+	if _, err := s.ListSlips(ctx, slip.StatusVoided); err != nil {
+		t.Fatalf("ListSlips(voided): %v", err)
+	}
+
+	// 再次打开不重放迁移。
+	if err := s.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	again, err := OpenFile(path)
+	if err != nil {
+		t.Fatalf("再次打开: %v", err)
+	}
+	t.Cleanup(func() { again.Close() })
+	if got := schemaVersion(t, again); got != 3 {
+		t.Fatalf("再次打开后 user_version = %d，期望 3", got)
+	}
+	if got, err := again.GetSlip(ctx, oldID); err != nil || got.TemplateID != template.PhotoA4 {
+		t.Fatalf("再次打开后读取旧行 = %+v, %v", got, err)
 	}
 }
 
@@ -168,6 +314,16 @@ func schemaVersion(t *testing.T, s *Store) int {
 		t.Fatalf("读取 user_version: %v", err)
 	}
 	return v
+}
+
+func columnExists(t *testing.T, s *Store, table, column string) bool {
+	t.Helper()
+	var n int
+	if err := s.db.QueryRow(
+		`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`, table, column).Scan(&n); err != nil {
+		t.Fatalf("查询 pragma_table_info(%s): %v", table, err)
+	}
+	return n == 1
 }
 
 func tableExists(t *testing.T, s *Store, name string) bool {

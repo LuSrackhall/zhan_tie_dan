@@ -1,5 +1,5 @@
-// Package slip 定义粘贴单模型与校验：摘要/经办人必填、来源枚举、
-// 以及 active→voided 状态机。持久化在 internal/store。
+// Package slip 定义粘贴单模型与校验：模板绑定、公共字段与模板专有字段的
+// 必填规则、来源枚举，以及 active→voided 状态机。持久化在 internal/store。
 package slip
 
 import (
@@ -8,6 +8,10 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/LuSrackhall/zhan_tie_dan/internal/template"
 )
 
 // Source 标识粘贴单的录入来源。
@@ -31,22 +35,43 @@ const (
 // 校验与状态机错误。调用方用 errors.Is 判别。
 var (
 	ErrSummaryRequired = errors.New("摘要不能为空")
+	ErrSummaryTooShort = errors.New("摘要太短")
 	ErrHandlerRequired = errors.New("经办人不能为空")
 	ErrInvalidSource   = errors.New("来源必须是 desktop 或 mobile")
 	ErrInvalidStatus   = errors.New("未知的粘贴单状态")
 	ErrNotActive       = errors.New("只有有效状态的粘贴单才能作废")
 	ErrInvalidAmount   = errors.New("金额不合法")
 	ErrInvalidDate     = errors.New("日期不合法")
+	ErrInvalidTemplate = errors.New("未知的模板")
+	// ErrAttachmentsRequired 表示附件数未填；超出范围归入 ErrInvalidAttachments。
+	ErrAttachmentsRequired = errors.New("附件数不能为空")
+	ErrInvalidAttachments  = errors.New("附件数不合法")
+	// ErrFieldRequired 表示模板专有字段缺失；错误信息携带字段 key 与标签。
+	ErrFieldRequired = errors.New("必填项未填")
+	// ErrFieldTooLong 表示模板专有字段超出长度上限。
+	ErrFieldTooLong = errors.New("字段内容过长")
 )
 
-// AmountMaxCents 是金额上限：10 亿元，即 10^11 分。
-const AmountMaxCents int64 = 100_000_000_000
+const (
+	// AmountMaxCents 是金额上限：10 亿元，即 10^11 分。
+	AmountMaxCents int64 = 100_000_000_000
+	// SummaryMinRunes 是摘要的有效字符数下限：去除所有空白（含全角空格
+	// U+3000）后至少这么多字符，摘要才算把一件事说清楚。
+	SummaryMinRunes = 6
+	// AttachmentsMax 是附件数上限。
+	AttachmentsMax = 9999
+	// ExtraValueMaxRunes 是模板专有字段值的长度上限（证明人等姓名）。
+	ExtraValueMaxRunes = 20
+)
 
 // Slip 是一张已持久化的粘贴单。VoidedAt 仅在作废后非空。
-// AmountCents 为 nil 表示未填金额（旧数据或旧客户端建的单一律如此）；
-// SlipDate 为 nil 表示未填日期，存储格式为 YYYY-MM-DD，读出时为零时 UTC。
+// TemplateID 在建单时绑定，之后永不更改；Attachments 为 nil 表示未填
+// （旧数据）；Extra 是模板专有字段值（旧数据为空 map）。
+// AmountCents 与 SlipDate 为 nil 表示未填（旧数据），日期存储格式为
+// YYYY-MM-DD，读出时为零时 UTC。
 type Slip struct {
 	ID          string
+	TemplateID  string
 	Summary     string
 	Handler     string
 	Source      Source
@@ -56,53 +81,123 @@ type Slip struct {
 	VoidedAt    *time.Time
 	AmountCents *int64
 	SlipDate    *time.Time
+	Attachments *int
+	Extra       map[string]string
 }
 
 // Draft 是新建粘贴单的输入；ID 与时间戳由 store 分配。
-// AmountCents 为 nil 允许建单（兼容旧客户端）；SlipDate 为 nil 时
-// store 缺省取服务器当天。
+// TemplateID 必须是已注册模板；SlipDate 为 nil 时 store 缺省取服务器当天。
 type Draft struct {
+	TemplateID  string
 	Summary     string
 	Handler     string
 	Source      Source
 	AmountCents *int64
 	SlipDate    *time.Time
+	Attachments *int
+	Extra       map[string]string
 }
 
 // Normalize 去除必填文本的首尾空白，并把来源规范为小写。
 func (d Draft) Normalize() Draft {
-	return Draft{
-		Summary:     strings.TrimSpace(d.Summary),
-		Handler:     strings.TrimSpace(d.Handler),
-		Source:      Source(strings.ToLower(strings.TrimSpace(string(d.Source)))),
-		AmountCents: d.AmountCents,
-		SlipDate:    d.SlipDate,
-	}
+	out := d
+	out.TemplateID = strings.TrimSpace(d.TemplateID)
+	out.Summary = strings.TrimSpace(d.Summary)
+	out.Handler = strings.TrimSpace(d.Handler)
+	out.Source = Source(strings.ToLower(strings.TrimSpace(string(d.Source))))
+	out.Extra = normalizeExtra(d.Extra)
+	return out
 }
 
-// Validate 校验必填项、来源取值与金额/日期范围。先用 Normalize 处理输入。
-// 金额与日期都可省略（nil）：金额留空兼容旧客户端，日期由 store 补当天。
+// normalizeExtra 修剪专有字段值的首尾空白并复制一份，调用方后续修改原 map
+// 不会影响已规范化的草稿；空值条目直接丢弃。
+func normalizeExtra(extra map[string]string) map[string]string {
+	if len(extra) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(extra))
+	for k, v := range extra {
+		if v = strings.TrimSpace(v); v != "" {
+			out[k] = v
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// Validate 校验模板、必填项、来源取值与金额/日期/附件数范围。先用 Normalize
+// 处理输入。校验规则来自模板定义：公共字段对所有模板一致，模板专有字段按
+// 模板的 Required 判定。只在建单时调用——旧数据不满足新规则时原样保留。
 func (d Draft) Validate() error {
+	tmpl, ok := template.Get(d.TemplateID)
+	if !ok {
+		return fmt.Errorf("%w：%q", ErrInvalidTemplate, d.TemplateID)
+	}
+
 	if d.Summary == "" {
 		return ErrSummaryRequired
+	}
+	if n := EffectiveRunes(d.Summary); n < SummaryMinRunes {
+		return fmt.Errorf("%w：摘要去掉空白后只有 %d 个字，至少要 %d 个字", ErrSummaryTooShort, n, SummaryMinRunes)
 	}
 	if d.Handler == "" {
 		return ErrHandlerRequired
 	}
-	if d.AmountCents != nil && (*d.AmountCents < 0 || *d.AmountCents > AmountMaxCents) {
-		return fmt.Errorf("%w：%d 分（允许 0–%d 分）", ErrInvalidAmount, *d.AmountCents, AmountMaxCents)
+	if d.AmountCents == nil {
+		return fmt.Errorf("%w：金额不能为空", ErrInvalidAmount)
+	}
+	if *d.AmountCents <= 0 || *d.AmountCents > AmountMaxCents {
+		return fmt.Errorf("%w：%d 分（允许 1–%d 分）", ErrInvalidAmount, *d.AmountCents, AmountMaxCents)
 	}
 	if d.SlipDate != nil {
 		if y := d.SlipDate.Year(); y < 1900 || y > 2100 {
 			return fmt.Errorf("%w：年份 %d 超出 1900–2100", ErrInvalidDate, y)
 		}
 	}
+	if d.Attachments == nil {
+		return ErrAttachmentsRequired
+	}
+	if *d.Attachments < 0 || *d.Attachments > AttachmentsMax {
+		return fmt.Errorf("%w：%d（允许 0–%d）", ErrInvalidAttachments, *d.Attachments, AttachmentsMax)
+	}
+
+	for _, f := range tmpl.Fields {
+		if f.Core {
+			continue
+		}
+		value := d.Extra[f.Key]
+		if value == "" {
+			if f.Required {
+				return fmt.Errorf("%w：%s（%s）", ErrFieldRequired, f.Key, f.Label)
+			}
+			continue
+		}
+		if n := utf8.RuneCountInString(value); n > ExtraValueMaxRunes {
+			return fmt.Errorf("%w：%s（%s）有 %d 个字，最多 %d 个", ErrFieldTooLong, f.Key, f.Label, n, ExtraValueMaxRunes)
+		}
+	}
+
 	switch d.Source {
 	case SourceDesktop, SourceMobile:
 		return nil
 	default:
 		return fmt.Errorf("%w：%q", ErrInvalidSource, d.Source)
 	}
+}
+
+// EffectiveRunes 返回 s 去掉所有空白字符（含全角空格 U+3000 与换行）后的
+// 字符数。摘要的有效字数按此计算，前端计数与服务端校验共用同一口径。
+func EffectiveRunes(s string) int {
+	n := 0
+	for _, r := range s {
+		if unicode.IsSpace(r) {
+			continue
+		}
+		n++
+	}
+	return n
 }
 
 // Valid 报告状态是否为已知取值。

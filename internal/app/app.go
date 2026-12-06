@@ -18,7 +18,7 @@ type App struct {
 	Logger *slog.Logger
 	Store  *store.Store
 	PDF    *pdfgen.Generator
-	// Settings 是运行时可修改并持久化的设置（打印样式）。
+	// Settings 是运行时可修改并持久化的设置（当前模板与标签覆盖）。
 	Settings *config.Settings
 }
 
@@ -31,7 +31,7 @@ func Open() (*App, error) {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	logger.Info("配置已加载",
 		"data_dir", cfg.DataDir, "config_file", cfg.FilePath,
-		"http_port", cfg.HTTP.Port, "print_style", cfg.Print.Style)
+		"http_port", cfg.HTTP.Port, "template", cfg.Print.Template)
 
 	st, err := store.Open(cfg.DataDir)
 	if err != nil {

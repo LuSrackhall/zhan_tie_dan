@@ -101,6 +101,15 @@ var migrations = [][]string{
 		`ALTER TABLE slips ADD COLUMN amount_cents INTEGER`,
 		`ALTER TABLE slips ADD COLUMN slip_date TEXT`,
 	},
+	{
+		// v3：模板绑定。旧行全部归到 photo-a4（对应原默认绿印样式），
+		// 附件数未填（NULL），专有字段为空（{}）。旧行不满足新校验规则
+		// （如摘要不足 6 字）也原样保留——新规则只在建单时校验。
+		`ALTER TABLE slips ADD COLUMN template_id TEXT NOT NULL DEFAULT 'photo-a4'`,
+		`ALTER TABLE slips ADD COLUMN attachments INTEGER`,
+		`ALTER TABLE slips ADD COLUMN extra TEXT NOT NULL DEFAULT '{}'`,
+		`CREATE INDEX IF NOT EXISTS idx_slips_template_id ON slips(template_id)`,
+	},
 }
 
 // migrate 应用尚未执行的迁移；重复打开同一库不会重复建表。

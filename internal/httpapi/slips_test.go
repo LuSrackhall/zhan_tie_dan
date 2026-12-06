@@ -5,12 +5,28 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/LuSrackhall/zhan_tie_dan/internal/slip"
+	"github.com/LuSrackhall/zhan_tie_dan/internal/template"
 )
+
+// validBody 返回一份各字段都合法的建单请求体，测试只改关心的字段。
+func validBody(extra string) string {
+	return `{"summary":"购买办公用品","handler":"张三","source":"desktop","amount_cents":123456,` +
+		`"slip_date":"2026-12-03","attachments":2,"extra":{"witness":"李四"}` + extra + `}`
+}
+
+// postSlip 以原始 JSON 建单并返回响应记录（不断言状态码）。
+func (e *testEnv) postSlip(body, remote string) *httptest.ResponseRecorder {
+	e.t.Helper()
+	req := newRequest(http.MethodPost, "/api/slips", body, remote)
+	req.Header.Set("Content-Type", "application/json")
+	return e.do(req)
+}
 
 func TestCreateSlip(t *testing.T) {
 	env := newTestEnv(t)
@@ -38,6 +54,15 @@ func TestCreateSlip(t *testing.T) {
 	if got.CreatedAt.Location() != time.UTC || got.CreatedAt.Nanosecond()%int(time.Millisecond) != 0 {
 		t.Fatalf("created_at = %v, want UTC with millisecond precision", got.CreatedAt)
 	}
+	if got.TemplateID != template.PhotoA4 || got.TemplateName != "绿印粘贴单（照片版）" {
+		t.Fatalf("template = %q/%q，期望 photo-a4", got.TemplateID, got.TemplateName)
+	}
+	if got.Attachments == nil || *got.Attachments != 2 {
+		t.Fatalf("attachments = %v，期望 2", got.Attachments)
+	}
+	if got.Extra[template.FieldWitness] != "李四" {
+		t.Fatalf("extra = %v，期望 witness=李四", got.Extra)
+	}
 
 	stored, err := env.store.GetSlip(context.Background(), got.ID)
 	if err != nil {
@@ -48,13 +73,62 @@ func TestCreateSlip(t *testing.T) {
 	}
 }
 
+// TestSlipJSONCarriesTemplateFields 响应里的 fields 是该单绑定模板的字段
+// 定义，标签已应用覆盖；列表接口同样返回模板信息。
+func TestSlipJSONCarriesTemplateFields(t *testing.T) {
+	env := newTestEnv(t)
+	// 覆盖 photo-a4 的经办人标签。
+	rec := env.do(newJSONPut("/api/settings/template-labels", `{"template":"photo-a4","labels":{"handler":"报销人"}}`, loopbackAddr))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT labels status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+
+	created := env.createSlip("购买办公用品", "张三", "desktop", loopbackAddr)
+	if len(created.Fields) != 6 {
+		t.Fatalf("photo-a4 fields 数量 = %d，期望 6（公共 5 + witness）", len(created.Fields))
+	}
+	byKey := map[string]fieldJSON{}
+	for _, f := range created.Fields {
+		byKey[f.Key] = f
+	}
+	if got := byKey[template.FieldHandler]; got.Label != "报销人" || !got.Core || !got.Required || got.Kind != "text" {
+		t.Fatalf("handler 字段 = %+v，期望标签已覆盖为报销人", got)
+	}
+	if got := byKey[template.FieldWitness]; got.Label != "证明人" || got.Core || got.Kind != "text" {
+		t.Fatalf("witness 字段 = %+v", got)
+	}
+	if got := byKey[template.FieldAttachments]; got.Label != "附单据" || got.Unit != "张" || got.Kind != "count" {
+		t.Fatalf("attachments 字段 = %+v", got)
+	}
+	if got := byKey[template.FieldSummary]; got.Kind != "summary" || got.Label != "费用名称" {
+		t.Fatalf("summary 字段 = %+v", got)
+	}
+
+	// 回读与列表：模板信息随单返回，标签仍按当前覆盖解析。
+	rec = env.do(newRequest(http.MethodGet, "/api/slips/"+created.ID, "", lanAddr))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var got slipJSON
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.TemplateID != template.PhotoA4 || got.TemplateName == "" || len(got.Fields) != 6 {
+		t.Fatalf("回读缺少模板信息：%+v", got)
+	}
+
+	listed := listSlips(t, env, "", loopbackAddr)
+	if len(listed) != 1 || listed[0].TemplateID != template.PhotoA4 || len(listed[0].Fields) != 6 ||
+		listed[0].Extra[template.FieldWitness] != "李四" {
+		t.Fatalf("列表缺少模板信息：%+v", listed)
+	}
+}
+
 // TestCreateSlipWithAmountAndDate 覆盖金额/日期的建单、回读与 PDF 透传：
 // 服务端按 rmb.Upper 派生 amount_upper，PDF 渲染器拿到金额与日期。
 func TestCreateSlipWithAmountAndDate(t *testing.T) {
 	env := newTestEnv(t)
-	created := env.createSlipBody(
-		`{"summary":"办公用品","handler":"张三","source":"mobile","amount_cents":123456,"slip_date":"2026-12-03"}`,
-		lanAddr)
+	created := env.createSlipBody(validBody(""), lanAddr)
 
 	if created.AmountCents == nil || *created.AmountCents != 123456 {
 		t.Fatalf("amount_cents = %v，期望 123456", created.AmountCents)
@@ -93,52 +167,173 @@ func TestCreateSlipWithAmountAndDate(t *testing.T) {
 	}
 }
 
-// TestCreateSlipDefaultsSlipDate 覆盖可选字段的缺省：日期取服务器当天，
-// 金额保持 NULL 且响应省略 amount_cents/amount_upper。
+// TestCreateSlipDefaultsSlipDate 覆盖可选字段的缺省：日期取服务器当天。
 func TestCreateSlipDefaultsSlipDate(t *testing.T) {
 	env := newTestEnv(t)
-	created := env.createSlip("摘要", "张三", "desktop", loopbackAddr)
+	created := env.createSlip("购买办公用品", "张三", "desktop", loopbackAddr)
 	if want := time.Now().Format("2006-01-02"); created.SlipDate != want {
 		t.Fatalf("缺省 slip_date = %q，期望服务器当天 %q", created.SlipDate, want)
 	}
-	if created.AmountCents != nil || created.AmountUpper != "" {
-		t.Fatalf("缺省金额应为空：amount_cents=%v amount_upper=%q", created.AmountCents, created.AmountUpper)
+	if created.Attachments == nil || *created.Attachments != 2 {
+		t.Fatalf("attachments = %v，期望 2", created.Attachments)
 	}
+}
 
-	// 响应 JSON 中金额键必须整体省略（而非 null），保证旧客户端解析不受影响。
-	rec := env.do(newRequest(http.MethodGet, "/api/slips/"+created.ID, "", loopbackAddr))
+// TestCreateSlipZeroAttachments 附件数 0 是合法值（没有附单据），必须
+// 原样落库并在响应里给出 0 而不是 null。
+func TestCreateSlipZeroAttachments(t *testing.T) {
+	env := newTestEnv(t)
+	body := `{"summary":"购买办公用品","handler":"张三","source":"desktop","amount_cents":100,"attachments":0,"extra":{"witness":"李四"}}`
+	rec := env.postSlip(body, lanAddr)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := raw["amount_cents"]; ok {
-		t.Fatalf("amount_cents 应省略，实际存在：%s", raw["amount_cents"])
+	if string(raw["attachments"]) != "0" {
+		t.Fatalf("attachments = %s，期望 0", raw["attachments"])
 	}
-	if _, ok := raw["amount_upper"]; ok {
-		t.Fatalf("amount_upper 应省略，实际存在：%s", raw["amount_upper"])
+}
+
+// TestCreateSlipMobileIgnoresTemplateID 扫码端不能选模板：source=mobile 的
+// 建单请求携带任意 template_id 时，服务端一律按当前模板落库。
+func TestCreateSlipMobileIgnoresTemplateID(t *testing.T) {
+	env := newTestEnv(t)
+	for _, id := range []string{template.Scan1601A4, template.PhotoA4, "green-a4", "classic-a4", "任意值"} {
+		body := `{"summary":"购买办公用品","handler":"张三","source":"mobile","amount_cents":100,` +
+			`"attachments":1,"extra":{"witness":"李四"},"template_id":"` + id + `"}`
+		rec := env.postSlip(body, lanAddr)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("template_id=%q status = %d, body = %s", id, rec.Code, rec.Body.String())
+		}
+		var got slipJSON
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.TemplateID != template.PhotoA4 {
+			t.Fatalf("template_id=%q 落库为 %q，期望当前模板 %q", id, got.TemplateID, template.PhotoA4)
+		}
+		stored, err := env.store.GetSlip(context.Background(), got.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stored.TemplateID != template.PhotoA4 {
+			t.Fatalf("库内模板 = %q，期望 %q", stored.TemplateID, template.PhotoA4)
+		}
+	}
+
+	// 当前模板切到 scan1601-a4 后，手机端跟随切换，且不再要求 witness。
+	rec := env.do(newJSONPut("/api/settings/template", `{"template":"scan1601-a4"}`, loopbackAddr))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT template status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	body := `{"summary":"购买办公用品","handler":"张三","source":"mobile","amount_cents":100,"attachments":1,"template_id":"photo-a4"}`
+	rec = env.postSlip(body, lanAddr)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var got slipJSON
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.TemplateID != template.Scan1601A4 || len(got.Fields) != 5 {
+		t.Fatalf("手机端未跟随当前模板：%+v", got)
+	}
+}
+
+// TestCreateSlipDesktopTemplate 桌面端：省略 template_id 用当前模板；
+// 给了则必须是已注册模板。
+func TestCreateSlipDesktopTemplate(t *testing.T) {
+	env := newTestEnv(t)
+
+	// 省略 → 当前模板（默认 photo-a4）。
+	omitted := env.createSlipBody(validBody(""), loopbackAddr)
+	if omitted.TemplateID != template.PhotoA4 {
+		t.Fatalf("省略 template_id 时 = %q，期望当前模板 %q", omitted.TemplateID, template.PhotoA4)
+	}
+
+	// 显式指定已注册模板 → 按指定落库（桌面允许为历史单补建）。
+	body := `{"summary":"购买办公用品","handler":"张三","source":"desktop","amount_cents":100,` +
+		`"attachments":1,"template_id":"scan1601-a4"}`
+	rec := env.postSlip(body, loopbackAddr)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var explicit slipJSON
+	if err := json.Unmarshal(rec.Body.Bytes(), &explicit); err != nil {
+		t.Fatal(err)
+	}
+	if explicit.TemplateID != template.Scan1601A4 || explicit.TemplateName != "1601 版粘贴单（扫描版）" || len(explicit.Fields) != 5 {
+		t.Fatalf("桌面端显式模板未生效：%+v", explicit)
+	}
+
+	// 未注册模板 → 400 invalid_template，不落库。
+	for _, id := range []string{"green-a4", "classic-a4", "fancy", " "} {
+		rec := env.postSlip(`{"summary":"购买办公用品","handler":"张三","source":"desktop","amount_cents":100,`+
+			`"attachments":1,"extra":{"witness":"李四"},"template_id":"`+id+`"}`, loopbackAddr)
+		if id == " " {
+			// 纯空白视为省略，用当前模板。
+			if rec.Code != http.StatusCreated {
+				t.Fatalf("空白 template_id status = %d, body = %s", rec.Code, rec.Body.String())
+			}
+			continue
+		}
+		wantError(t, rec, http.StatusBadRequest, "invalid_template")
+	}
+	if got := listSlips(t, env, "", loopbackAddr); len(got) != 3 {
+		t.Fatalf("落库数量 = %d，期望 3（省略 1 + 显式 1 + 空白 1）", len(got))
+	}
+}
+
+// TestSlipKeepsItsTemplateAfterSwitch 切换当前模板只影响之后新建的单子：
+// 已建的单子永远按自己的模板渲染与返回字段。
+func TestSlipKeepsItsTemplateAfterSwitch(t *testing.T) {
+	env := newTestEnv(t)
+	photo := env.createSlip("购买办公用品", "张三", "desktop", loopbackAddr)
+	if rec := env.do(newJSONPut("/api/settings/template", `{"template":"scan1601-a4"}`, loopbackAddr)); rec.Code != http.StatusOK {
+		t.Fatalf("PUT template status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+
+	rec := env.do(newRequest(http.MethodGet, "/api/slips/"+photo.ID, "", lanAddr))
+	var got slipJSON
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.TemplateID != template.PhotoA4 || len(got.Fields) != 6 {
+		t.Fatalf("切换后旧单模板被改写：%+v", got)
+	}
+	rec = env.do(newRequest(http.MethodGet, "/api/slips/"+photo.ID+"/pdf", "", lanAddr))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("pdf status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if env.pdf.last.TemplateID != template.PhotoA4 {
+		t.Fatalf("渲染器模板 = %q，期望旧单自己的 %q", env.pdf.last.TemplateID, template.PhotoA4)
 	}
 }
 
 // TestCreateSlipInvalidAmountAndDate 覆盖金额/日期非法输入的 400 错误码。
 func TestCreateSlipInvalidAmountAndDate(t *testing.T) {
 	env := newTestEnv(t)
+	const prefix = `{"summary":"购买办公用品","handler":"张三","source":"desktop","attachments":2,"extra":{"witness":"李四"}`
 	cases := []struct {
 		name string
 		body string
 		code string
 	}{
-		{"负数金额", `{"summary":"a","handler":"b","source":"desktop","amount_cents":-1}`, "invalid_amount"},
-		{"超额金额", `{"summary":"a","handler":"b","source":"desktop","amount_cents":100000000001}`, "invalid_amount"},
-		{"日期格式错误", `{"summary":"a","handler":"b","source":"desktop","slip_date":"2026/12/03"}`, "invalid_date"},
-		{"不存在的日期", `{"summary":"a","handler":"b","source":"desktop","slip_date":"2026-02-31"}`, "invalid_date"},
-		{"日期超出范围", `{"summary":"a","handler":"b","source":"desktop","slip_date":"1899-12-31"}`, "invalid_date"},
-		{"金额类型错误", `{"summary":"a","handler":"b","source":"desktop","amount_cents":"12.34"}`, "invalid_json"},
+		{"负数金额", prefix + `,"amount_cents":-1}`, "invalid_amount"},
+		{"零金额", prefix + `,"amount_cents":0}`, "invalid_amount"},
+		{"缺金额", prefix + `}`, "invalid_amount"},
+		{"超额金额", prefix + `,"amount_cents":100000000001}`, "invalid_amount"},
+		{"日期格式错误", prefix + `,"amount_cents":100,"slip_date":"2026/12/03"}`, "invalid_date"},
+		{"不存在的日期", prefix + `,"amount_cents":100,"slip_date":"2026-02-31"}`, "invalid_date"},
+		{"日期超出范围", prefix + `,"amount_cents":100,"slip_date":"1899-12-31"}`, "invalid_date"},
+		{"金额类型错误", prefix + `,"amount_cents":"12.34"}`, "invalid_json"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			req := newRequest(http.MethodPost, "/api/slips", tc.body, lanAddr)
-			req.Header.Set("Content-Type", "application/json")
-			wantError(t, env.do(req), http.StatusBadRequest, tc.code)
+			wantError(t, env.postSlip(tc.body, lanAddr), http.StatusBadRequest, tc.code)
 		})
 	}
 
@@ -154,29 +349,108 @@ func TestCreateSlipInvalidAmountAndDate(t *testing.T) {
 func TestCreateSlipRequiresJSONContentType(t *testing.T) {
 	env := newTestEnv(t)
 	req := newRequest(http.MethodPost, "/api/slips",
-		`{"summary":"a","handler":"b","source":"desktop"}`, lanAddr)
+		`{"summary":"购买办公用品","handler":"张三","source":"desktop"}`, lanAddr)
 	req.Header.Set("Content-Type", "text/plain")
 	wantError(t, env.do(req), http.StatusUnsupportedMediaType, "json_required")
 }
 
-func TestCreateSlipValidation(t *testing.T) {
+// TestCreateSlipValidationErrorCodes 覆盖建单校验的细化错误码与可直接
+// 展示的中文 detail：summary_too_short / attachments_required /
+// field_required / invalid_request。
+func TestCreateSlipValidationErrorCodes(t *testing.T) {
 	env := newTestEnv(t)
 	cases := []struct {
-		name string
-		body string
-		code string
+		name   string
+		body   string
+		status int
+		code   string
+		detail string
 	}{
-		{"missing summary", `{"handler":"张三","source":"desktop"}`, "invalid_request"},
-		{"missing handler", `{"summary":"事项","source":"desktop"}`, "invalid_request"},
-		{"bad source", `{"summary":"事项","handler":"张三","source":"web"}`, "invalid_request"},
-		{"broken json", `{`, "invalid_json"},
+		{
+			name:   "摘要 5 个有效字",
+			body:   `{"summary":"购买办公用","handler":"张三","source":"desktop","amount_cents":100,"attachments":2,"extra":{"witness":"李四"}}`,
+			status: http.StatusBadRequest, code: "summary_too_short", detail: "至少要 6 个字",
+		},
+		{
+			name:   "摘要 5 个字加全角空格",
+			body:   `{"summary":"购　买　办　公　用","handler":"张三","source":"desktop","amount_cents":100,"attachments":2,"extra":{"witness":"李四"}}`,
+			status: http.StatusBadRequest, code: "summary_too_short", detail: "至少要 6 个字",
+		},
+		{
+			name:   "摘要 5 个字加换行",
+			body:   `{"summary":"购\n买\n办\n公\n用","handler":"张三","source":"desktop","amount_cents":100,"attachments":2,"extra":{"witness":"李四"}}`,
+			status: http.StatusBadRequest, code: "summary_too_short", detail: "至少要 6 个字",
+		},
+		{
+			name:   "摘要为空",
+			body:   `{"handler":"张三","source":"desktop","amount_cents":100,"attachments":2,"extra":{"witness":"李四"}}`,
+			status: http.StatusBadRequest, code: "invalid_request", detail: "摘要不能为空",
+		},
+		{
+			name:   "缺经办人",
+			body:   `{"summary":"购买办公用品","source":"desktop","amount_cents":100,"attachments":2,"extra":{"witness":"李四"}}`,
+			status: http.StatusBadRequest, code: "invalid_request", detail: "经办人不能为空",
+		},
+		{
+			name:   "非法来源",
+			body:   `{"summary":"购买办公用品","handler":"张三","source":"web","amount_cents":100,"attachments":2,"extra":{"witness":"李四"}}`,
+			status: http.StatusBadRequest, code: "invalid_request", detail: "来源必须是",
+		},
+		{
+			name:   "缺附件数",
+			body:   `{"summary":"购买办公用品","handler":"张三","source":"desktop","amount_cents":100,"extra":{"witness":"李四"}}`,
+			status: http.StatusBadRequest, code: "attachments_required", detail: "附件数不能为空",
+		},
+		{
+			name:   "附件数为负",
+			body:   `{"summary":"购买办公用品","handler":"张三","source":"desktop","amount_cents":100,"attachments":-1,"extra":{"witness":"李四"}}`,
+			status: http.StatusBadRequest, code: "attachments_required", detail: "允许 0–9999",
+		},
+		{
+			name:   "附件数超上限",
+			body:   `{"summary":"购买办公用品","handler":"张三","source":"desktop","amount_cents":100,"attachments":10000,"extra":{"witness":"李四"}}`,
+			status: http.StatusBadRequest, code: "attachments_required", detail: "允许 0–9999",
+		},
+		{
+			name:   "缺证明人",
+			body:   `{"summary":"购买办公用品","handler":"张三","source":"desktop","amount_cents":100,"attachments":2}`,
+			status: http.StatusBadRequest, code: "field_required", detail: "证明人",
+		},
+		{
+			name:   "证明人纯空白",
+			body:   `{"summary":"购买办公用品","handler":"张三","source":"desktop","amount_cents":100,"attachments":2,"extra":{"witness":"　 "}}`,
+			status: http.StatusBadRequest, code: "field_required", detail: "证明人",
+		},
+		{
+			name:   "证明人过长",
+			body:   `{"summary":"购买办公用品","handler":"张三","source":"desktop","amount_cents":100,"attachments":2,"extra":{"witness":"` + strings.Repeat("王", 21) + `"}}`,
+			status: http.StatusBadRequest, code: "field_too_long", detail: "最多 20 个",
+		},
+		{
+			name:   "坏 JSON",
+			body:   `{`,
+			status: http.StatusBadRequest, code: "invalid_json",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			req := newRequest(http.MethodPost, "/api/slips", tc.body, lanAddr)
-			req.Header.Set("Content-Type", "application/json")
-			wantError(t, env.do(req), http.StatusBadRequest, tc.code)
+			rec := env.postSlip(tc.body, lanAddr)
+			wantError(t, rec, tc.status, tc.code)
+			if tc.detail != "" {
+				if got := decodeError(t, rec).Detail; !strings.Contains(got, tc.detail) {
+					t.Fatalf("detail = %q，期望包含 %q", got, tc.detail)
+				}
+			}
 		})
+	}
+
+	// 摘要恰好 6 个有效字（加全角空格）通过。
+	ok := `{"summary":"购　买　办　公　用　品","handler":"张三","source":"desktop","amount_cents":100,"attachments":2,"extra":{"witness":"李四"}}`
+	if rec := env.postSlip(ok, lanAddr); rec.Code != http.StatusCreated {
+		t.Fatalf("6 个有效字应通过：status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if got := listSlips(t, env, "", loopbackAddr); len(got) != 1 {
+		t.Fatalf("只有合法请求应落库，实际 %d 张", len(got))
 	}
 }
 
@@ -207,8 +481,8 @@ func listSlips(t *testing.T, env *testEnv, query, remote string) []slipJSON {
 
 func TestListSlips(t *testing.T) {
 	env := newTestEnv(t)
-	active := env.createSlip("第一条", "甲", "desktop", loopbackAddr)
-	voided := env.createSlip("第二条", "乙", "mobile", lanAddr)
+	active := env.createSlip("第一条粘贴单", "甲", "desktop", loopbackAddr)
+	voided := env.createSlip("第二条粘贴单", "乙", "mobile", lanAddr)
 
 	req := newAdminPost("/api/slips/"+voided.ID+"/void", loopbackAddr)
 	if rec := env.do(req); rec.Code != http.StatusOK {
@@ -245,7 +519,7 @@ func TestListSlipsLoopbackOnly(t *testing.T) {
 
 func TestGetSlip(t *testing.T) {
 	env := newTestEnv(t)
-	created := env.createSlip("摘要", "经办", "mobile", lanAddr)
+	created := env.createSlip("购买办公用品", "经办", "mobile", lanAddr)
 
 	// 手机端可直接查看自己提交的记录。
 	rec := env.do(newRequest(http.MethodGet, "/api/slips/"+created.ID, "", lanAddr))
@@ -256,7 +530,7 @@ func TestGetSlip(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.ID != created.ID || got.Summary != "摘要" {
+	if got.ID != created.ID || got.Summary != "购买办公用品" {
 		t.Fatalf("got %+v", got)
 	}
 
@@ -276,7 +550,7 @@ func TestGetSlip(t *testing.T) {
 
 func TestSlipPDF(t *testing.T) {
 	env := newTestEnv(t)
-	created := env.createSlip("摘要文本", "经办人", "mobile", lanAddr)
+	created := env.createSlip("购买办公用品", "经办人", "mobile", lanAddr)
 
 	rec := env.do(newRequest(http.MethodGet, "/api/slips/"+created.ID+"/pdf", "", lanAddr))
 	if rec.Code != http.StatusOK {
@@ -292,9 +566,13 @@ func TestSlipPDF(t *testing.T) {
 	if got, want := rec.Body.String(), "%PDF-1.7 stub"; got != want {
 		t.Fatalf("body = %q, want %q", got, want)
 	}
-	// 渲染器收到的正是落库的摘要/经办人。
-	if env.pdf.last.Summary != "摘要文本" || env.pdf.last.Handler != "经办人" {
-		t.Fatalf("renderer input = %+v", env.pdf.last)
+	// 渲染器收到的正是落库的模板、摘要/经办人、附件数与专有字段。
+	last := env.pdf.last
+	if last.TemplateID != template.PhotoA4 || last.Summary != "购买办公用品" || last.Handler != "经办人" {
+		t.Fatalf("renderer input = %+v", last)
+	}
+	if last.Attachments == nil || *last.Attachments != 2 || last.Extra[template.FieldWitness] != "李四" {
+		t.Fatalf("renderer input 缺少附件数/专有字段：%+v", last)
 	}
 
 	// ?download=1 走附件下载。
@@ -315,9 +593,42 @@ func TestSlipPDF(t *testing.T) {
 	wantError(t, rec, http.StatusInternalServerError, "pdf_render_failed")
 }
 
+// TestSlipPDFInjectsLabelOverrides PDF 按该单模板注入标签覆盖；未覆盖的
+// 字段不出现在覆盖表里（绘制器回退模板默认标签）。
+func TestSlipPDFInjectsLabelOverrides(t *testing.T) {
+	env := newTestEnv(t)
+	created := env.createSlip("购买办公用品", "张三", "desktop", loopbackAddr)
+
+	rec := env.do(newJSONPut("/api/settings/template-labels", `{"template":"photo-a4","labels":{"handler":"报销人","witness":"核证人"}}`, loopbackAddr))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT labels status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	rec = env.do(newRequest(http.MethodGet, "/api/slips/"+created.ID+"/pdf", "", lanAddr))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("pdf status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	got := env.pdf.last.Labels
+	if got[template.FieldHandler] != "报销人" || got[template.FieldWitness] != "核证人" || len(got) != 2 {
+		t.Fatalf("渲染器 Labels = %v，期望 handler=报销人 witness=核证人", got)
+	}
+
+	// 清除覆盖后，渲染器不再收到任何覆盖。
+	rec = env.do(newJSONPut("/api/settings/template-labels", `{"template":"photo-a4","labels":{}}`, loopbackAddr))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT labels(空) status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	rec = env.do(newRequest(http.MethodGet, "/api/slips/"+created.ID+"/pdf", "", lanAddr))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("pdf status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if got := env.pdf.last.Labels; len(got) != 0 {
+		t.Fatalf("清除覆盖后渲染器 Labels = %v，期望空", got)
+	}
+}
+
 func TestVoidSlip(t *testing.T) {
 	env := newTestEnv(t)
-	created := env.createSlip("待作废", "经办", "desktop", loopbackAddr)
+	created := env.createSlip("待作废粘贴单", "经办", "desktop", loopbackAddr)
 
 	rec := env.do(newAdminPost("/api/slips/"+created.ID+"/void", loopbackAddr))
 	if rec.Code != http.StatusOK {
@@ -344,7 +655,7 @@ func TestVoidSlip(t *testing.T) {
 
 func TestVoidSlipLoopbackOnly(t *testing.T) {
 	env := newTestEnv(t)
-	created := env.createSlip("待作废", "经办", "desktop", loopbackAddr)
+	created := env.createSlip("待作废粘贴单", "经办", "desktop", loopbackAddr)
 
 	rec := env.do(newRequest(http.MethodPost, "/api/slips/"+created.ID+"/void", "", lanAddr))
 	wantError(t, rec, http.StatusForbidden, "loopback_required")
@@ -361,7 +672,7 @@ func TestVoidSlipLoopbackOnly(t *testing.T) {
 
 func TestVoidSlipRejectsFormContentType(t *testing.T) {
 	env := newTestEnv(t)
-	created := env.createSlip("待作废", "经办", "desktop", loopbackAddr)
+	created := env.createSlip("待作废粘贴单", "经办", "desktop", loopbackAddr)
 
 	// 跨站 HTML 表单可发出无预检的 POST；表单类型必须被拒绝，避免被伪造作废。
 	req := newRequest(http.MethodPost, "/api/slips/"+created.ID+"/void", "x=1", loopbackAddr)
@@ -383,7 +694,7 @@ func TestVoidSlipRejectsFormContentType(t *testing.T) {
 func TestAdminPostRequiresJSONContentType(t *testing.T) {
 	fake := &fakeDesktop{canSave: true}
 	env := newTestEnv(t, func(o *Options) { o.Desktop = fake })
-	created := env.createSlip("待作废", "经办", "desktop", loopbackAddr)
+	created := env.createSlip("待作废粘贴单", "经办", "desktop", loopbackAddr)
 
 	for _, suffix := range []string{"/void", "/print", "/save"} {
 		rec := env.do(newRequest(http.MethodPost, "/api/slips/"+created.ID+suffix, "", loopbackAddr))

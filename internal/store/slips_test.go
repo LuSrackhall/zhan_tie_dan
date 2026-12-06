@@ -4,10 +4,13 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/LuSrackhall/zhan_tie_dan/internal/slip"
+	"github.com/LuSrackhall/zhan_tie_dan/internal/template"
 )
 
 // newTestStore 在 t.TempDir 上打开临时库，测试结束自动关闭。
@@ -33,9 +36,21 @@ func setClock(s *Store, ts time.Time) func(time.Time) {
 
 var testClock = time.Date(2026, 12, 4, 10, 30, 0, 0, time.FixedZone("CST", 8*3600))
 
+// mustDraft 返回一张各字段都合法的草稿（photo-a4 模板，摘要至少 6 个
+// 有效字符），测试只改关心的字段。
 func mustDraft(t *testing.T, summary string) slip.Draft {
 	t.Helper()
-	return slip.Draft{Summary: summary, Handler: "张三", Source: slip.SourceDesktop}
+	amount := int64(123456)
+	attachments := 2
+	return slip.Draft{
+		TemplateID:  template.PhotoA4,
+		Summary:     summary,
+		Handler:     "张三",
+		Source:      slip.SourceDesktop,
+		AmountCents: &amount,
+		Attachments: &attachments,
+		Extra:       map[string]string{template.FieldWitness: "李四"},
+	}
 }
 
 func TestCreateAndGetSlipRoundTrip(t *testing.T) {
@@ -43,7 +58,17 @@ func TestCreateAndGetSlipRoundTrip(t *testing.T) {
 	setClock(s, testClock)
 	ctx := context.Background()
 
-	sl, err := s.CreateSlip(ctx, slip.Draft{Summary: "  购买打印纸  ", Handler: " 李四 ", Source: "Desktop"})
+	amount := int64(123456)
+	attachments := 3
+	sl, err := s.CreateSlip(ctx, slip.Draft{
+		TemplateID:  template.PhotoA4,
+		Summary:     "  购买打印纸一批  ",
+		Handler:     " 李四 ",
+		Source:      "Desktop",
+		AmountCents: &amount,
+		Attachments: &attachments,
+		Extra:       map[string]string{template.FieldWitness: " 王五 "},
+	})
 	if err != nil {
 		t.Fatalf("CreateSlip: %v", err)
 	}
@@ -53,8 +78,14 @@ func TestCreateAndGetSlipRoundTrip(t *testing.T) {
 	if !slip.ValidID(sl.ID) {
 		t.Fatalf("ID = %q 不符合 PS-YYYYMMDD-NNNN", sl.ID)
 	}
-	if sl.Summary != "购买打印纸" || sl.Handler != "李四" {
+	if sl.Summary != "购买打印纸一批" || sl.Handler != "李四" {
 		t.Fatalf("Summary/Handler 未修剪空白：%q/%q", sl.Summary, sl.Handler)
+	}
+	if sl.TemplateID != template.PhotoA4 || sl.Attachments == nil || *sl.Attachments != attachments {
+		t.Fatalf("模板/附件数未落库：%+v", sl)
+	}
+	if sl.Extra[template.FieldWitness] != "王五" {
+		t.Fatalf("专有字段未修剪或未落库：%v", sl.Extra)
 	}
 	if sl.Source != slip.SourceDesktop || sl.Status != slip.StatusActive {
 		t.Fatalf("Source/Status = %q/%q，期望 desktop/active", sl.Source, sl.Status)
@@ -71,14 +102,16 @@ func TestCreateAndGetSlipRoundTrip(t *testing.T) {
 		t.Fatalf("GetSlip: %v", err)
 	}
 	if got.ID != sl.ID || got.Summary != sl.Summary || got.Handler != sl.Handler ||
-		got.Source != sl.Source || got.Status != sl.Status {
+		got.Source != sl.Source || got.Status != sl.Status ||
+		got.TemplateID != sl.TemplateID || !reflect.DeepEqual(got.Extra, sl.Extra) ||
+		got.Attachments == nil || *got.Attachments != *sl.Attachments {
 		t.Fatalf("GetSlip 往返不一致：%+v vs %+v", got, sl)
 	}
 	if !got.CreatedAt.Equal(testClock) || got.VoidedAt != nil {
 		t.Fatalf("GetSlip 时间字段失衡：CreatedAt=%v VoidedAt=%v", got.CreatedAt, got.VoidedAt)
 	}
 
-	second, err := s.CreateSlip(ctx, mustDraft(t, "报销快递费"))
+	second, err := s.CreateSlip(ctx, mustDraft(t, "报销快递费一单"))
 	if err != nil {
 		t.Fatalf("CreateSlip 第二张: %v", err)
 	}
@@ -96,9 +129,14 @@ func TestCreateSlipValidation(t *testing.T) {
 		d    slip.Draft
 		want error
 	}{
-		{"空摘要", slip.Draft{Handler: "张三", Source: slip.SourceDesktop}, slip.ErrSummaryRequired},
-		{"空经办人", slip.Draft{Summary: "办公用品", Source: slip.SourceDesktop}, slip.ErrHandlerRequired},
-		{"未知来源", slip.Draft{Summary: "办公用品", Handler: "张三", Source: "web"}, slip.ErrInvalidSource},
+		{"空摘要", mutate(mustDraft(t, "购买办公用品"), func(d *slip.Draft) { d.Summary = "" }), slip.ErrSummaryRequired},
+		{"空经办人", mutate(mustDraft(t, "购买办公用品"), func(d *slip.Draft) { d.Handler = "" }), slip.ErrHandlerRequired},
+		{"未知来源", mutate(mustDraft(t, "购买办公用品"), func(d *slip.Draft) { d.Source = "web" }), slip.ErrInvalidSource},
+		{"未知模板", mutate(mustDraft(t, "购买办公用品"), func(d *slip.Draft) { d.TemplateID = "green-a4" }), slip.ErrInvalidTemplate},
+		{"摘要过短", mutate(mustDraft(t, "购买办公用品"), func(d *slip.Draft) { d.Summary = "买纸" }), slip.ErrSummaryTooShort},
+		{"缺金额", mutate(mustDraft(t, "购买办公用品"), func(d *slip.Draft) { d.AmountCents = nil }), slip.ErrInvalidAmount},
+		{"缺附件数", mutate(mustDraft(t, "购买办公用品"), func(d *slip.Draft) { d.Attachments = nil }), slip.ErrAttachmentsRequired},
+		{"缺证明人", mutate(mustDraft(t, "购买办公用品"), func(d *slip.Draft) { d.Extra = nil }), slip.ErrFieldRequired},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -125,13 +163,17 @@ func TestCreateSlipWithAmountAndDate(t *testing.T) {
 	ctx := context.Background()
 
 	amount := int64(123456) // 1234.56 元
+	attachments := 4
 	slipDate := time.Date(2026, 12, 3, 15, 4, 5, 0, time.Local)
 	sl, err := s.CreateSlip(ctx, slip.Draft{
-		Summary:     "办公用品",
+		TemplateID:  template.PhotoA4,
+		Summary:     "购买办公用品",
 		Handler:     "张三",
 		Source:      slip.SourceDesktop,
 		AmountCents: &amount,
 		SlipDate:    &slipDate,
+		Attachments: &attachments,
+		Extra:       map[string]string{template.FieldWitness: "李四"},
 	})
 	if err != nil {
 		t.Fatalf("CreateSlip: %v", err)
@@ -166,21 +208,31 @@ func TestCreateSlipWithAmountAndDate(t *testing.T) {
 	}
 }
 
-// TestCreateSlipDefaults 覆盖缺省行为：日期取服务器当天，金额保持 NULL。
+// TestCreateSlipDefaults 覆盖缺省行为：日期取服务器当天；模板、附件数与
+// 专有字段按草稿原样落库并能回读。
 func TestCreateSlipDefaults(t *testing.T) {
 	s := newTestStore(t)
 	setClock(s, testClock)
 	ctx := context.Background()
 
-	sl, err := s.CreateSlip(ctx, mustDraft(t, "缺省字段"))
+	sl, err := s.CreateSlip(ctx, mustDraft(t, "缺省字段检查"))
 	if err != nil {
 		t.Fatalf("CreateSlip: %v", err)
 	}
 	if sl.SlipDate == nil || sl.SlipDate.Format("2006-01-02") != testClock.Format("2006-01-02") {
 		t.Fatalf("缺省 SlipDate = %v，期望服务器当天 %s", sl.SlipDate, testClock.Format("2006-01-02"))
 	}
-	if sl.AmountCents != nil {
-		t.Fatalf("缺省 AmountCents = %v，期望 nil（NULL）", *sl.AmountCents)
+	if sl.AmountCents == nil || *sl.AmountCents != 123456 {
+		t.Fatalf("AmountCents = %v，期望 123456", sl.AmountCents)
+	}
+	if sl.Attachments == nil || *sl.Attachments != 2 {
+		t.Fatalf("Attachments = %v，期望 2", sl.Attachments)
+	}
+	if sl.TemplateID != template.PhotoA4 {
+		t.Fatalf("TemplateID = %q，期望 %q", sl.TemplateID, template.PhotoA4)
+	}
+	if got := sl.Extra[template.FieldWitness]; got != "李四" {
+		t.Fatalf("Extra = %v，期望 witness=李四", sl.Extra)
 	}
 
 	got, err := s.GetSlip(ctx, sl.ID)
@@ -190,8 +242,108 @@ func TestCreateSlipDefaults(t *testing.T) {
 	if got.SlipDate == nil || got.SlipDate.Format("2006-01-02") != testClock.Format("2006-01-02") {
 		t.Fatalf("回读缺省 SlipDate = %v", got.SlipDate)
 	}
-	if got.AmountCents != nil {
-		t.Fatalf("回读缺省 AmountCents = %v，期望 nil", *got.AmountCents)
+	if got.AmountCents == nil || *got.AmountCents != 123456 {
+		t.Fatalf("回读 AmountCents = %v，期望 123456", got.AmountCents)
+	}
+	if got.Attachments == nil || *got.Attachments != 2 {
+		t.Fatalf("回读 Attachments = %v，期望 2", got.Attachments)
+	}
+	if got.TemplateID != template.PhotoA4 {
+		t.Fatalf("回读 TemplateID = %q，期望 %q", got.TemplateID, template.PhotoA4)
+	}
+	if got.Extra[template.FieldWitness] != "李四" || len(got.Extra) != 1 {
+		t.Fatalf("回读 Extra = %v，期望仅 witness=李四", got.Extra)
+	}
+}
+
+// TestExtraJSONRoundTrip 覆盖 extra 列的 JSON 往返：未知 key 原样保留
+// （向前兼容），空 map 存为 "{}" 并读回空 map（永不为 nil），专有字段值
+// 保持原样不做修剪以外的加工。
+func TestExtraJSONRoundTrip(t *testing.T) {
+	s := newTestStore(t)
+	setClock(s, testClock)
+	ctx := context.Background()
+
+	// 未知 key：写进去什么，读出来还是什么。
+	withUnknown := mustDraft(t, "往返测试第一张")
+	withUnknown.Extra = map[string]string{
+		template.FieldWitness: "李四",
+		"future_field":        "未来字段的值",
+		"nested":              `{"a":[1,2]}`,
+	}
+	created, err := s.CreateSlip(ctx, withUnknown)
+	if err != nil {
+		t.Fatalf("CreateSlip(未知 key): %v", err)
+	}
+	got, err := s.GetSlip(ctx, created.ID)
+	if err != nil {
+		t.Fatalf("GetSlip(未知 key): %v", err)
+	}
+	if !reflect.DeepEqual(got.Extra, withUnknown.Extra) {
+		t.Fatalf("extra 往返不一致：%v vs %v", got.Extra, withUnknown.Extra)
+	}
+
+	// 原始列文本确实是 JSON 对象，且未知 key 在库里。
+	var raw string
+	if err := s.db.QueryRow(`SELECT extra FROM slips WHERE id = ?`, created.ID).Scan(&raw); err != nil {
+		t.Fatalf("读取 extra 列: %v", err)
+	}
+	if !strings.Contains(raw, `"future_field"`) {
+		t.Fatalf("extra 列缺少未知 key：%s", raw)
+	}
+
+	// 空 extra（scan1601-a4 没有专有字段）：列文本 "{}"，读回非 nil 空 map。
+	empty := mustDraft(t, "往返测试第二张")
+	empty.TemplateID = template.Scan1601A4
+	empty.Extra = nil
+	createdEmpty, err := s.CreateSlip(ctx, empty)
+	if err != nil {
+		t.Fatalf("CreateSlip(空 extra): %v", err)
+	}
+	if err := s.db.QueryRow(`SELECT extra FROM slips WHERE id = ?`, createdEmpty.ID).Scan(&raw); err != nil {
+		t.Fatalf("读取空 extra 列: %v", err)
+	}
+	if raw != "{}" {
+		t.Fatalf("空 extra 列 = %q，期望 {}", raw)
+	}
+	gotEmpty, err := s.GetSlip(ctx, createdEmpty.ID)
+	if err != nil {
+		t.Fatalf("GetSlip(空 extra): %v", err)
+	}
+	if gotEmpty.Extra == nil || len(gotEmpty.Extra) != 0 {
+		t.Fatalf("空 extra 回读 = %v，期望非 nil 空 map", gotEmpty.Extra)
+	}
+
+	// 列表接口同样带回模板与专有字段。
+	listed, err := s.ListSlips(ctx, "")
+	if err != nil || len(listed) != 2 {
+		t.Fatalf("ListSlips = %v, %v", listed, err)
+	}
+	byID := map[string]slip.Slip{listed[0].ID: listed[0], listed[1].ID: listed[1]}
+	if !reflect.DeepEqual(byID[created.ID].Extra, withUnknown.Extra) {
+		t.Fatalf("列表 extra 不一致：%v", byID[created.ID].Extra)
+	}
+	if byID[createdEmpty.ID].TemplateID != template.Scan1601A4 {
+		t.Fatalf("列表 TemplateID = %q，期望 %q", byID[createdEmpty.ID].TemplateID, template.Scan1601A4)
+	}
+}
+
+// TestCreateSlipRejectsUnknownExtraShape 确认 extra 列只接受字符串字典：
+// 库里出现非法 JSON 时读取报错而不是静默丢弃数据。
+func TestCreateSlipRejectsUnknownExtraShape(t *testing.T) {
+	s := newTestStore(t)
+	setClock(s, testClock)
+	ctx := context.Background()
+
+	created, err := s.CreateSlip(ctx, mustDraft(t, "非法 JSON 测试"))
+	if err != nil {
+		t.Fatalf("CreateSlip: %v", err)
+	}
+	if _, err := s.db.Exec(`UPDATE slips SET extra = ? WHERE id = ?`, `{"witness":1}`, created.ID); err != nil {
+		t.Fatalf("写入非法 extra: %v", err)
+	}
+	if _, err := s.GetSlip(ctx, created.ID); err == nil || !strings.Contains(err.Error(), "专有字段") {
+		t.Fatalf("GetSlip(非法 extra) = %v，期望报错并说明专有字段", err)
 	}
 }
 
@@ -203,6 +355,7 @@ func TestCreateSlipAmountDateValidation(t *testing.T) {
 	ctx := context.Background()
 
 	neg := int64(-1)
+	zero := int64(0)
 	tooMuch := slip.AmountMaxCents + 1
 	tooEarly := time.Date(1899, 12, 31, 0, 0, 0, 0, time.UTC)
 	tooLate := time.Date(2101, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -211,10 +364,11 @@ func TestCreateSlipAmountDateValidation(t *testing.T) {
 		d    slip.Draft
 		want error
 	}{
-		{"负数金额", slip.Draft{Summary: "a", Handler: "b", Source: slip.SourceDesktop, AmountCents: &neg}, slip.ErrInvalidAmount},
-		{"超额金额", slip.Draft{Summary: "a", Handler: "b", Source: slip.SourceDesktop, AmountCents: &tooMuch}, slip.ErrInvalidAmount},
-		{"过早日期", slip.Draft{Summary: "a", Handler: "b", Source: slip.SourceDesktop, SlipDate: &tooEarly}, slip.ErrInvalidDate},
-		{"过晚日期", slip.Draft{Summary: "a", Handler: "b", Source: slip.SourceDesktop, SlipDate: &tooLate}, slip.ErrInvalidDate},
+		{"负数金额", mutate(mustDraft(t, "购买办公用品"), func(d *slip.Draft) { d.AmountCents = &neg }), slip.ErrInvalidAmount},
+		{"零金额", mutate(mustDraft(t, "购买办公用品"), func(d *slip.Draft) { d.AmountCents = &zero }), slip.ErrInvalidAmount},
+		{"超额金额", mutate(mustDraft(t, "购买办公用品"), func(d *slip.Draft) { d.AmountCents = &tooMuch }), slip.ErrInvalidAmount},
+		{"过早日期", mutate(mustDraft(t, "购买办公用品"), func(d *slip.Draft) { d.SlipDate = &tooEarly }), slip.ErrInvalidDate},
+		{"过晚日期", mutate(mustDraft(t, "购买办公用品"), func(d *slip.Draft) { d.SlipDate = &tooLate }), slip.ErrInvalidDate},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -247,7 +401,7 @@ func TestListSlipsFilterAndOrder(t *testing.T) {
 	advance := setClock(s, testClock)
 
 	var ids [3]string
-	for i, summary := range []string{"第一张", "第二张", "第三张"} {
+	for i, summary := range []string{"第一张粘贴单", "第二张粘贴单", "第三张粘贴单"} {
 		sl, err := s.CreateSlip(ctx, mustDraft(t, summary))
 		if err != nil {
 			t.Fatalf("CreateSlip(%s): %v", summary, err)
@@ -300,7 +454,7 @@ func TestVoidSlipTransitions(t *testing.T) {
 	ctx := context.Background()
 	advance := setClock(s, testClock)
 
-	sl, err := s.CreateSlip(ctx, mustDraft(t, "差旅报销"))
+	sl, err := s.CreateSlip(ctx, mustDraft(t, "差旅报销费用"))
 	if err != nil {
 		t.Fatalf("CreateSlip: %v", err)
 	}
@@ -346,18 +500,18 @@ func TestCreateSlipPerDaySequence(t *testing.T) {
 	ctx := context.Background()
 	advance := setClock(s, testClock)
 
-	first, err := s.CreateSlip(ctx, mustDraft(t, "今天第一张"))
+	first, err := s.CreateSlip(ctx, mustDraft(t, "今天第一张单"))
 	if err != nil {
 		t.Fatalf("CreateSlip: %v", err)
 	}
 	nextDay := testClock.Add(24 * time.Hour)
 	advance(nextDay)
-	otherDay, err := s.CreateSlip(ctx, mustDraft(t, "明天第一张"))
+	otherDay, err := s.CreateSlip(ctx, mustDraft(t, "明天第一张单"))
 	if err != nil {
 		t.Fatalf("CreateSlip(次日): %v", err)
 	}
 	advance(testClock)
-	backToToday, err := s.CreateSlip(ctx, mustDraft(t, "今天第二张"))
+	backToToday, err := s.CreateSlip(ctx, mustDraft(t, "今天第二张单"))
 	if err != nil {
 		t.Fatalf("CreateSlip(回到今天): %v", err)
 	}
@@ -380,7 +534,7 @@ func TestCreateSlipConcurrentIDs(t *testing.T) {
 	)
 	drafts := make([]slip.Draft, n)
 	for i := range drafts {
-		drafts[i] = slip.Draft{Summary: "并发-" + string(rune('A'+i%26)), Handler: "张三", Source: slip.SourceDesktop}
+		drafts[i] = mustDraft(t, "并发建单-"+string(rune('A'+i%26)))
 	}
 	for i := 0; i < n; i++ {
 		go func(i int) {
@@ -421,6 +575,12 @@ func TestCreateSlipConcurrentIDs(t *testing.T) {
 			t.Fatalf("当日序号缺口：缺少 %04d", seq)
 		}
 	}
+}
+
+// mutate 复制草稿并应用改动，供校验用例「在合法草稿上只改一个字段」。
+func mutate(d slip.Draft, fn func(*slip.Draft)) slip.Draft {
+	fn(&d)
+	return d
 }
 
 // errorIs 是 errors.Is 的薄封装，保持测试可读。
