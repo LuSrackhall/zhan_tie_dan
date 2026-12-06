@@ -26,13 +26,13 @@ func testGenerator(t *testing.T) *Generator {
 // 别的版式出单。未注册时不触发字体解析，所以不需要本机有中文字体。
 func TestRenderUnknownTemplateFails(t *testing.T) {
 	g := &Generator{}
-	for _, id := range []string{"", "green-a4", "classic-a4", "photo-a4", "scan1601-a4"} {
+	for _, id := range []string{"", "green-a4", "classic-a4", "photo-a4 ", "PHOTO-A4", "test-registered"} {
 		_, err := g.RenderPDF(Slip{TemplateID: id, Summary: "摘要", Handler: "张三"})
 		if !errors.Is(err, ErrUnknownTemplate) {
 			t.Fatalf("RenderPDF(模板 %q) = %v，期望 errors.Is ErrUnknownTemplate", id, err)
 		}
 	}
-	if err := g.Write(&bytes.Buffer{}, Slip{TemplateID: "photo-a4"}); !errors.Is(err, ErrUnknownTemplate) {
+	if err := g.Write(&bytes.Buffer{}, Slip{TemplateID: "unknown"}); !errors.Is(err, ErrUnknownTemplate) {
 		t.Fatalf("Write = %v，期望 errors.Is ErrUnknownTemplate", err)
 	}
 }
@@ -233,8 +233,8 @@ func TestNewWithBadFontPathFails(t *testing.T) {
 	}
 }
 
-// TestSamplePDF 在设置 SAMPLE_PDF_OUT 且模板 photo-a4 / scan1601-a4 已注册
-// 绘制器时写出样张，供人工与参考图比对（go test 默认跳过）。
+// TestSamplePDF 在设置 SAMPLE_PDF_OUT 时写出两模板的样张，供人工与参考图比对
+// （go test 默认跳过）。输出路径为 SAMPLE_PDF_OUT-<模板 ID>.pdf。
 func TestSamplePDF(t *testing.T) {
 	out := os.Getenv("SAMPLE_PDF_OUT")
 	if out == "" {
@@ -245,10 +245,6 @@ func TestSamplePDF(t *testing.T) {
 	attachments := 3
 	date := time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC)
 	for _, id := range []string{"photo-a4", "scan1601-a4"} {
-		if _, ok := drawers[id]; !ok {
-			t.Logf("模板 %s 尚未注册绘制器，跳过样张", id)
-			continue
-		}
 		raw, err := g.RenderPDF(Slip{
 			TemplateID:  id,
 			Summary:     "购买办公用品（A4 打印纸、打印机硒鼓）",

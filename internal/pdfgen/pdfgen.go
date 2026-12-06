@@ -1,7 +1,12 @@
 // Package pdfgen 用 tdewolff/canvas 矢量绘制 A4 横版粘贴单 PDF，
 // 是本项目版式的唯一事实来源。每张粘贴单按它绑定的模板渲染：模板决定
-// 画哪些栏目、字段落在纸上的什么位置；本包只提供字体解析、绘制原语与
-// 模板绘制器的注册表入口。
+// 画哪些栏目、字段落在纸上的什么位置。本包提供字体解析、绘制原语、模板
+// 绘制器的注册表入口，以及内置模板的绘制器（photo.go、scan.go）。
+//
+// 墨色铁律：预印内容（框线、标题、栏名、单位字、签字线、占位提示、英文
+// 副标签）一律 InkPreprinted，动态录入内容（日期数字、摘要、金额小写、大写、
+// 姓名、附件数）一律 InkTyped。绘制器通过 pre / typed 两个 face 工厂取字体面，
+// 颜色在工厂里就定了。
 package pdfgen
 
 import (
@@ -87,12 +92,15 @@ func New(opts Options) (*Generator, error) {
 func (g *Generator) FontSpec() FontSpec { return g.spec }
 
 // MissingGlyphs 返回 slip 的文本与版式固定文字中，当前字体缺字的字符。
-// 探测串覆盖：版式固定文字（cjkProbe）、摘要、经办人、专有字段值、大写
-// 金额字符集，以及本次实际要绘制的金额/大写/日期文本。模板新增固定文字
+// 探测串覆盖：版式固定文字（cjkProbe）、摘要、经办人、专有字段值、标签覆盖值、
+// 大写金额字符集，以及本次实际要绘制的金额/大写/日期文本。模板新增固定文字
 // 时要同步扩充 cjkProbe，缺字日志才会覆盖到新栏目。
 func (g *Generator) MissingGlyphs(slip Slip) []rune {
 	text := cjkProbe + slip.Summary + slip.Handler + rmbGlyphProbe
 	for _, v := range slip.Extra {
+		text += v
+	}
+	for _, v := range slip.Labels {
 		text += v
 	}
 	if slip.AmountCents != nil {

@@ -82,13 +82,30 @@ func textWidth(face *canvas.FontFace, s string, letterSpacing float64) float64 {
 	return w
 }
 
-// drawText 在基线 baseline 处绘制一行文字，返回排版宽度。
+// spacedWidth 返回逐字绘制（带字距）时的实际排版宽度：各字宽度之和加字距。
+// 整串排版的宽度会因字偶间距（kerning）小于逐字宽度之和，不能用来给逐字
+// 绘制的文字对齐。
+func spacedWidth(face *canvas.FontFace, s string, letterSpacing float64) float64 {
+	w := 0.0
+	for _, r := range s {
+		w += face.TextWidth(string(r))
+	}
+	if n := utf8.RuneCountInString(s); n > 1 {
+		w += letterSpacing * float64(n-1)
+	}
+	return w
+}
+
+// drawText 在基线 baseline 处绘制一行文字，返回排版宽度（等于实际画出的宽度）。
 // align 解释 x：Left 时 x 是左端，Center/Right 时 x 是中心/右端。
 func drawText(ctx *canvas.Context, face *canvas.FontFace, s string, x, baseline float64, letterSpacing float64, align canvas.TextAlign) float64 {
 	if s == "" {
 		return 0
 	}
 	w := textWidth(face, s, letterSpacing)
+	if letterSpacing != 0 {
+		w = spacedWidth(face, s, letterSpacing)
+	}
 	switch align {
 	case canvas.Center:
 		x -= w / 2
