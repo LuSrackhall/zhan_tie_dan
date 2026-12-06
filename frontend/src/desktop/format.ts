@@ -1,6 +1,7 @@
-// 展示格式化与表单长度提示。
+// 展示格式化、表单长度提示与字段标签辅助。
 
 import { formatCents } from "../money";
+import type { FieldDef, Slip } from "./api";
 
 /** 把 API 的 UTC 时间（毫秒精度）格式化为本地时间 "YYYY-MM-DD HH:mm"。 */
 export function formatTime(iso: string): string {
@@ -27,38 +28,59 @@ export function statusLabel(status: string): string {
   return status === "voided" ? "已作废" : "有效";
 }
 
-// 打印容量估算：与 internal/pdfgen 的版式实测对齐（11pt 宋体，费用名称格
-// 内宽 28.6mm ≈ 每行 7 个全角字、最多 5 行；报销人格内宽 26mm ≈ 6 个全角字）。
-const SUMMARY_UNITS_PER_LINE = 14; // 全角计 2、半角计 1，即每行约 7 个汉字
-const SUMMARY_MAX_LINES = 5;
-const HANDLER_MAX_UNITS = 12;
+// 与服务端 internal/slip 的常量对齐；服务端是唯一权威。
+/** 摘要去掉所有空白后的有效字符数下限。 */
+export const SUMMARY_MIN_RUNES = 6;
+/** 附件数上限。 */
+export const ATTACHMENTS_MAX = 9999;
+/** 模板专有字段值（姓名等）的长度上限。 */
+export const TEXT_MAX_RUNES = 20;
+/** 标签覆盖的长度上限（去除首尾空白后的字符数）。 */
+export const LABEL_MAX_RUNES = 8;
 
-/** 打印单位：全角字符按 2、半角按 1 估算（近似字形宽度）。 */
-function printUnits(text: string): number {
-  let units = 0;
-  for (const ch of text) {
-    const cp = ch.codePointAt(0) ?? 0;
-    units += cp > 0xff ? 2 : 1;
-  }
-  return units;
+// Go 的 unicode.IsSpace 认的空白集合：ASCII 控制空白与空格、U+0085、U+00A0，
+// 以及 Unicode White_Space（U+1680、U+2000–U+200A、U+2028、U+2029、U+202F、
+// U+205F、全角空格 U+3000）。不照搬 JS 的 \s：它多认 U+FEFF、少认 U+0085，
+// 口径会与服务端不一致。
+const WHITESPACE =
+  /[\t\n\v\f\r\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/gu;
+
+/** 摘要去掉所有空白（含全角空格与换行）后的字符数，与 slip.EffectiveRunes 同口径。 */
+export function effectiveRunes(text: string): number {
+  return [...text.replace(WHITESPACE, "")].length;
 }
 
-/** 摘要超出打印区域时的提示；未超出返回空串。 */
-export function summaryCapacityHint(text: string): string {
-  let lines = 0;
-  for (const para of text.split(/\r?\n/)) {
-    lines += Math.max(1, Math.ceil(printUnits(para) / SUMMARY_UNITS_PER_LINE));
-  }
-  if (lines <= SUMMARY_MAX_LINES) {
-    return "";
-  }
-  return `摘要超出打印区域：打印时只保留前 ${SUMMARY_MAX_LINES} 行（约 ${SUMMARY_MAX_LINES * 7} 个汉字），当前约 ${lines} 行。`;
+/** 字符数（按码点计）。 */
+export function runeLength(text: string): number {
+  return [...text].length;
 }
 
-/** 经办人超出打印区域时的提示；未超出返回空串。 */
-export function handlerCapacityHint(text: string): string {
-  if (printUnits(text) <= HANDLER_MAX_UNITS) {
-    return "";
+/** 粘贴单在某字段上的展示值；未填（旧数据）时返回空串。 */
+export function fieldValue(slip: Slip, field: FieldDef): string {
+  switch (field.key) {
+    case "date":
+      return slip.slip_date ?? "";
+    case "summary":
+      return slip.summary;
+    case "amount":
+      return slip.amount_cents === undefined
+        ? ""
+        : `${amountDisplay(slip.amount_cents)}（${slip.amount_upper ?? ""}）`;
+    case "handler":
+      return slip.handler;
+    case "attachments":
+      return slip.attachments === null ? "" : `${slip.attachments} ${field.unit ?? ""}`.trim();
+    default:
+      return slip.extra[field.key] ?? "";
   }
-  return "经办人超出打印区域：打印时会被截断（约 6 个汉字以内）。";
+}
+
+/** 字段 key 的显示标签（已应用该模板的覆盖）；字段不存在时返回 fallback。 */
+export function fieldLabel(fields: FieldDef[], key: string, fallback: string): string {
+  return fields.find((f) => f.key === key)?.label ?? fallback;
+}
+
+/** 模板的短名：去掉括号里的补充说明，用于顶栏等紧凑位置。 */
+export function shortTemplateName(name: string): string {
+  return name.replace(/（[^）]*）$/, "");
 }

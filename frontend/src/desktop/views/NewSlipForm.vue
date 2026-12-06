@@ -1,66 +1,115 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
-import { ApiError, createSlip, type Slip } from "../api";
-import { handlerCapacityHint, summaryCapacityHint } from "../format";
+import { computed, onMounted, reactive, ref } from "vue";
+import { ApiError, createSlip, type FieldDef, type Slip } from "../api";
+import { useTemplateSettings } from "../templates";
+import {
+  ATTACHMENTS_MAX,
+  SUMMARY_MIN_RUNES,
+  TEXT_MAX_RUNES,
+  effectiveRunes,
+  fieldLabel,
+  runeLength,
+} from "../format";
 import { AMOUNT_MAX_CENTS, formatCents, parseYuanInput, todayISO, upperYuan } from "../../money";
+import { PAGE_H, PAGE_W, renderSlipSketch } from "../sketch";
+
+// 输入上限：与版式容量对齐，超出打印容量的部分由缩略图里的截断与提示告知。
+const SUMMARY_MAX = 100;
+const HANDLER_MAX = 20;
 
 const emit = defineEmits<{
   (e: "created", slip: Slip): void;
   (e: "cancel"): void;
 }>();
 
-// 与版式容量对齐的输入上限：摘要 5 行 × 7 个汉字，经办人 1 行 ≈ 6 个汉字；
-// 上限放宽一倍余量，超出打印容量的部分由输入框下方的提示明确告知。
-const SUMMARY_MAX = 100;
-const HANDLER_MAX = 20;
+const { current, loadError, refresh } = useTemplateSettings();
 
-const summary = ref("");
-const handler = ref("");
-const amountInput = ref("");
-const slipDate = ref(todayISO());
-const submitting = ref(false);
-const fieldErrors = ref({ summary: "", handler: "", amount: "", date: "" });
-const submitError = ref("");
-
-const summaryLength = computed(() => [...summary.value].length);
-const handlerLength = computed(() => [...handler.value].length);
-const summaryHint = computed(() => summaryCapacityHint(summary.value.trim()));
-const handlerHint = computed(() => handlerCapacityHint(handler.value.trim()));
-// 金额（分）：非法或超出 (0, 10 亿元] 时为 null；大写预览取自本地实现，
-// 服务端结果权威（建单响应里的 amount_upper）。
-const amountCents = computed(() => parseYuanInput(amountInput.value));
-const amountUpperPreview = computed(() => {
-  const cents = amountCents.value;
-  return cents === null ? "" : upperYuan(cents);
+// 表单值：公共字段单列，模板专有字段（如 witness）按模板定义动态渲染。
+const values = reactive({
+  summary: "",
+  amountInput: "",
+  slipDate: todayISO(),
+  handler: "",
+  attachments: "1",
 });
-const canSubmit = computed(() => !submitting.value);
+const extra = reactive<Record<string, string>>({});
+const fieldErrors = ref<Record<string, string>>({});
+const submitError = ref("");
+const submitting = ref(false);
+
+onMounted(() => {
+  void refresh();
+});
+
+const fields = computed<FieldDef[]>(() => current.value?.fields ?? []);
+const templateId = computed(() => current.value?.id ?? "");
+const extraFields = computed(() => fields.value.filter((field) => !field.core));
+
+const summaryValid = computed(() => effectiveRunes(values.summary));
+const amountCents = computed(() => parseYuanInput(values.amountInput));
+const amountUpperPreview = computed(() =>
+  amountCents.value === null ? "" : upperYuan(amountCents.value),
+);
+const attachmentsCount = computed(() => {
+  const text = values.attachments.trim();
+  if (!/^\d+$/.test(text)) {
+    return null;
+  }
+  const n = Number(text);
+  return Number.isSafeInteger(n) && n >= 0 && n <= ATTACHMENTS_MAX ? n : null;
+});
+
+// 右侧所见即所得：与 PDF 绘制器同一套几何的 SVG 示意，值随表单实时变化。
+const sketch = computed(() =>
+  renderSlipSketch(templateId.value, fields.value, {
+    summary: values.summary,
+    handler: values.handler,
+    witness: extra.witness ?? "",
+    amountCents: amountCents.value,
+    date: values.slipDate,
+    attachments: attachmentsCount.value,
+  }),
+);
 
 function validate(): boolean {
-  const errors = { summary: "", handler: "", amount: "", date: "" };
-  const summaryText = summary.value.trim();
-  const handlerText = handler.value.trim();
+  const errors: Record<string, string> = {};
+  const summaryText = values.summary.trim();
+  const handlerText = values.handler.trim();
 
   if (summaryText === "") {
     errors.summary = "请填写事项摘要";
-  } else if ([...summaryText].length > SUMMARY_MAX) {
-    errors.summary = `摘要过长：最多 ${SUMMARY_MAX} 字（当前 ${[...summaryText].length} 字）`;
+  } else if (summaryValid.value < SUMMARY_MIN_RUNES) {
+    errors.summary = `摘要至少 ${SUMMARY_MIN_RUNES} 个字（当前有效 ${summaryValid.value} 个）`;
+  } else if (runeLength(summaryText) > SUMMARY_MAX) {
+    errors.summary = `摘要过长：最多 ${SUMMARY_MAX} 字（当前 ${runeLength(summaryText)} 字）`;
   }
-  if (handlerText === "") {
-    errors.handler = "请填写经办人";
-  } else if ([...handlerText].length > HANDLER_MAX) {
-    errors.handler = `经办人过长：最多 ${HANDLER_MAX} 字（当前 ${[...handlerText].length} 字）`;
-  }
-  if (amountInput.value.trim() === "") {
+  if (values.amountInput.trim() === "") {
     errors.amount = "请填写金额";
   } else if (amountCents.value === null) {
     errors.amount = `金额需为大于 0、最多两位小数的数字（上限 ${formatCents(AMOUNT_MAX_CENTS)} 元）`;
   }
-  if (slipDate.value === "") {
+  if (values.slipDate === "") {
     errors.date = "请选择日期";
+  }
+  if (handlerText === "") {
+    errors.handler = "请填写" + fieldLabel(fields.value, "handler", "经办人");
+  } else if (runeLength(handlerText) > HANDLER_MAX) {
+    errors.handler = `${fieldLabel(fields.value, "handler", "经办人")}过长：最多 ${HANDLER_MAX} 字（当前 ${runeLength(handlerText)} 字）`;
+  }
+  if (attachmentsCount.value === null) {
+    errors.attachments = `请填写 0–${ATTACHMENTS_MAX} 的整数`;
+  }
+  for (const field of extraFields.value) {
+    const text = (extra[field.key] ?? "").trim();
+    if (text === "" && field.required) {
+      errors[field.key] = `请填写${field.label}`;
+    } else if (runeLength(text) > TEXT_MAX_RUNES) {
+      errors[field.key] = `${field.label}过长：最多 ${TEXT_MAX_RUNES} 字（当前 ${runeLength(text)} 字）`;
+    }
   }
 
   fieldErrors.value = errors;
-  return errors.summary === "" && errors.handler === "" && errors.amount === "" && errors.date === "";
+  return Object.keys(errors).length === 0;
 }
 
 async function submit(): Promise<void> {
@@ -69,16 +118,27 @@ async function submit(): Promise<void> {
     return;
   }
   const cents = amountCents.value;
-  if (cents === null) {
+  const attachments = attachmentsCount.value;
+  if (cents === null || attachments === null) {
     return; // validate 已拦截，仅用于类型收窄
+  }
+  const payloadExtra: Record<string, string> = {};
+  for (const field of extraFields.value) {
+    const text = (extra[field.key] ?? "").trim();
+    if (text !== "") {
+      payloadExtra[field.key] = text;
+    }
   }
   submitting.value = true;
   try {
+    // 模板由服务端按「当前模板」决定：新建页不提供模板选择。
     const slip = await createSlip({
-      summary: summary.value.trim(),
-      handler: handler.value.trim(),
+      summary: values.summary.trim(),
+      handler: values.handler.trim(),
       amount_cents: cents,
-      slip_date: slipDate.value,
+      slip_date: values.slipDate,
+      attachments,
+      extra: payloadExtra,
     });
     emit("created", slip);
   } catch (err) {
@@ -91,85 +151,152 @@ async function submit(): Promise<void> {
 
 <template>
   <section class="panel form-panel">
-    <header class="panel-head">
-      <h2>新建粘贴单</h2>
-      <p class="panel-sub">摘要、经办人、金额与日期将打印在粘贴单上；其余栏目留空手写。</p>
-    </header>
+    <div class="form-layout">
+      <div class="form-side">
+        <header class="panel-head">
+          <h2>新建粘贴单</h2>
+          <p class="panel-sub">
+            左侧填写，右侧实时显示将要打印的粘贴单；模板与字段标签由「当前模板」决定。
+          </p>
+        </header>
 
-    <form class="slip-form" @submit.prevent="submit">
-      <label class="field">
-        <span class="field-label">
-          事项摘要 <em class="required">*</em>
-          <span class="counter" :class="{ 'is-over': summaryLength > SUMMARY_MAX }">
-            {{ summaryLength }}/{{ SUMMARY_MAX }}
-          </span>
-        </span>
-        <textarea
-          v-model="summary"
-          rows="4"
-          placeholder="例如：购买财务室办公用品一批（打印纸、文件夹）"
-          :disabled="submitting"
-        ></textarea>
-        <span v-if="fieldErrors.summary !== ''" class="field-error">{{ fieldErrors.summary }}</span>
-        <span v-else-if="summaryHint !== ''" class="field-warn">{{ summaryHint }}</span>
-        <span v-else class="field-tip">将打印在右侧「费用名称」格，支持换行。</span>
-      </label>
+        <p v-if="loadError !== ''" class="form-error">{{ loadError }}</p>
+        <p v-else-if="!current" class="state-panel state-panel-compact">
+          <p>正在读取当前模板…</p>
+        </p>
 
-      <div class="field-row">
-        <label class="field">
-          <span class="field-label">
-            金额（元） <em class="required">*</em>
-          </span>
-          <input
-            v-model="amountInput"
-            type="text"
-            inputmode="decimal"
-            placeholder="例如：1234.56"
-            :disabled="submitting"
-          />
-          <span v-if="fieldErrors.amount !== ''" class="field-error">{{ fieldErrors.amount }}</span>
-          <span v-else-if="amountUpperPreview !== ''" class="field-tip">大写：{{ amountUpperPreview }}</span>
-          <span v-else class="field-tip">最多两位小数；打印在右侧「金额」格与底部大写栏。</span>
-        </label>
+        <form v-else class="slip-form" @submit.prevent="submit">
+          <label class="field">
+            <span class="field-label">
+              {{ fieldLabel(fields, "summary", "摘要") }} <em class="required">*</em>
+              <span class="counter" :class="{ 'is-over': summaryValid < SUMMARY_MIN_RUNES }">
+                有效 {{ summaryValid }} 字
+              </span>
+            </span>
+            <textarea
+              v-model="values.summary"
+              rows="4"
+              placeholder="例如：购买财务室办公用品一批（打印纸、文件夹）"
+              :disabled="submitting"
+            ></textarea>
+            <span v-if="fieldErrors.summary" class="field-error">{{ fieldErrors.summary }}</span>
+            <span v-else-if="summaryValid < SUMMARY_MIN_RUNES" class="field-warn">
+              至少 {{ SUMMARY_MIN_RUNES }} 个字（空白不计）。
+            </span>
+            <span v-else class="field-tip">已满足「至少 {{ SUMMARY_MIN_RUNES }} 个字」。</span>
+          </label>
 
-        <label class="field">
-          <span class="field-label">
-            日期 <em class="required">*</em>
-          </span>
-          <input v-model="slipDate" type="date" :disabled="submitting" />
-          <span v-if="fieldErrors.date !== ''" class="field-error">{{ fieldErrors.date }}</span>
-          <span v-else class="field-tip">打印在头部「年 月 日」处。</span>
-        </label>
+          <div class="field-row">
+            <label class="field">
+              <span class="field-label">
+                {{ fieldLabel(fields, "amount", "金额") }}（元） <em class="required">*</em>
+              </span>
+              <input
+                v-model="values.amountInput"
+                type="text"
+                inputmode="decimal"
+                placeholder="例如：1234.56"
+                :disabled="submitting"
+              />
+              <span v-if="fieldErrors.amount" class="field-error">{{ fieldErrors.amount }}</span>
+              <span v-else-if="amountUpperPreview !== ''" class="field-tip">大写：{{ amountUpperPreview }}</span>
+              <span v-else class="field-tip">最多两位小数。</span>
+            </label>
+
+            <label class="field">
+              <span class="field-label">
+                {{ fieldLabel(fields, "date", "日期") }} <em class="required">*</em>
+              </span>
+              <input v-model="values.slipDate" type="date" :disabled="submitting" />
+              <span v-if="fieldErrors.date" class="field-error">{{ fieldErrors.date }}</span>
+              <span v-else class="field-tip">印在纸面头部。</span>
+            </label>
+          </div>
+
+          <div class="field-row">
+            <label class="field">
+              <span class="field-label">
+                {{ fieldLabel(fields, "handler", "经办人") }} <em class="required">*</em>
+                <span class="counter" :class="{ 'is-over': runeLength(values.handler) > HANDLER_MAX }">
+                  {{ runeLength(values.handler) }}/{{ HANDLER_MAX }}
+                </span>
+              </span>
+              <input
+                v-model="values.handler"
+                type="text"
+                placeholder="例如：张三"
+                :disabled="submitting"
+              />
+              <span v-if="fieldErrors.handler" class="field-error">{{ fieldErrors.handler }}</span>
+              <span v-else class="field-tip">印在签字栏，后留手写签字线。</span>
+            </label>
+
+            <label class="field">
+              <span class="field-label">
+                {{ fieldLabel(fields, "attachments", "附件数") }}（{{
+                  fields.find((f) => f.key === "attachments")?.unit ?? "张"
+                }}） <em class="required">*</em>
+              </span>
+              <input
+                v-model="values.attachments"
+                type="text"
+                inputmode="numeric"
+                placeholder="例如：3"
+                :disabled="submitting"
+              />
+              <span v-if="fieldErrors.attachments" class="field-error">{{ fieldErrors.attachments }}</span>
+              <span v-else class="field-tip">0–{{ ATTACHMENTS_MAX }} 的整数。</span>
+            </label>
+          </div>
+
+          <label v-for="field in extraFields" :key="field.key" class="field">
+            <span class="field-label">
+              {{ field.label }} <em v-if="field.required" class="required">*</em>
+              <span class="counter" :class="{ 'is-over': runeLength(extra[field.key] ?? '') > TEXT_MAX_RUNES }">
+                {{ runeLength(extra[field.key] ?? "") }}/{{ TEXT_MAX_RUNES }}
+              </span>
+            </span>
+            <input
+              v-model="extra[field.key]"
+              type="text"
+              placeholder="例如：李四"
+              :disabled="submitting"
+            />
+            <span v-if="fieldErrors[field.key]" class="field-error">{{ fieldErrors[field.key] }}</span>
+            <span v-else class="field-tip">本模板专有字段，印在签字栏。</span>
+          </label>
+
+          <p v-if="submitError !== ''" class="form-error">{{ submitError }}</p>
+
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary" :disabled="submitting">
+              {{ submitting ? "正在生成…" : "生成并预览" }}
+            </button>
+            <button type="button" class="btn" :disabled="submitting" @click="emit('cancel')">
+              取消
+            </button>
+          </div>
+        </form>
       </div>
 
-      <label class="field">
-        <span class="field-label">
-          经办人 <em class="required">*</em>
-          <span class="counter" :class="{ 'is-over': handlerLength > HANDLER_MAX }">
-            {{ handlerLength }}/{{ HANDLER_MAX }}
-          </span>
-        </span>
-        <input
-          v-model="handler"
-          type="text"
-          placeholder="例如：张三"
-          :disabled="submitting"
-        />
-        <span v-if="fieldErrors.handler !== ''" class="field-error">{{ fieldErrors.handler }}</span>
-        <span v-else-if="handlerHint !== ''" class="field-warn">{{ handlerHint }}</span>
-        <span v-else class="field-tip">将打印在底部「报销人」格。</span>
-      </label>
-
-      <p v-if="submitError !== ''" class="form-error">{{ submitError }}</p>
-
-      <div class="form-actions">
-        <button type="submit" class="btn btn-primary" :disabled="!canSubmit">
-          {{ submitting ? "正在生成…" : "生成并预览" }}
-        </button>
-        <button type="button" class="btn" :disabled="submitting" @click="emit('cancel')">
-          取消
-        </button>
-      </div>
-    </form>
+      <aside class="form-preview">
+        <p class="form-preview-head">
+          <span>实时预览 · {{ current?.name ?? "" }}</span>
+          <span class="form-preview-note">示意版式；提交后以 PDF 预览为准</span>
+        </p>
+        <div class="sketch-paper">
+          <svg
+            class="sketch"
+            :viewBox="`0 0 ${PAGE_W} ${PAGE_H}`"
+            role="img"
+            aria-label="当前模板的粘贴单示意"
+            v-html="sketch.svg"
+          ></svg>
+        </div>
+        <p v-if="sketch.truncated" class="field-warn">
+          摘要超出纸面格位：打印时只保留格内部分，更长的内容会被截断为省略号。
+        </p>
+      </aside>
+    </div>
   </section>
 </template>

@@ -1,0 +1,62 @@
+// 模板设置的共享状态：顶栏切换、新建表单与模板设置页共用同一份数据。
+// 当前模板只影响之后新建的粘贴单；已建的单子永远按它自己的模板渲染。
+
+import { computed, ref } from "vue";
+import {
+  ApiError,
+  getTemplateSettings,
+  setTemplate,
+  setTemplateLabels,
+  type TemplateInfo,
+  type TemplateSettings,
+} from "./api";
+
+const settings = ref<TemplateSettings | null>(null);
+const busy = ref(false);
+const loadError = ref("");
+
+async function refresh(): Promise<void> {
+  try {
+    settings.value = await getTemplateSettings();
+    loadError.value = "";
+  } catch (err) {
+    loadError.value = err instanceof ApiError ? err.message : "读取模板设置失败";
+  }
+}
+
+async function switchTemplate(id: string): Promise<void> {
+  busy.value = true;
+  try {
+    settings.value = await setTemplate(id);
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function saveLabels(id: string, labels: Record<string, string>): Promise<void> {
+  busy.value = true;
+  try {
+    const updated = await setTemplateLabels(id, labels);
+    const currentSettings = settings.value;
+    if (currentSettings) {
+      settings.value = {
+        ...currentSettings,
+        templates: currentSettings.templates.map((item) => (item.id === updated.id ? updated : item)),
+      };
+    }
+  } finally {
+    busy.value = false;
+  }
+}
+
+const current = computed<TemplateInfo | null>(() => {
+  const value = settings.value;
+  if (!value) {
+    return null;
+  }
+  return value.templates.find((item) => item.id === value.template) ?? null;
+});
+
+export function useTemplateSettings() {
+  return { settings, current, busy, loadError, refresh, switchTemplate, saveLabels };
+}

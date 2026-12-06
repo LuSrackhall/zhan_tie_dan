@@ -1,0 +1,186 @@
+// pdf.js 页面渲染的共享逻辑：列表右侧预览与全屏预览共用。
+//
+// 整个页面只有一个 pdf.js workerPort（见 pdfjs.ts）：文档的加载与销毁必须
+// 串行，同一时刻只保留一个文档。这里把「取字节 → 加载 → 画到 canvas」与
+// 「窗口变化后重渲染」封装起来，组件只管把容器交给它。
+
+import { nextTick, onBeforeUnmount, onMounted, ref, watch, type Ref } from "vue";
+import { ApiError, fetchSlipPDF, type Slip } from "./api";
+import { acquirePdf, releasePdf, type PdfHandle } from "./pdfjs";
+
+export type PdfLoadState = "loading" | "ready" | "error";
+
+/** 预览画布的最大 CSS 宽度（px）。 */
+const MAX_PAGE_WIDTH = 900;
+/** 文档被其他持有方抢占后重新获取的最大次数。 */
+const MAX_STEAL_RETRIES = 3;
+
+export function usePdfPages(slip: Ref<Slip | null>, container: Ref<HTMLElement | null>) {
+  const state = ref<PdfLoadState>("loading");
+  const errorText = ref("");
+
+  let pdfBytes: ArrayBuffer | null = null;
+  let pdf: PdfHandle | null = null;
+  let loadGeneration = 0;
+  let renderGeneration = 0;
+  let disposed = false;
+  let resizeTimer: number | undefined;
+
+  /** 把文档各页按容器宽度渲染到 canvas；预览 = 实际 PDF。 */
+  async function drawPages(handle: PdfHandle, generation: number): Promise<void> {
+    const host = container.value;
+    if (!host) {
+      return;
+    }
+    const cssWidth = Math.max(240, Math.min(host.clientWidth, MAX_PAGE_WIDTH));
+    const dpr = window.devicePixelRatio > 0 ? window.devicePixelRatio : 1;
+    for (let n = 1; n <= handle.doc.numPages; n += 1) {
+      const page = await handle.doc.getPage(n);
+      if (generation !== renderGeneration || handle.stolen) {
+        return;
+      }
+      const base = page.getViewport({ scale: 1 });
+      const viewport = page.getViewport({ scale: (cssWidth / base.width) * dpr });
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.floor(viewport.width);
+      canvas.height = Math.floor(viewport.height);
+      canvas.style.width = `${cssWidth}px`;
+      canvas.style.height = `${Math.round((cssWidth * viewport.height) / viewport.width)}px`;
+      canvas.className = "pdf-page";
+      host.appendChild(canvas);
+      // pdf.js v6 直接接收 canvas；显式铺白底，避免透明底在部分查看器中显黑。
+      await page.render({ canvas, viewport, background: "#ffffff" }).promise;
+    }
+  }
+
+  /** 用已取到的字节重画各页；被更新的渲染取代时静默放弃。 */
+  async function renderPages(): Promise<void> {
+    const host = container.value;
+    const bytes = pdfBytes;
+    if (!host || !bytes) {
+      return;
+    }
+    const generation = ++renderGeneration;
+    if (pdf) {
+      const previous = pdf;
+      pdf = null;
+      await releasePdf(previous);
+      if (generation !== renderGeneration) {
+        return;
+      }
+    }
+    host.replaceChildren();
+
+    for (let attempt = 0; attempt <= MAX_STEAL_RETRIES; attempt += 1) {
+      if (disposed || generation !== renderGeneration) {
+        return;
+      }
+      const handle = await acquirePdf(bytes);
+      if (disposed || generation !== renderGeneration) {
+        await releasePdf(handle);
+        return;
+      }
+      pdf = handle;
+      try {
+        await drawPages(handle, generation);
+      } catch (err) {
+        if (generation !== renderGeneration) {
+          return;
+        }
+        if (!handle.stolen) {
+          throw err;
+        }
+      }
+      if (generation !== renderGeneration) {
+        return;
+      }
+      if (!handle.stolen) {
+        return;
+      }
+      // 文档被另一处持有方抢占（worker 已被销毁）：重新获取后再画一遍。
+      host.replaceChildren();
+    }
+    throw new Error("预览被其他视图抢占，重试后仍未渲染成功");
+  }
+
+  /** 取目标粘贴单的 PDF 并渲染；slip 为空时只回到加载态。 */
+  async function load(): Promise<void> {
+    const target = slip.value;
+    const generation = ++loadGeneration;
+    renderGeneration += 1;
+    if (pdf) {
+      const previous = pdf;
+      pdf = null;
+      void releasePdf(previous);
+    }
+    pdfBytes = null;
+    state.value = "loading";
+    errorText.value = "";
+    if (!target) {
+      return;
+    }
+    try {
+      const bytes = await fetchSlipPDF(target);
+      if (disposed || generation !== loadGeneration) {
+        return;
+      }
+      pdfBytes = bytes;
+      state.value = "ready";
+      await nextTick();
+      await renderPages();
+    } catch (err) {
+      if (disposed || generation !== loadGeneration) {
+        return;
+      }
+      errorText.value = err instanceof ApiError ? err.message : "PDF 生成或渲染失败";
+      state.value = "error";
+    }
+  }
+
+  /** 窗口变化后的重渲染：失败必须可见（写入错误态并可重试），不能静默清空。 */
+  async function rerender(): Promise<void> {
+    try {
+      await renderPages();
+    } catch {
+      errorText.value = "窗口变化后重新渲染 PDF 失败，请重试";
+      state.value = "error";
+    }
+  }
+
+  function onResize(): void {
+    window.clearTimeout(resizeTimer);
+    resizeTimer = window.setTimeout(() => {
+      if (state.value === "ready") {
+        void rerender();
+      }
+    }, 250);
+  }
+
+  // 按单据 ID 监听：列表刷新后同一张单据会换成新对象，但 PDF 不变，不必重取。
+  watch(
+    () => slip.value?.id,
+    () => {
+      void load();
+    },
+    { immediate: true },
+  );
+
+  onMounted(() => {
+    window.addEventListener("resize", onResize);
+  });
+
+  onBeforeUnmount(() => {
+    disposed = true;
+    loadGeneration += 1;
+    renderGeneration += 1;
+    window.removeEventListener("resize", onResize);
+    window.clearTimeout(resizeTimer);
+    if (pdf) {
+      const previous = pdf;
+      pdf = null;
+      void releasePdf(previous);
+    }
+  });
+
+  return { state, errorText, load };
+}
