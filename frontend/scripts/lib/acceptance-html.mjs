@@ -5,7 +5,7 @@
  *   同目录相对引用（验收过程录像.webm / 手机侧录像.webm）。结构：总分与
  *   运行信息 → 怎么看这份报告 → 两段录像 → 报告自检 → 各业务步骤（预期 /
  *   实际 / 截图 / 按开始时间跳转录像）→ 示例 PDF。
- * - 粘贴单使用教程：面向最终用户（安装启动 / 建单 / 预览与打印 / 样式切换 /
+ * - 粘贴单使用教程：面向最终用户（安装启动 / 选模板 / 填单 / 预览与打印、
  *   手机扫码），三段式文案 + 截图内嵌 + 演示录像章节跳转；不渲染任何测试
  *   元信息（步骤判定、旧 API 模拟、报告自检都不进入教程）。
  *
@@ -130,7 +130,7 @@ export function renderAcceptanceReportHtml(model) {
   const artifact = model.artifact.exists
     ? `<section class="artifact"><h2>示例粘贴单 PDF</h2>` +
       `<p><a href="${escapeHtml(encodeURI(model.artifact.name))}" download>下载示例粘贴单 PDF：${escapeHtml(model.artifact.name)}</a>` +
-      `（${Math.round(model.artifact.sizeBytes / 1024)} KB，由本次运行的服务真实生成，含金额大写与当前打印样式）</p></section>`
+      `（${Math.round(model.artifact.sizeBytes / 1024)} KB，由本次运行的服务真实生成，含金额大写，按该单绑定的模板渲染）</p></section>`
     : `<section class="artifact"><h2>示例粘贴单 PDF</h2><p class="frame-warning">本次运行未生成示例 PDF。</p></section>`;
 
   return `<!doctype html>

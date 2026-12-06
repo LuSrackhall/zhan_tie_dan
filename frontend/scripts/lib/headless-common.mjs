@@ -401,6 +401,75 @@ export async function assertNoErrorPanel(page) {
   }
 }
 
+/**
+ * 在桌面列表里打开某张粘贴单的全屏预览页（.preview-panel）。
+ *
+ * 列表是主从布局：点击行只选中该行并把预览画到右侧（宽屏）或直接进入全屏
+ * （窄屏），「打开」按钮才进入全屏预览页。脚本一律走「打开」，这样断言的
+ * 画布是全屏预览页里的那一份，与视口宽度无关。
+ */
+export async function openSlipPreview(page, slipId) {
+  const row = page.locator(".slip-row", { hasText: slipId }).first();
+  await row.waitFor({ state: "visible", timeout: 20000 });
+  await row.getByRole("button", { name: /^(打开|查看)$/ }).click();
+  await page.locator(".preview-panel").waitFor({ state: "visible", timeout: 10000 });
+}
+
+/**
+ * 手机表单（/m）的字段 ID：公共字段用固定 ID（验收脚本依赖），模板专有字段
+ * 是 field-<key>。与 frontend/src/mobile/components/SlipForm.vue 的 fieldId 一致。
+ */
+export const MOBILE_FIELD_IDS = {
+  summary: "#summary",
+  amount: "#amount",
+  date: "#slip-date",
+  handler: "#handler",
+  attachments: "#attachments",
+};
+
+/** 手机表单里模板专有字段（证明人等）的控件 ID。 */
+export function mobileExtraFieldId(key) {
+  return `#field-${key}`;
+}
+
+/**
+ * 按当前模板填写手机表单并等提交按钮可用。表单由 GET /api/template/current
+ * 的字段定义驱动：标签、模板专有字段与附件数单位都随模板变化，因此这里按
+ * 字段 key 填值而不是按文案定位。
+ *
+ * - 日期：字段带默认值（今天），只在为空时补填；
+ * - 附件数：默认 1（步进器），只在为空时补填；
+ * - 模板专有字段：当前模板有就填（如 photo-a4 的 witness「证明人」）；
+ * - 提交按钮在摘要有效字数不足 6 个字时禁用，等它可用即表示表单已填完整。
+ */
+export async function fillMobileForm(page, { summary, amount, handler, attachments = "1", witness = "李四" }) {
+  await page.locator(".slip-form").waitFor({ state: "visible", timeout: 20000 });
+  await page.fill(MOBILE_FIELD_IDS.summary, summary);
+  await page.fill(MOBILE_FIELD_IDS.amount, amount);
+  await page.fill(MOBILE_FIELD_IDS.handler, handler);
+  if (!(await page.inputValue(MOBILE_FIELD_IDS.date))) {
+    await page.fill(MOBILE_FIELD_IDS.date, new Date().toISOString().slice(0, 10));
+  }
+  if (!(await page.inputValue(MOBILE_FIELD_IDS.attachments))) {
+    await page.fill(MOBILE_FIELD_IDS.attachments, attachments);
+  }
+  const witnessInput = page.locator(mobileExtraFieldId("witness"));
+  if ((await witnessInput.count()) > 0) {
+    await witnessInput.fill(witness);
+  }
+  const submit = page.getByRole("button", { name: "提交并生成 PDF" });
+  await page.waitForFunction(
+    () => {
+      const button = [...document.querySelectorAll("button[type=submit]")].find((item) =>
+        item.textContent?.includes("提交并生成 PDF"),
+      );
+      return Boolean(button) && !button.disabled;
+    },
+    null,
+    { timeout: 10000 },
+  );
+  return submit;
+}
 /** 打印结果清单并设置退出码（冒烟与验收共用同一输出习惯）。 */
 export function printResults(results) {
   console.log("\n== 结果 ==");

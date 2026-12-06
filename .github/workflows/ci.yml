@@ -97,7 +97,8 @@ jobs:
 
   # 三端业务验收（ztd-b1zo）：把 headless 冒烟升级为三端 acceptance 矩阵。
   # 每端在真实 -headless 服务 + go:embed 打包产物上跑完整业务路径（建单与
-  # 大写断言 / 样式切换 / 预览非白 / resize / 旧 API 全集合删除模拟 / 手机页），
+  # 大写断言 / 模板切换 / 预览非白 / resize / 旧 API 全集合删除模拟 / 手机页
+  # 无模板选择控件且建单跟随当前模板 / 全程无 pageerror），
   # 产出业务验收报告 HTML、两段过程录像、示例 PDF 与使用教程；artifact 保留
   # 90 天，发版时由 release.yml 从 main 同 commit 的 run 汇总为发布资产。
   # 既有断言不弱化：static{ 计数 0、预览非白、resize、旧 API 模拟（含

@@ -5,7 +5,7 @@
  *
  *  1. 产物静态检查：internal/webassets/dist 下全部 JS 的 `static{` 计数为 0
  *     （旧 WebKit 不认 ES2022 class static block，构建目标必须完成降级）；
- *  2. 桌面 /app 预览：建单 → 打开预览，canvas 实际渲染出内容（非纯白）；
+ *  2. 桌面 /app 预览：打开一张粘贴单的全屏预览，canvas 实际渲染出内容（非纯白）；
  *  3. resize 复渲染（F-2 回归）：resize → 连续两次 resize → 返回列表再进入，
  *     canvas 均正常且不出现错误态；
  *  4. 旧 API 删除模拟（F-1 回归）：page realm 与 worker realm 前置删除
@@ -14,6 +14,9 @@
  *     DecompressionStream / OffscreenCanvas），/app 与 /m 预览仍须渲染。
  *     worker realm 的删除由脚本内置反向代理在 worker 产物响应前注入，
  *     页面用 Playwright init script 删除。
+ *
+ * 播种的粘贴单与手机表单都按「当前模板」（默认 photo-a4）填齐必填项：金额、
+ * 附件数与模板专有字段「证明人」缺一不可，摘要至少 6 个有效字。
  *
  * 另有对照模式 SMOKE_EXPECT_OLD_API_FAILURE=1：只跑旧 API 删除模拟并期望
  * 预览失败——用于验证模拟本身有效（例如对 7d723ce 这类现代 pdf.js 构建
@@ -54,7 +57,9 @@ import {
   canvasCount,
   checkStaticBlocks,
   delay,
+  fillMobileForm,
   oldApisInitScript,
+  openSlipPreview,
   printResults,
   resolveChromium,
   resolvePlaywrightCore,
@@ -79,7 +84,7 @@ function record(name, ok, detail = "") {
   console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? ` — ${detail}` : ""}`);
 }
 
-/** 桌面 /app：建单行 → 预览渲染 → resize x2 → 返回列表再进入。 */
+/** 桌面 /app：打开全屏预览 → resize x2 → 返回列表再进入。 */
 async function checkDesktopFlow(browser, baseUrl, slipId, { simulateOldApis, label }) {
   const context = await browser.newContext({ viewport: { width: 1000, height: 700 } });
   if (simulateOldApis) {
@@ -90,9 +95,7 @@ async function checkDesktopFlow(browser, baseUrl, slipId, { simulateOldApis, lab
   page.on("pageerror", (err) => pageErrors.push(String(err)));
   try {
     await page.goto(`${baseUrl}/app/`, { waitUntil: "domcontentloaded" });
-    const row = page.locator(".slip-row", { hasText: slipId }).first();
-    await row.waitFor({ state: "visible", timeout: 20000 });
-    await row.click();
+    await openSlipPreview(page, slipId);
 
     const ratio = await waitCanvasRendered(page, "canvas.pdf-page");
     await assertNoErrorPanel(page);
@@ -131,8 +134,7 @@ async function checkDesktopFlow(browser, baseUrl, slipId, { simulateOldApis, lab
 
     // 返回列表再进入：全新挂载也必须正常渲染。
     await page.getByRole("button", { name: "返回列表" }).click();
-    await page.locator(".slip-row", { hasText: slipId }).first().waitFor({ state: "visible", timeout: 10000 });
-    await page.locator(".slip-row", { hasText: slipId }).first().click();
+    await openSlipPreview(page, slipId);
     const reenterRatio = await waitCanvasRendered(page, "canvas.pdf-page");
     await assertNoErrorPanel(page);
     record(`${label} 返回列表再进入复渲染`, true, `非白像素占比 ${reenterRatio.toFixed(4)}`);
@@ -143,7 +145,11 @@ async function checkDesktopFlow(browser, baseUrl, slipId, { simulateOldApis, lab
   }
 }
 
-/** 手机 /m：填表提交 → 预览 canvas 渲染。 */
+/**
+ * 手机 /m：按当前模板填表提交 → 结果页 canvas 渲染。
+ * 表单由当前模板的字段定义驱动（标签、模板专有字段、附件数单位都随模板），
+ * 这里按字段 key 填值：填完必填项后提交，结果页应显示「提交成功」与单号。
+ */
 async function checkMobileFlow(browser, baseUrl, { simulateOldApis, label }) {
   const context = await browser.newContext({ viewport: { width: 420, height: 900 } });
   if (simulateOldApis) {
@@ -154,10 +160,13 @@ async function checkMobileFlow(browser, baseUrl, { simulateOldApis, label }) {
   page.on("pageerror", (err) => pageErrors.push(String(err)));
   try {
     await page.goto(`${baseUrl}/m/`, { waitUntil: "domcontentloaded" });
-    await page.fill("#summary", `headless 冒烟-${Date.now()}`);
-    await page.fill("#amount", "88.50");
-    await page.fill("#handler", "冒烟");
+    await fillMobileForm(page, {
+      summary: `headless 冒烟-${Date.now()}`,
+      amount: "88.50",
+      handler: "冒烟",
+    });
     await page.getByRole("button", { name: "提交并生成 PDF" }).click();
+    await page.locator(".slip-result").waitFor({ state: "visible", timeout: 20000 });
     const ratio = await waitCanvasRendered(page, ".paper canvas");
     const errorStatus = await page.locator(".paper-status.error").count();
     if (errorStatus > 0) {
@@ -184,9 +193,8 @@ async function checkExpectedFailure(browser, baseUrl) {
   page.on("pageerror", (err) => pageErrors.push(String(err)));
   try {
     await page.goto(`http://127.0.0.1:${proxy.port}/app/`, { waitUntil: "domcontentloaded" });
-    const row = page.locator(".slip-row").first();
-    await row.waitFor({ state: "visible", timeout: 20000 });
-    await row.click();
+    await page.locator(".slip-row").first().waitFor({ state: "visible", timeout: 20000 });
+    await page.locator(".slip-row").first().getByRole("button", { name: "打开" }).click();
     let rendered = false;
     try {
       await waitCanvasRendered(page, "canvas.pdf-page", 8000);
@@ -240,7 +248,8 @@ async function main() {
     server = await startServer(bin, workDir);
     console.log(`-- 服务已就绪：http://127.0.0.1:${server.port}`);
 
-    // 播种一张桌面粘贴单（列表默认只看有效单）。
+    // 播种一张桌面粘贴单（列表默认只看有效单）。当前模板默认是 photo-a4：
+    // 金额、附件数与模板专有字段「证明人」都是必填，摘要至少 6 个有效字。
     const seedResp = await fetch(`http://127.0.0.1:${server.port}/api/slips`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -250,6 +259,8 @@ async function main() {
         source: "desktop",
         amount_cents: 123456,
         slip_date: "2026-12-04",
+        attachments: 2,
+        extra: { witness: "冒烟证明人" },
       }),
     });
     if (seedResp.status !== 201) {
