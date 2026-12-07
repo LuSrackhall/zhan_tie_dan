@@ -14,9 +14,9 @@
   3. 逐个模块复制其目录下的 `LICENSE*` / `COPYING*` / `NOTICE*` / `AUTHORS` / `PATENTS` 文件原文（不做改写）；
   4. 执行 `cd frontend && npm ci`，从 `node_modules/pdfjs-dist/LICENSE`、`node_modules/vue/LICENSE` 复制前端许可原文；
   5. Go 标准库许可取自 `$(go env GOROOT)/LICENSE`；
-  6. 本文件内的许可文本按字节复制自本机 `node_modules`、`$(go env GOMODCACHE)` 与 `$(go env GOROOT)`，未联网获取、未手写、未凭记忆改写，行尾与非 UTF-8 字节都保持源文件原样；唯一的例外是源文件末尾没有换行时，嵌入文本在末尾补一个换行（闭栏行必须独占一行），这类正文块的标题旁已注明，声明的 sha256 是嵌入文本的摘要；本机找不到许可文本的组件（见 1.3、1.4）只列出名称、版本、许可类型与来源说明，不收录正文。
-  7. 每次改动本文件后运行 `python3 -I scripts/verify-third-party-licenses.py`：脚本逐块重算嵌入文本的 sha256 并与声明值比对，全部一致时退出码为 0；加 `--check-sources` 另外把声明值与本机源文件比对，加 `--fix` 从本机源文件按字节重写不一致的正文块。
-- 核验方式（许可正文）：`python3 -I scripts/verify-third-party-licenses.py`，本文件全部 `text` 正文块的嵌入文本 sha256 都等于声明值（71 个，退出码 0）；其中 66 个的声明值等于本机源文件的 sha256，另 5 个源文件末尾无换行，声明值为嵌入文本的 sha256（见各块标题旁的注明）。
+  6. 本文件内的许可文本按字节复制自本机 `node_modules`、`$(go env GOMODCACHE)` 与 `$(go env GOROOT)`，未联网获取、未手写、未凭记忆改写，行尾都保持源文件原样；有两类例外，都在正文块的标题旁注明，且声明的 sha256 都是嵌入文本的摘要：（a）源文件末尾没有换行时，嵌入文本在末尾补一个换行（闭栏行必须独占一行）；（b）源文件里以 latin-1 编码的版权符号（单个字节 0xA9）写成 UTF-8 的 U+00A9（「©」，字节 C2 A9），使本文件整体是合法 UTF-8（见 3.6 与 3.15 节的 `ftl.txt`）；本机找不到许可文本的组件（见 1.3、1.4）只列出名称、版本、许可类型与来源说明，不收录正文。
+  7. 每次改动本文件后运行 `python3 -I scripts/verify-third-party-licenses.py`：脚本逐块重算嵌入文本的 sha256 并与声明值比对，全部一致时退出码为 0；加 `--check-sources` 另外把声明值与本机源文件比对（上述两类例外按「已知且被允许的差异」核对），加 `--fix` 从本机源文件按字节重写不一致的正文块（同样不会把 (b) 类正文块改回非 UTF-8）。
+- 核验方式（许可正文）：`python3 -I scripts/verify-third-party-licenses.py`，本文件全部 `text` 正文块的嵌入文本 sha256 都等于声明值（71 个，退出码 0）；其中 64 个的声明值等于本机源文件的 sha256，另 5 个源文件末尾无换行，2 个把源文件里的 latin-1 字节 0xA9 写成 UTF-8 的 U+00A9，这 7 个的声明值都是嵌入文本的 sha256（见各块标题旁的注明）。
 - 核验方式（组件范围）：对发布构建产物执行 `go version -m bin/zhan-tie-dan`，其 `dep` 列表即实际链接的 Go 模块集合，应与本文件第 3 节的并集一致（macOS 发布构建已核对：38 个模块，与 `go list -tags production` 结果完全一致）。
 
 ## 目录
@@ -1838,7 +1838,7 @@ Jeff R. Allen <jra@nella.org>
 Roger Peppe <rogpeppe@gmail.com>
 ```
 
-#### `ftl.txt`（原文，sha256 `f4b133e25df1f86ad3ffea453aa0e613f0474f34778dbbb3e437e7b2724937d8`）
+#### `ftl.txt`（原文，sha256 `4a9a548027a2c1d37788519dea833294c9c81f1ebc280e817f41f50d0c642d78`）（此处与源文件差 1 个字节（0xA9→U+00A9）；声明值为嵌入文本的 sha256，源文件 sha256 为 `f4b133e25df1f86ad3ffea453aa0e613f0474f34778dbbb3e437e7b2724937d8`）
 
 ```text
                     The FreeType Project LICENSE
@@ -1891,7 +1891,7 @@ Introduction
   encourage you to use the following text:
 
    """
-    Portions of this software are copyright � <year> The FreeType
+    Portions of this software are copyright © <year> The FreeType
     Project (www.freetype.org).  All rights reserved.
    """
 
@@ -2833,7 +2833,7 @@ Roger Peppe <rogpeppe@gmail.com>
 Steven Edwards <steven@stephenwithav.com>
 ```
 
-#### `ftl.txt`（原文，sha256 `f4b133e25df1f86ad3ffea453aa0e613f0474f34778dbbb3e437e7b2724937d8`）
+#### `ftl.txt`（原文，sha256 `4a9a548027a2c1d37788519dea833294c9c81f1ebc280e817f41f50d0c642d78`）（此处与源文件差 1 个字节（0xA9→U+00A9）；声明值为嵌入文本的 sha256，源文件 sha256 为 `f4b133e25df1f86ad3ffea453aa0e613f0474f34778dbbb3e437e7b2724937d8`）
 
 ```text
                     The FreeType Project LICENSE
@@ -2886,7 +2886,7 @@ Introduction
   encourage you to use the following text:
 
    """
-    Portions of this software are copyright � <year> The FreeType
+    Portions of this software are copyright © <year> The FreeType
     Project (www.freetype.org).  All rights reserved.
    """
 
@@ -4658,7 +4658,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 - FreeType License：见 `github.com/BurntSushi/freetype-go` 条目下的 `licenses/ftl.txt`；
 - GNU General Public License version 2：见同一条目下的 `licenses/gpl.txt`（涵盖「version 2 or any later version」）。
 
-说明：scanx 头部称许可文本「can be found in the LICENSE file」，但模块目录内并不存在该文件，因此这里引用的是同源的 Freetype-Go 模块（`github.com/BurntSushi/freetype-go` 与 `github.com/golang/freetype`，两者 `licenses/ftl.txt`、`licenses/gpl.txt` 逐字节相同）内的文本。
+说明：scanx 头部称许可文本「can be found in the LICENSE file」，但模块目录内并不存在该文件，因此这里引用的是同源的 Freetype-Go 模块（`github.com/BurntSushi/freetype-go` 与 `github.com/golang/freetype`，两者 `licenses/ftl.txt`、`licenses/gpl.txt` 源文件逐字节相同；本文件收录的 `ftl.txt` 两处各把一个 0xA9 字节写成 U+00A9，见 3.6 与 3.15 节）内的文本。
 
 ## 4. 仅构建期、测试期或开发构建使用、未链接进发布二进制的依赖
 

@@ -25,6 +25,13 @@
 源文件按字节原样嵌入（行尾、非 UTF-8 字节都不改），只在源文件末尾没有换行时补一个换行，
 因为闭栏行必须独占一行。--fix 只改写正文块的内容，从不改写声明的 sha256：源文件与声明值
 对不上、或源文件里有以 ``` 开头的行时，这一块保持原样并报告原因。
+
+已知且被允许的差异（ALLOWED_DIFFERENCES）：FreeType 的 `ftl.txt` 用 latin-1 编码的版权符号
+（单个字节 0xA9）写成 UTF-8 的 U+00A9（「©」，字节 C2 A9），使 THIRD_PARTY_LICENSES.md 整体
+是合法 UTF-8。表里按「模块 + 版本 + 文件名」逐条写明允许的差异（源文件 sha256 与 0xA9 的
+个数）；只有源文件与表中记录完全一致、且改写后的文本正好等于声明值时，这一条才生效。
+--check-sources 对这两块按改写后的文本核对，对其余正文块仍按字节严格比对；--fix 对这两块
+写入改写后的文本，不会把它们改回非 UTF-8。
 """
 
 from __future__ import annotations
@@ -59,6 +66,53 @@ UNEMBEDDABLE_RE = re.compile(rb"(?m)^ {0,3}`{3,}")
 SECTION_RE = re.compile(rb"^###[ \t]+(\d+\.\d+)[ \t]+(\S.*?)[ \t]*$")
 NUMBERED_RE = re.compile(rb"^\d+\.\d+$")
 PARENTHESIS = "（".encode("utf-8")
+COPYRIGHT_SIGN = "©".encode("utf-8")
+# 解码后代表源文件里孤立的 latin-1 字节 0xA9（surrogateescape）；合法 UTF-8 序列里的 0xA9 不会落在这一项。
+ESCAPED_LATIN1_COPYRIGHT = b"\xa9".decode("utf-8", "surrogateescape")
+
+
+@dataclass(frozen=True)
+class AllowedDifference:
+    """某个正文块与源文件之间已知且被允许的差异。"""
+
+    source_sha256: str
+    latin1_copyright_count: int
+
+    def apply(self, source: bytes) -> bytes | None:
+        """返回把允许的差异施加到源文件之后的文本；源文件与登记的不一致时返回 None。"""
+        if sha256(source) != self.source_sha256:
+            return None
+        text = source.decode("utf-8", "surrogateescape")
+        if text.count(ESCAPED_LATIN1_COPYRIGHT) != self.latin1_copyright_count:
+            return None
+        rewritten = text.replace(ESCAPED_LATIN1_COPYRIGHT, COPYRIGHT_SIGN.decode("utf-8")).encode("utf-8")
+        try:
+            rewritten.decode("utf-8")
+        except UnicodeDecodeError:
+            return None
+        return rewritten
+
+
+# 键为 (模块, 版本, 文件名)，取自正文块所在小节标题（`### <编号> <模块> <版本>`）与块标题里的文件名。
+# 只对表里有记录、且源文件与记录完全一致的正文块生效；其余正文块一律按字节严格比对。
+ALLOWED_DIFFERENCES: dict[tuple[bytes, bytes, bytes], AllowedDifference] = {
+    (
+        b"github.com/BurntSushi/freetype-go",
+        b"v0.0.0-20160129220410-b763ddbfe298",
+        b"ftl.txt",
+    ): AllowedDifference(
+        source_sha256="f4b133e25df1f86ad3ffea453aa0e613f0474f34778dbbb3e437e7b2724937d8",
+        latin1_copyright_count=1,
+    ),
+    (
+        b"github.com/golang/freetype",
+        b"v0.0.0-20170609003504-e2365dfdc4a0",
+        b"ftl.txt",
+    ): AllowedDifference(
+        source_sha256="f4b133e25df1f86ad3ffea453aa0e613f0474f34778dbbb3e437e7b2724937d8",
+        latin1_copyright_count=1,
+    ),
+}
 
 
 VERSION_RE = re.compile(rb"^v?\d[0-9A-Za-z.+-]*$")
@@ -211,6 +265,13 @@ def report_mismatches(mismatches: list[tuple[Block, str]]) -> None:
         print(f"  重算 sha256 {actual}（嵌入文本 {len(block.embedded)} 字节）")
 
 
+def allowed_difference(block: Block) -> AllowedDifference | None:
+    if block.section is None or block.name is None:
+        return None
+    module, version = block.section
+    return ALLOWED_DIFFERENCES.get((module, version, block.name))
+
+
 def embeddable(text: bytes) -> bool:
     return UNEMBEDDABLE_RE.search(text) is None
 
@@ -288,11 +349,16 @@ class SourceEnv:
 
 
 def resolve_source(block: Block, env: SourceEnv) -> tuple[Path, bytes]:
-    """返回声明值对应的源文件路径与内容；无法唯一确定时抛 SourceError。"""
+    """返回要嵌入的文本及其来源：按字节相等的源文件，或施加已知且被允许的差异之后的源文件。
+
+    允许的差异只在「源文件与 ALLOWED_DIFFERENCES 里登记的摘要、字节数完全一致，且改写后的
+    文本正好等于声明值」时生效；否则与没有登记一样，按字节严格比对并抛 SourceError。
+    """
     candidates = env.candidates(block)
     if not candidates:
         raise SourceError("无法确定源文件路径（正文块上方没有来源路径，小节标题或文件名也推不出来）")
 
+    allowed = allowed_difference(block)
     matches: list[tuple[Path, bytes]] = []
     details: list[str] = []
     for path in candidates:
@@ -303,7 +369,17 @@ def resolve_source(block: Block, env: SourceEnv) -> tuple[Path, bytes]:
             continue
         details.append(f"  {path}：源文件 sha256 {sha256(content)}，可嵌入文本 sha256 {sha256(embed(content))}")
         if sha256(embed(content)) == block.declared:
-            matches.append((path, content))
+            matches.append((path, embed(content)))
+            continue
+        if allowed is not None:
+            rewritten = allowed.apply(content)
+            if rewritten is not None:
+                details.append(
+                    f"  {path}：已登记的允许差异（latin-1 0xA9 ×{allowed.latin1_copyright_count} → U+00A9），"
+                    f"改写后可嵌入文本 sha256 {sha256(embed(rewritten))}"
+                )
+                if sha256(embed(rewritten)) == block.declared:
+                    matches.append((path, embed(rewritten)))
 
     if len(matches) == 1:
         return matches[0]
@@ -345,11 +421,10 @@ def apply_fixes(path: Path, data: bytes, blocks: list[Block], env: SourceEnv) ->
     edits: list[tuple[int, int, bytes]] = []
     for block, _actual in find_mismatches(blocks):
         try:
-            source_path, content = resolve_source(block, env)
+            source_path, text = resolve_source(block, env)
         except SourceError as exc:
             print(f"未修复：{describe(block)}\n  {exc}")
             continue
-        text = embed(content)
         if not embeddable(text):
             print(f"未修复：{describe(block)}\n  {source_path} 里有以 ``` 开头的行，嵌入后会提前闭合围栏")
             continue
@@ -373,12 +448,12 @@ def check_sources(blocks: list[Block], env: SourceEnv) -> int:
     failures = 0
     for block in blocks:
         try:
-            source_path, content = resolve_source(block, env)
+            source_path, text = resolve_source(block, env)
         except SourceError as exc:
             failures += 1
             print(f"源文件对不上：{describe(block)}\n  {exc}")
             continue
-        if not embeddable(embed(content)):
+        if not embeddable(text):
             failures += 1
             print(f"源文件对不上：{describe(block)}\n  {source_path} 里有以 ``` 开头的行，无法嵌入")
     return failures

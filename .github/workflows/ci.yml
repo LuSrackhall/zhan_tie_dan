@@ -71,6 +71,12 @@ jobs:
       - name: go test
         run: go test -v ./...
 
+      # 第三方许可汇总的门禁：默认模式只重算 THIRD_PARTY_LICENSES.md 每个正文块的嵌入文本
+      # sha256 并与声明值比对，只依赖 Python 3 标准库（不读 Go 模块缓存与 node_modules），
+      # 约 0.4 秒。任何改动该文件或声明值而未同步修正的操作都会让这一步失败。
+      - name: Verify third-party licenses
+        run: python3 -I scripts/verify-third-party-licenses.py
+
   frontend:
     name: Frontend build
     runs-on: ubuntu-latest
