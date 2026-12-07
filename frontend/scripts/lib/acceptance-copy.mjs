@@ -4,8 +4,13 @@
  * 教程不渲染测试元信息，这里也不写任何测试/断言相关内容。
  *
  * 流程：选模板 → 填单 → 预览 → 打印/另存（另有手机扫码填单）。
+ *
+ * 本文件不 import 任何前端源码：验收脚本要能在不依赖 Node 类型剥离的版本上
+ * 加载（20.19.1 / 22.15.0 加载 .ts 会抛 ERR_UNKNOWN_FILE_EXTENSION）。
+ * 下面教程文案里的金额上限「999999999.99 元」是写死的，与服务端
+ * slip.AmountMaxCents（internal/slip/slip.go）和前端 money.ts 的
+ * AMOUNT_MAX_CENTS 一致；改动任一处要同步这三处。
  */
-import { AMOUNT_MAX_CENTS, formatCents } from "../../src/money.ts";
 
 export const TUTORIAL_SECTIONS = [
   {
@@ -59,7 +64,7 @@ export const TUTORIAL_SECTIONS = [
       "字段名称与纸面栏位一致，附件数的单位随模板而定（照片版为「张」，1601 版为「页」）。",
     ],
     note: [
-      `金额需大于 0、最多两位小数，上限 ${formatCents(AMOUNT_MAX_CENTS)} 元。`,
+      "金额需大于 0、最多两位小数，上限 999999999.99 元。",
       "摘要超出纸面格位时，右侧会提示；打印时只保留格内部分，更长的内容截断为省略号。",
       "日期默认今天，可改为实际报销日期。",
     ],
