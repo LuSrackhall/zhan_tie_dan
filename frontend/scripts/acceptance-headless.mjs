@@ -23,7 +23,9 @@
  *   8 /m 手机页跟随模板变更（再填一张按新模板重建；提交失败自动重载并保留
  *     已填公共字段；未声明的 extra key 不落库）
  *   9 摘要空白口径（F-1 回归：桌面/手机「有效 5 字」并禁用提交，服务端 400）
- *   10 保存示例 PDF（%PDF- 魔数 + 服务端金额大写核对）
+ *   10 摘要长度上限同源（接口下发上下限；两端计数；服务端上限/上限+1 边界）
+ *   11 姓名长度口径（手机端含内部空格的超限姓名本地拦截且不发 POST；服务端 400）
+ *   12 保存示例 PDF（%PDF- 魔数 + 服务端金额大写核对）
  *
  * 页面异常（pageerror）并入判定（O-1）：主流程 / 旧 API 模拟 / /m 三处都挂
  * page.on('pageerror')，任一处出现未捕获异常即验收失败。
@@ -45,7 +47,9 @@ import os, { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  assertNameLengthRule,
   assertNoErrorPanel,
+  assertSummaryMaxLengthRule,
   assertSummaryWhitespaceRule,
   buildServerBinary,
   canvasCount,
@@ -998,7 +1002,86 @@ async function main() {
       },
     );
 
-    // 10 保存示例 PDF。
+    // 10 摘要长度上限同源。
+    await runStep(
+      {
+        action: "摘要长度上限同源（桌面/手机/服务端一致）",
+        expected:
+          "两个模板接口下发的摘要上下限相同；桌面新建页与手机页的计数都读接口值：恰好上限个字时两端提示已达上限并可提交，手机端上限个 emoji 不被输入框提前截断，再多一个码点则计数显示「上限+1/上限」并禁用提交；服务端对上限个字的摘要返回 201，对上限+1 个字返回 400 field_too_long",
+        player: "main",
+        failurePage: () => page,
+      },
+      async (step) => {
+        await page.locator(".app-nav button", { hasText: "新建粘贴单" }).click();
+        await page.locator(".slip-form").waitFor({ state: "visible", timeout: 10000 });
+        await page.getByPlaceholder("例如：张三").fill(DEMO.handler);
+
+        const mobilePage = await mainContext.newPage();
+        mobilePage.on("pageerror", (err) => pageErrors.mobile.push(String(err)));
+        try {
+          await mobilePage.goto(`${base}/m/`, { waitUntil: "domcontentloaded" });
+          const fillDesktop = async () => {};
+          const detail = await assertSummaryMaxLengthRule({ baseUrl: base, page, fillDesktop, mobilePage });
+          step.screenshots.push(
+            await capture(page, "桌面新建页：摘要恰好达到接口下发的上限，计数显示「上限/上限」并提示已达上限，可提交", {
+              selector: ".slip-form",
+            }),
+          );
+          step.screenshots.push(
+            await capture(mobilePage, "手机页：摘要比上限多一个码点，计数显示「上限+1/上限」，提交按钮禁用并提示超出上限", {
+              selector: ".slip-form",
+            }),
+          );
+          return detail;
+        } finally {
+          await mobilePage.close();
+        }
+      },
+    );
+
+    // 11 姓名长度口径。
+    await runStep(
+      {
+        action: "姓名长度口径（桌面/手机/服务端一致）",
+        expected:
+          "经办人「19 字 + 1 个内部空格 + 1 字」（21 个码点）在手机端被本地拦截并提示「最多 20 个字」且不发 POST /api/slips；「20 字无空格」可提交并建单；桌面端同一输入同样本地拦截；服务端对 21 个码点返回 400 field_too_long",
+        player: "main",
+        failurePage: () => page,
+      },
+      async (step) => {
+        await page.locator(".app-nav button", { hasText: "新建粘贴单" }).click();
+        await page.locator(".slip-form").waitFor({ state: "visible", timeout: 10000 });
+
+        const mobilePage = await mainContext.newPage();
+        mobilePage.on("pageerror", (err) => pageErrors.mobile.push(String(err)));
+        try {
+          await mobilePage.goto(`${base}/m/`, { waitUntil: "domcontentloaded" });
+          // 桌面表单填到「只差姓名」：摘要之外，金额与证明人都要填齐。
+          const fillDesktop = async () => {
+            await page.getByPlaceholder("例如：购买财务室办公用品一批（打印纸、文件夹）").fill("姓名长度口径-桌面");
+            await page.getByPlaceholder("例如：1234.56").fill("1.00");
+            const witness = page.getByPlaceholder("例如：李四");
+            if ((await witness.count()) > 0) {
+              await witness.fill("李四");
+            }
+          };
+          const detail = await assertNameLengthRule({ baseUrl: base, page, fillDesktop, mobilePage });
+          step.screenshots.push(
+            await capture(mobilePage, "手机页：「20 字无空格」的姓名可提交并建单（结果页）", { selector: ".slip-result" }),
+          );
+          step.screenshots.push(
+            await capture(page, "桌面新建页：含内部空格的 21 码点姓名被本地拦截，提示「最多 20 字（当前 21 字）」", {
+              selector: ".slip-form",
+            }),
+          );
+          return detail;
+        } finally {
+          await mobilePage.close();
+        }
+      },
+    );
+
+    // 12 保存示例 PDF。
     await runStep(
       {
         action: "保存示例粘贴单 PDF",
