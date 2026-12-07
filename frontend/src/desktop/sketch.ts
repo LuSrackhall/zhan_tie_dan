@@ -29,6 +29,10 @@ const TYPED = "#1C2420";
 const MM_PER_PT = 25.4 / 72;
 /** 栏名与签字标签字号（pt），对应 pdfgen 的 labelPt。 */
 const LABEL_PT = 11;
+/** 窄栏位放不下时栏名可缩到的最小字号（pt），对应 pdfgen 的 labelMinPt。 */
+const LABEL_MIN_PT = 7.5;
+/** 栏名缩字号每档的步长（pt），对应 pdfgen 的 labelShrinkStep。 */
+const LABEL_SHRINK_STEP = 0.25;
 /** 动态内容字号（pt），对应 pdfgen 的 typedPt。 */
 const TYPED_PT = 11;
 /** 动态文本行高（字号倍数），对应 lineMul。 */
@@ -363,13 +367,19 @@ function formatAmount(cents: number): string {
 
 /**
  * 单元格里的预印栏名：水平居中；垂直方向默认取格中心基线，传入 baseline 时
- * 用传入的基线（例如合计金额格里与金额行叠放的上排基线）。带字距放不下时去掉
- * 字距，仍放不下则截断。
+ * 用传入的基线（例如合计金额格里与金额行叠放的上排基线）。放不下时依次降级，
+ * 与 pdfgen.drawCellLabel 同一规则：带字距放不下先去字距；LABEL_PT 仍放不下
+ * 就逐档缩小字号（每档 LABEL_SHRINK_STEP，最小 LABEL_MIN_PT）；缩到下限仍放不下
+ * 才截断为省略号。缩小后的字号只影响这一条标签，基线保持传入值不变。
  */
 function drawCellLabel(svg: Svg, text: string, r: Rect, spacing: number, baseline = centerBaseline(r)): void {
   const maxW = r.w - 2 * CELL_PAD_X;
   const ls = textWidth(text, LABEL_MM, spacing) > maxW ? 0 : spacing;
-  svg.pre(fitLine(text, maxW, LABEL_MM, ls), centerX(r), baseline, { center: true, spacing: ls });
+  let size = LABEL_MM;
+  while (size > LABEL_MIN_PT * MM_PER_PT && textWidth(text, size, ls) > maxW) {
+    size = Math.max(LABEL_MIN_PT * MM_PER_PT, size - LABEL_SHRINK_STEP * MM_PER_PT);
+  }
+  svg.pre(fitLine(text, maxW, size, ls), centerX(r), baseline, { center: true, spacing: ls, size });
 }
 
 function drawTitle(svg: Svg, baseline: number): void {

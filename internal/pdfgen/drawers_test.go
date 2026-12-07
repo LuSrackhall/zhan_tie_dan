@@ -1376,3 +1376,128 @@ func TestDateLabelMissingGlyphsAreReported(t *testing.T) {
 	}
 	t.Errorf("date 标签里的生僻字 %q 应被缺字探测报出，实际缺字 = %q", string(rare), string(missing))
 }
+
+// --- 窄栏位标签自动缩小字号 ---
+
+// maxLabel 是标签覆盖的长度上限（template.MaxLabelRunes = 8 个字）。
+const maxLabel = "甲乙丙丁戊己庚辛"
+
+// narrowCells 返回模板 id 的窄栏位标签格：两模板三个窄栏（photo-a4 费用名称
+// 栏与金额栏、scan1601-a4 事由栏）。合计（62mm）、领导审批、合计金额、金额
+// （大写）是宽栏位，不在其中。
+func narrowCells(id string) map[string]Rect {
+	switch id {
+	case template.PhotoA4:
+		lay := newPhotoLayout()
+		return map[string]Rect{
+			template.FieldSummary: lay.FeeHead,
+			template.FieldAmount:  lay.AmountHead,
+		}
+	case template.Scan1601A4:
+		lay := newScanLayout()
+		return map[string]Rect{template.FieldSummary: lay.ReasonLabel}
+	}
+	return nil
+}
+
+// TestNarrowCellLabelsShrinkToFit 两模板三个窄栏位印 8 字标签：内容完整（不含
+// 省略号）、包围盒不越出所在格、字号缩到 labelMinPt 以上；默认标签仍是 11pt。
+func TestNarrowCellLabelsShrinkToFit(t *testing.T) {
+	g := testGenerator(t)
+	for _, id := range templateIDs {
+		cells := narrowCells(id)
+		if len(cells) == 0 {
+			t.Fatalf("模板 %q 没有窄栏位", id)
+		}
+		labels := map[string]string{}
+		for field := range cells {
+			labels[field] = maxLabel
+		}
+		slip := fullSlip(id)
+		slip.Labels = labels
+		r := record(t, g, slip)
+		for field, cell := range cells {
+			tx := r.textIn(t, cell, maxLabel)
+			if strings.Contains(tx.Text, "…") {
+				t.Errorf("%s/%s：8 字标签被截断：%q", id, field, tx.Text)
+			}
+			if !inRect(tx.Box, cell, tol) {
+				t.Errorf("%s/%s：8 字标签越出所在格：%+v / %+v", id, field, tx.Box, cell)
+			}
+			if tx.Pt >= labelPt {
+				t.Errorf("%s/%s：8 字标签应缩小字号，实际 %.2fpt", id, field, tx.Pt)
+			}
+			if tx.Pt < labelMinPt-tol {
+				t.Errorf("%s/%s：字号 %.2fpt 低于下限 %.2fpt", id, field, tx.Pt, labelMinPt)
+			}
+		}
+	}
+}
+
+// TestNarrowCellLabelsDoNotAffectDefaults 默认标签与宽栏位的字号、位置不变：
+// 窄栏位的默认栏名仍是 labelPt；宽栏位（合计、领导审批、合计金额、金额（大写））
+// 的字号仍是 labelPt。
+func TestNarrowCellLabelsDoNotAffectDefaults(t *testing.T) {
+	g := testGenerator(t)
+	photo := newPhotoLayout()
+	scan := newScanLayout()
+	wide := []struct {
+		id   string
+		cell Rect
+		text string
+	}{
+		{template.PhotoA4, photo.Total, "合计"},
+		{template.PhotoA4, photo.Approval, "领导审批"},
+		{template.Scan1601A4, scan.Total, "合计金额"},
+		{template.Scan1601A4, scan.AmountLabel, "金额（大写）"},
+	}
+	for _, id := range templateIDs {
+		r := record(t, g, fullSlip(id))
+		for field, cell := range narrowCells(id) {
+			tx := r.textIn(t, cell, resolvedLabels(id, nil)[field])
+			if tx.Pt != labelPt {
+				t.Errorf("%s/%s：默认栏名字号 = %.2fpt，期望 %.2fpt", id, field, tx.Pt, labelPt)
+			}
+		}
+		for _, w := range wide {
+			if w.id != id {
+				continue
+			}
+			tx := r.textIn(t, w.cell, w.text)
+			if tx.Pt != labelPt {
+				t.Errorf("%s 宽栏位 %q 字号 = %.2fpt，期望 %.2fpt", id, w.text, tx.Pt, labelPt)
+			}
+		}
+	}
+}
+
+// TestOverlongCellLabelStillTruncates 超出 8 字上限的标签：缩到 labelMinPt 仍
+// 放不下时截断为省略号，包围盒不越出所在格——缩小字号不牺牲「不越格」。
+// 非法覆盖进不了绘制器（template.Label 回退默认标签），所以直接调 drawCellLabel。
+func TestOverlongCellLabelStillTruncates(t *testing.T) {
+	g := testGenerator(t)
+	const overlong = "这是一个特别特别长的费用名称标签"
+	for _, id := range templateIDs {
+		for field, cell := range narrowCells(id) {
+			c := canvas.New(PageW, PageH)
+			ctx := canvas.NewContext(c)
+			baseline := centerBaseline(g.pre(labelPt, canvas.FontRegular).FontFace, cell)
+			g.drawCellLabel(ctx, overlong, cell, baseline, 0.6)
+			r := &recorder{}
+			c.RenderTo(r)
+			if len(r.texts) != 1 {
+				t.Fatalf("%s/%s：应画出恰好一条标签，实际 %d 条：%q", id, field, len(r.texts), r.allTexts())
+			}
+			tx := r.texts[0]
+			if !strings.HasSuffix(tx.Text, "…") {
+				t.Errorf("%s/%s：超长标签应截断为省略号，实际 %q", id, field, tx.Text)
+			}
+			if !inRect(tx.Box, cell, tol) {
+				t.Errorf("%s/%s：截断后的标签越出所在格：%+v / %+v", id, field, tx.Box, cell)
+			}
+			if tx.Pt != labelMinPt {
+				t.Errorf("%s/%s：截断时应已缩到下限 %.2fpt，实际 %.2fpt", id, field, labelMinPt, tx.Pt)
+			}
+		}
+	}
+}
