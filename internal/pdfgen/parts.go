@@ -202,6 +202,21 @@ type dateSlot struct {
 // dateSlots 是日期的三个单位格，年份位数多所以格位最宽。
 var dateSlots = [...]dateSlot{{"年", 13.0}, {"月", 9.0}, {"日", 9.0}}
 
+// dateLabelColon 是日期标签后的全角冒号：冒号随标签同色（预印绿），两者
+// 一起裁剪，标签被截断时冒号不会孤零零留在纸上。
+const dateLabelColon = "："
+
+// dateLabelText 返回日期行的预印标签文字（标签 + 全角冒号）。
+func dateLabelText(label string) string { return label + dateLabelColon }
+
+// drawDateLabel 在日期行上印预印绿的「<标签>：」并返回它的排版宽度：标签过长
+// 时由 fitLine 从尾部回退并补省略号，且不越过 maxW（标签位宽度），日期空位
+// 不会被挤动。align 解释 x：Left 时 x 是标签左端，Right 时 x 是标签右端
+// （标签紧贴它右侧的日期空位）。
+func drawDateLabel(ctx *canvas.Context, face preprintedFace, label string, x, baseline, maxW float64, align canvas.TextAlign) float64 {
+	return drawPreText(ctx, face, fitLine(face.FontFace, dateLabelText(label), maxW, 0), x, baseline, 0, align)
+}
+
 // dateSlotsWidth 返回「年 月 日」整行的排版宽度（空位 + 单位字）。
 func dateSlotsWidth(face preprintedFace) float64 {
 	w := 0.0

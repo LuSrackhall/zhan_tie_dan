@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ledongthuc/pdf"
 	"github.com/tdewolff/canvas"
 
 	"github.com/LuSrackhall/zhan_tie_dan/internal/rmb"
@@ -934,6 +935,9 @@ func TestMissingValuesLeaveBlanks(t *testing.T) {
 
 // TestLabelOverrides 标签取自 Slip.Labels：覆盖优先，否则模板默认；覆盖后签字栏
 // 仍含姓名与签字线，栏名不越格；非法覆盖回退默认标签。
+// TestLabelOverrides 标签取自 Slip.Labels：覆盖优先，否则模板默认；覆盖后签字栏
+// 仍含姓名与签字线，栏名不越格；非法覆盖回退默认标签。两模板都覆盖到，日期
+// 标签与其它栏名走同一条解析路径。
 func TestLabelOverrides(t *testing.T) {
 	g := testGenerator(t)
 	lay := newPhotoLayout()
@@ -943,14 +947,15 @@ func TestLabelOverrides(t *testing.T) {
 		template.FieldWitness:     "审核人",
 		template.FieldAttachments: "附原始单据",
 		template.FieldSummary:     "事项",
+		template.FieldDate:        "填单日期",
 	}
 	r := record(t, g, slip)
-	for _, want := range []string{"负责人：", "审核人：", "附原始单据", "事项"} {
+	for _, want := range []string{"负责人：", "审核人：", "附原始单据", "事项", "填单日期："} {
 		if tx := r.mustText(t, want); tx.Ink != InkPreprinted {
 			t.Errorf("覆盖标签 %q 应为预印绿：%#v", want, tx.Ink)
 		}
 	}
-	for _, gone := range []string{"经办人：", "证明人：", "附单据", "费用名称"} {
+	for _, gone := range []string{"经办人：", "证明人：", "附单据", "费用名称", "日期："} {
 		if r.findText(gone) != nil {
 			t.Errorf("默认标签 %q 不应再出现", gone)
 		}
@@ -964,11 +969,16 @@ func TestLabelOverrides(t *testing.T) {
 	r.mustText(t, "王小明")
 	r.mustText(t, "李四")
 
+	// 日期标签：印在日期行、在表格上方、右端在日期空位左侧，不与单位字重叠；
+	// 覆盖后日期数字与单位字位置不变（空位不被标签挤动）。
+	assertDateLabel(t, r, lay.Form, lay.DateBaseline, "填单日期：")
+
 	// 非法覆盖（超长 / 空 / 含换行）回退默认标签，版式不被撑破。
 	slip.Labels = map[string]string{
 		template.FieldSummary: "这是一个特别特别长的费用名称标签",
 		template.FieldHandler: "   ",
 		template.FieldWitness: "证明\n人",
+		template.FieldDate:    "这是一个特别特别长的日期标签",
 	}
 	r = record(t, g, slip)
 	head := r.mustText(t, "费用名称")
@@ -977,6 +987,68 @@ func TestLabelOverrides(t *testing.T) {
 	}
 	r.mustText(t, "经办人：")
 	r.mustText(t, "证明人：")
+	r.mustText(t, "日期：")
+}
+
+// TestScanLabelOverrides 模板 B 的标签覆盖：栏名、签字标签、附件标签与日期标签
+// 都取自 Slip.Labels；日期标签印在日期行左端、在表格上方、右端在日期空位左侧。
+func TestScanLabelOverrides(t *testing.T) {
+	g := testGenerator(t)
+	lay := newScanLayout()
+	slip := fullSlip(template.Scan1601A4)
+	slip.Labels = map[string]string{
+		template.FieldHandler:     "负责人",
+		template.FieldAttachments: "附原始单据",
+		template.FieldSummary:     "事项",
+		template.FieldAmount:      "总金额",
+		template.FieldDate:        "填单日期",
+	}
+	r := record(t, g, slip)
+	for _, want := range []string{"负责人：", "附原始单据", "事项", "总金额", "填单日期："} {
+		if tx := r.mustText(t, want); tx.Ink != InkPreprinted {
+			t.Errorf("覆盖标签 %q 应为预印绿：%#v", want, tx.Ink)
+		}
+	}
+	for _, gone := range []string{"报销人：", "单据及附件共", "事由", "合计金额", "日期："} {
+		if r.findText(gone) != nil {
+			t.Errorf("默认标签 %q 不应再出现", gone)
+		}
+	}
+	if head := r.mustText(t, "事项"); !inRect(head.Box, lay.ReasonLabel, tol) {
+		t.Errorf("覆盖后的栏名越出标签格：%+v / %+v", head.Box, lay.ReasonLabel)
+	}
+	if sig := r.signatureLines(); len(sig) != 3 {
+		t.Fatalf("覆盖标签后应仍有三条签字线，实际 %d 条", len(sig))
+	}
+	r.mustText(t, "王小明")
+
+	assertDateLabel(t, r, lay.Form, lay.DateBaseline, "填单日期：")
+}
+
+// assertDateLabel 断言日期行的预印标签 text：墨色预印绿、基线与日期行一致、
+// 整段在表格上方且在表格左右缘之内、右端不越过「年」字左缘（不与日期空位重叠）。
+// 记录器把包围盒记成 (基线 - descent, 基线 + ascent)，所以用单位字「年」的
+// 上下缘反推日期行基线：它与标签同字号、同基线，标签基线应与之相等。
+func assertDateLabel(t *testing.T, r *recorder, form Rect, baseline float64, text string) {
+	t.Helper()
+	label := r.mustText(t, text)
+	if label.Ink != InkPreprinted {
+		t.Errorf("日期标签 %q 应为预印绿：%#v", text, label.Ink)
+	}
+	if !near(label.Box.Y0, r.mustText(t, "年").Box.Y0) || !near(label.Box.Y1, r.mustText(t, "年").Box.Y1) {
+		t.Errorf("日期标签 %q 应与日期单位字同一基线：label=%+v 年=%+v baseline=%.3f",
+			text, label.Box, r.mustText(t, "年").Box, baseline)
+	}
+	if label.Box.Y0 < form.Top() {
+		t.Errorf("日期标签 %q 应在表格上方：%+v / %+v", text, label.Box, form)
+	}
+	if label.Box.X0 < form.X-tol || label.Box.X1 > form.Right()+tol {
+		t.Errorf("日期标签 %q 越出表格左右缘：%+v / %+v", text, label.Box, form)
+	}
+	year := r.mustText(t, "年")
+	if label.Box.X1 > year.Box.X0+tol {
+		t.Errorf("日期标签 %q 不应压住日期空位：label=%+v 年=%+v", text, label.Box, year.Box)
+	}
 }
 
 // --- 摘要折行 ---
@@ -1175,4 +1247,132 @@ func parseFloat(t *testing.T, s string) float64 {
 		t.Fatalf("解析 %q: %v", s, err)
 	}
 	return v
+}
+
+// --- 端到端：真实 PDF 的文本层 ---
+
+// pdfTextLayer 返回 PDF 第一页文本层里的全部文字（按行拼接）。
+func pdfTextLayer(t *testing.T, raw []byte) string {
+	t.Helper()
+	r, err := pdf.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		t.Fatalf("读取 PDF: %v", err)
+	}
+	page := r.Page(1)
+	if page.V.IsNull() {
+		t.Fatal("PDF 没有第一页")
+	}
+	rows, err := page.GetTextByRow()
+	if err != nil {
+		t.Fatalf("提取文本层: %v", err)
+	}
+	var b strings.Builder
+	for _, row := range rows {
+		for _, tx := range row.Content {
+			b.WriteString(tx.S)
+		}
+	}
+	return b.String()
+}
+
+// TestDateLabelOverrideReachesPDFTextLayer 端到端：覆盖日期标签后，真实 PDF 的
+// 文本层出现新标签（两模板都是）；不覆盖时仍是默认「日期：」。这是「用户改完
+// 看到已覆盖、打印出来也变了」这条链路的最后一环——文本层能取出新标签，说明
+// 它确实被写进了 PDF 的字形与 ToUnicode 映射，而不只是画在记录器里。
+func TestDateLabelOverrideReachesPDFTextLayer(t *testing.T) {
+	g := testGenerator(t)
+	for _, id := range templateIDs {
+		slip := fullSlip(id)
+		slip.Labels = map[string]string{template.FieldDate: "填单日期"}
+		raw, err := g.RenderPDF(slip)
+		if err != nil {
+			t.Fatalf("%s：RenderPDF: %v", id, err)
+		}
+		text := pdfTextLayer(t, raw)
+		if !strings.Contains(text, "填单日期：") {
+			t.Errorf("%s：覆盖日期标签后 PDF 文本层没有「填单日期：」：%q", id, text)
+		}
+		// 默认标签不再作为独立文字出现（「填单日期：」里不含「日期：」子串以外的歧义，
+		// 这里按去掉覆盖标签后的剩余文本判断）。
+		if strings.Contains(strings.ReplaceAll(text, "填单日期：", ""), "日期：") {
+			t.Errorf("%s：覆盖后默认「日期：」不应再出现：%q", id, text)
+		}
+
+		// 回归：不覆盖时纸面仍是默认「日期：」，且日期数字照常印出。
+		plain, err := g.RenderPDF(fullSlip(id))
+		if err != nil {
+			t.Fatalf("%s：RenderPDF（默认标签）: %v", id, err)
+		}
+		plainText := pdfTextLayer(t, plain)
+		if !strings.Contains(plainText, "日期：") {
+			t.Errorf("%s：未覆盖时 PDF 文本层应含默认「日期：」：%q", id, plainText)
+		}
+		for _, want := range []string{"2026", "12", "6"} {
+			if !strings.Contains(plainText, want) {
+				t.Errorf("%s：未覆盖时 PDF 文本层应含日期数字 %q：%q", id, want, plainText)
+			}
+		}
+	}
+}
+
+// TestDefaultDateRowUnchanged 无日期、无标签覆盖（默认「日期」）时的回归：两模板
+// 的日期空位（「年 月 日」单位字及其位置）与改动前完全一致，photo-a4 仍右对齐于
+// 表格右缘、scan1601-a4 仍是左端标签 + 空位；默认单据不含任何动态日期数字。
+// photo-a4 新增的「日期：」标签位是本次有意引入的差异（默认标签即「日期：」），
+// 它印在空位左侧，不挤动空位。
+func TestDefaultDateRowUnchanged(t *testing.T) {
+	g := testGenerator(t)
+
+	photo := record(t, g, emptySlip(template.PhotoA4))
+	layA := newPhotoLayout()
+	day := photo.mustText(t, "日")
+	if !near(day.Box.X1, layA.Form.Right()) {
+		t.Errorf("photo-a4：默认日期行应右对齐于表格右缘：日=%+v form.Right=%.3f", day.Box, layA.Form.Right())
+	}
+	for _, unit := range []string{"年", "月", "日"} {
+		tx := photo.mustText(t, unit)
+		if tx.Box.Y0 < layA.Form.Top() || tx.Box.X0 < layA.Fee.X {
+			t.Errorf("photo-a4：日期单位 %q 应在表格右上角外侧：%+v", unit, tx.Box)
+		}
+	}
+	// 默认标签印在空位左侧、预印绿，不压住「年」。
+	assertDateLabel(t, photo, layA.Form, layA.DateBaseline, "日期：")
+
+	scan := record(t, g, emptySlip(template.Scan1601A4))
+	layB := newScanLayout()
+	label := scan.mustText(t, "日期：")
+	if !near(label.Box.X0, layB.Form.X) {
+		t.Errorf("scan1601-a4：默认日期标签应左对齐于表格左缘：label=%+v form.X=%.3f", label.Box, layB.Form.X)
+	}
+	assertDateLabel(t, scan, layB.Form, layB.DateBaseline, "日期：")
+	for _, id := range templateIDs {
+		for _, tx := range record(t, g, emptySlip(id)).typedTexts() {
+			if tx.Text == "2026" || tx.Text == "12" || tx.Text == "6" {
+				t.Errorf("%s：无日期单据不应印出日期数字 %q", id, tx.Text)
+			}
+		}
+	}
+}
+
+// TestDateLabelMissingGlyphsAreReported 缺字日志对 date 标签有效：标签覆盖值参与
+// MissingGlyphs 探测，字体不覆盖的生僻字会被报出（渲染只记日志、不中断）。
+func TestDateLabelMissingGlyphsAreReported(t *testing.T) {
+	g := testGenerator(t)
+	slip := fullSlip(template.PhotoA4)
+
+	slip.Labels = map[string]string{template.FieldDate: "填单日期"}
+	if missing := g.MissingGlyphs(slip); len(missing) != 0 {
+		t.Errorf("常用标签「填单日期」不应缺字：%q", string(missing))
+	}
+
+	// CJK 扩展 B 的生僻字：系统字体普遍不覆盖，用来确认标签值确实进了探测串。
+	const rare = '\U00020000'
+	slip.Labels = map[string]string{template.FieldDate: "日期" + string(rare)}
+	missing := g.MissingGlyphs(slip)
+	for _, r := range missing {
+		if r == rare {
+			return
+		}
+	}
+	t.Errorf("date 标签里的生僻字 %q 应被缺字探测报出，实际缺字 = %q", string(rare), string(missing))
 }

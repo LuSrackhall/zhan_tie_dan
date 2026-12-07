@@ -29,6 +29,12 @@ const (
 	photoDateGap       = 5.5 // 日期基线在表格上边线之上多少
 	photoHintLS        = 2.0
 
+	// photoDateLabelMaxW 是日期标签位的宽度（mm）：标签（含冒号）超出时截断为
+	// 省略号。labelPt 的全角字宽实测 3.88mm，最长合法覆盖（template.MaxLabelRunes
+	// = 8 个字 + 全角冒号）宽 34.93mm，标签位取 36mm 留有余量——合法标签不会被截断。
+	// 标签右对齐印在日期空位左侧，左缘最远到表格右缘内 79.6mm 处，不碰居中标题。
+	photoDateLabelMaxW = 36.0
+
 	photoSignGapY = 9.0  // 签字区基线在表格下边线之下多少
 	photoSigW     = 84.0 // 每个签字栏的宽度
 	photoSigGapX  = 10.0
@@ -99,7 +105,7 @@ func drawPhotoA4(g *Generator, slip Slip) *canvas.Canvas {
 	labels := resolvedLabels(template.PhotoA4, slip.Labels)
 
 	photoFrame(ctx, lay)
-	g.photoHeader(ctx, lay, slip)
+	g.photoHeader(ctx, lay, labels, slip)
 	g.photoPasteHint(ctx, lay)
 	g.photoSide(ctx, lay, labels, slip)
 	g.photoUpper(ctx, lay, slip)
@@ -121,11 +127,17 @@ func photoFrame(ctx *canvas.Context, lay photoLayout) {
 	preRule(ctx, StrokeLight, lay.Amount.X, lay.Fee.Y, lay.Amount.X, lay.Form.Top())
 }
 
-// photoHeader 画居中标题与右上角日期（绿色单位字 + 黑色数字）。
-func (g *Generator) photoHeader(ctx *canvas.Context, lay photoLayout, slip Slip) {
+// photoHeader 画居中标题与右上角日期行（绿色「<日期标签>：」+ 绿色单位字 +
+// 黑色数字）。日期标签取 labels（覆盖优先，否则模板默认），与其它栏名同一条
+// 解析路径；标签过长时截断为省略号且不越出标签位。
+func (g *Generator) photoHeader(ctx *canvas.Context, lay photoLayout, labels map[string]string, slip Slip) {
 	g.drawTitle(ctx, "原始凭证粘贴单", PageW/2, photoTitleBaseline, photoTitlePt, photoTitleLS)
-	x := lay.Form.Right() - dateSlotsWidth(g.pre(labelPt, canvas.FontRegular))
-	g.drawDateSlots(ctx, x, lay.DateBaseline, slip.Date)
+	label := g.pre(labelPt, canvas.FontRegular)
+	// 日期空位的位置与改动前一致（右对齐于表格右缘）；标签右对齐印在空位左侧，
+	// 两者间距与 scan 版同为 sigGap。
+	slotsX := lay.Form.Right() - dateSlotsWidth(label)
+	drawDateLabel(ctx, label, labels[template.FieldDate], slotsX-sigGap, lay.DateBaseline, photoDateLabelMaxW, canvas.Right)
+	g.drawDateSlots(ctx, slotsX, lay.DateBaseline, slip.Date)
 }
 
 // photoPasteHint 画粘贴区中央的预印提示。
