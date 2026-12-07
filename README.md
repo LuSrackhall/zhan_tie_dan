@@ -50,7 +50,11 @@ Line Tools（macOS）、wails3 CLI（与 go.mod 中 wails 版本一致，当前 
 - 界面使用 [Vue](https://vuejs.org/)（npm 包 `vue` 3.5.46，MIT）。
 - 随二进制分发的全部第三方组件（前端与 Go 依赖）的许可汇总见仓库根目录的
   [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md)；升级依赖后按该文件
-  顶部的「生成方式」重新生成。
+  顶部的「生成方式」重新生成。发布物不含 LGPL 组件：`canvas/text` 需要的
+  `textprocessing/fribidi` 由仓库内的自写替身
+  [`third_party/textprocessing-standin`](third_party/textprocessing-standin)
+  提供（基于 `golang.org/x/text/unicode/bidi`，BSD-3-Clause），上游 LGPL-2.1
+  的 textprocessing 不再链接进二进制。
 
 ## 文档
 

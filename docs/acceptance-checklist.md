@@ -165,7 +165,13 @@
 
 > 目的：发布产品里自带「一眼能看的验证报告」与「面向用户的使用教程」，
 > 开发（macOS/WebKit）、测试（CI 三端）、发布（Release 资产）保持一致
-> （ztd-b1zo 起）。CI 的 acceptance 矩阵每端产出 5 个文件；发版时 release job
+> （ztd-b1zo 起）。
+>
+> 第三方许可相关：许可汇总随两个平台包分发（见 I-1），其正文由
+> `python3 -I scripts/verify-third-party-licenses.py` 核验（退出码 0）；
+> 发布物不含 LGPL 组件——`textprocessing/fribidi` 由仓库内的自写替身
+> `third_party/textprocessing-standin` 提供，上游 LGPL-2.1 的
+> textprocessing 不再链接进二进制（见 THIRD_PARTY_LICENSES.md 第 3.4、8 节）。CI 的 acceptance 矩阵每端产出 5 个文件；发版时 release job
 > 从 main 同 commit 的 CI run 取回三端工件，打包成 3 个验收包与 1 个教程包
 > 随 Release 发布（资产共 6 个）。
 

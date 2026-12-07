@@ -3,10 +3,12 @@ module github.com/LuSrackhall/zhan_tie_dan
 go 1.26.1
 
 require (
+	github.com/benoitkugler/textprocessing v0.0.6
 	github.com/ledongthuc/pdf v0.0.0-20261125152515-e8918f005efa
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
 	github.com/tdewolff/canvas v0.0.0-20261118111642-891200a8cf2b
 	github.com/wailsapp/wails/v3 v3.0.0
+	golang.org/x/text v0.42.0
 	modernc.org/sqlite v1.64.0
 )
 
@@ -19,8 +21,6 @@ require (
 	github.com/ByteArena/poly2tri-go v0.0.0-20170716161910-d102ad91854f // indirect
 	github.com/adrg/xdg v0.5.3 // indirect
 	github.com/andybalholm/brotli v1.2.2 // indirect
-	github.com/benoitkugler/textlayout v0.3.2 // indirect
-	github.com/benoitkugler/textprocessing v0.0.6 // indirect
 	github.com/coder/websocket v1.8.14 // indirect
 	github.com/dustin/go-humanize v1.1.0 // indirect
 	github.com/go-fonts/latin-modern v0.3.3 // indirect
@@ -42,7 +42,6 @@ require (
 	golang.org/x/image v0.45.0 // indirect
 	golang.org/x/net v0.60.0 // indirect
 	golang.org/x/sys v0.49.0 // indirect
-	golang.org/x/text v0.42.0 // indirect
 	modernc.org/knuth v0.6.0 // indirect
 	modernc.org/libc v1.80.1 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
@@ -50,3 +49,5 @@ require (
 	modernc.org/token v1.1.0 // indirect
 	star-tex.org/x/tex v0.7.1 // indirect
 )
+
+replace github.com/benoitkugler/textprocessing => ./third_party/textprocessing-standin
