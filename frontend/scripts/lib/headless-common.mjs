@@ -577,8 +577,9 @@ export async function assertSummaryWhitespaceRule({ baseUrl, page, fillDesktop, 
  * - 两个接口下发的 summary_min_runes / summary_max_runes 相同，且与建单校验一致：
  *   上限个数的摘要服务端返回 201，多一个字返回 400 field_too_long；
  * - 桌面新建页与手机页的计数都显示「n/上限」（上限取自接口，不是写死的 100/120）；
- * - 桌面端 121 个字被拦截并提示「最多 120 字」；手机端输入框 maxlength 等于上限并截住
- *   第 121 个字，绕过 maxlength 的值同样被禁用提交；
+ * - 桌面端 121 个字被拦截并提示「最多 120 字」；手机端不再靠输入框 maxlength 提前截断
+ *   （它按 UTF-16 码元计，120 个 emoji 会被截成 60 个码点），而是按码点计数：上限个
+ *   emoji 计数显示「上限/上限」且可提交，再多一个 emoji 计数显示「上限+1/上限」并禁用提交；
  * - 恰好 120 个字时两端都提示已达上限，且可提交。
  *
  * 修复前桌面端写死 100、手机端写死 120、服务端不设上限：101–120 字的摘要手机能
@@ -671,47 +672,47 @@ export async function assertSummaryMaxLengthRule({ baseUrl, page, fillDesktop, m
   await page.locator(".slip-form .field-tip", { hasText: `已达 ${max} 字上限` }).waitFor({ state: "visible", timeout: 5000 });
   detail.push(`桌面「${max}/${max}」提示已达上限且可提交`);
 
-  // 手机：计数同样读接口值；输入框 maxlength 等于上限并截住继续输入；绕过 maxlength
-  // 的超限值（脚本赋值）被禁用提交并提示；恰好上限时提示已达上限。
+  // 手机：计数同样读接口值；输入框不再有 maxlength，上限按码点（rune）计：上限个 emoji
+  // 走真实键盘输入路径也不会被提前截断，计数如实显示并可提交；再多一个 emoji 则计数
+  // 超限、禁用提交并提示。emoji 是 2 个 UTF-16 码元、1 个码点，只有按码点计才对得上。
   await mobilePage.locator(".slip-form").waitFor({ state: "visible", timeout: 20000 });
   const mobileSummary = mobilePage.locator(MOBILE_FIELD_IDS.summary);
   const mobileLimit = mobilePage.locator(".summary-limit");
   await mobileLimit.waitFor({ state: "visible", timeout: 5000 });
   const mobileSubmit = mobilePage.getByRole("button", { name: "提交并生成 PDF" });
 
-  const maxlength = await mobileSummary.getAttribute("maxlength");
-  if (maxlength !== String(max)) {
-    throw new Error(`手机摘要输入框的 maxlength 应为接口下发的 ${max}，实际 ${maxlength}`);
+  if ((await mobileSummary.getAttribute("maxlength")) !== null) {
+    throw new Error("手机摘要输入框不应再有 maxlength 属性（它按 UTF-16 码元计，会提前截断 emoji）");
   }
-  await mobileSummary.fill(atMax);
-  await mobileSummary.pressSequentially("摘");
+  await mobileSummary.pressSequentially("😀".repeat(max));
   const typedValue = await mobileSummary.inputValue();
   if ([...typedValue].length !== max) {
-    throw new Error(`手机摘要输入框应把第 ${max + 1} 个字截住，实际保留了 ${[...typedValue].length} 个字`);
+    throw new Error(`手机摘要输入框应保留全部 ${max} 个 emoji，实际只剩 ${[...typedValue].length} 个码点`);
   }
   const mobileAtText = (await mobileLimit.innerText()).replace(/\s+/g, " ").trim();
   if (mobileAtText !== `${max}/${max}`) {
-    throw new Error(`手机摘要 ${max} 个字的计数应为「${max}/${max}」，实际「${mobileAtText}」`);
+    throw new Error(`手机摘要 ${max} 个 emoji 的计数应为「${max}/${max}」，实际「${mobileAtText}」`);
   }
   if (await mobileSubmit.isDisabled()) {
-    throw new Error(`手机摘要恰好 ${max} 个字，「提交并生成 PDF」不应被禁用`);
+    throw new Error(`手机摘要恰好 ${max} 个 emoji，「提交并生成 PDF」不应被禁用`);
   }
   await mobilePage.locator(".field-tip", { hasText: `已达 ${max} 字上限` }).waitFor({ state: "visible", timeout: 5000 });
 
-  // 绕过 maxlength 的超限值（脚本直接赋值并派发 input 事件）：计数如实显示、禁用提交并提示。
-  await mobileSummary.evaluate((el, value) => {
-    el.value = value;
-    el.dispatchEvent(new Event("input", { bubbles: true }));
-  }, overMax);
+  // 再多一个 emoji：计数如实显示上限 + 1，禁用提交并提示「最多 max 个字」。
+  await mobileSummary.pressSequentially("😀");
+  const overValue = await mobileSummary.inputValue();
+  if ([...overValue].length !== max + 1) {
+    throw new Error(`再输入一个 emoji 后应保留 ${max + 1} 个码点，实际 ${[...overValue].length} 个`);
+  }
   const mobileOverText = (await mobileLimit.innerText()).replace(/\s+/g, " ").trim();
   if (mobileOverText !== `${max + 1}/${max}`) {
-    throw new Error(`手机摘要 ${max + 1} 个字的计数应为「${max + 1}/${max}」，实际「${mobileOverText}」`);
+    throw new Error(`手机摘要 ${max + 1} 个 emoji 的计数应为「${max + 1}/${max}」，实际「${mobileOverText}」`);
   }
   if (!(await mobileSubmit.isDisabled())) {
-    throw new Error(`手机摘要 ${max + 1} 个字超出上限，「提交并生成 PDF」应被禁用`);
+    throw new Error(`手机摘要 ${max + 1} 个 emoji 超出上限，「提交并生成 PDF」应被禁用`);
   }
   await mobilePage.locator(".field-tip.is-error", { hasText: `最多 ${max} 个字` }).waitFor({ state: "visible", timeout: 5000 });
-  detail.push(`手机 maxlength=${max} 截住第 ${max + 1} 个字、「${max}/${max}」提示已达上限、绕过时「${max + 1}/${max}」禁用`);
+  detail.push(`手机 ${max} 个 emoji 不被截断、「${max}/${max}」提示已达上限且可提交、再多一个「${max + 1}/${max}」禁用并提示「最多 ${max} 个字」`);
   return detail.join("；");
 }
 

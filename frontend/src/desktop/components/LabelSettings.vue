@@ -101,7 +101,6 @@ function restore(field: FieldDef): void {
           <input
             v-model="draft[field.key]"
             type="text"
-            :maxlength="LABEL_MAX_RUNES"
             :aria-label="`${field.key} 的标签`"
             :disabled="busy"
           />

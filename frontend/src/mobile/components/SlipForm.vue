@@ -116,7 +116,7 @@ const summaryLength = computed(() =>
 );
 /** 摘要不足下限个有效字符时禁用提交（服务端同样拒绝）。 */
 const summaryShort = computed(() => summaryEffective.value < summaryMin.value);
-/** 摘要超出上限：输入框 maxlength 会截住继续输入，绕过它（如脚本赋值）的值提交时拦截。 */
+/** 摘要超出上限：输入框不再用 maxlength 截断（它按 UTF-16 码元计，emoji 会被提前截掉一半），超限由计数、提示与提交禁用按码点拦截。 */
 const summaryOver = computed(() => summaryLength.value > summaryMax.value);
 const summaryCounterText = computed(() =>
   summaryShort.value
@@ -296,7 +296,6 @@ function onSubmit(): void {
           v-if="f.kind === 'summary'"
           :id="fieldId(f)"
           v-model="values[f.key]"
-          :maxlength="summaryMax"
           rows="3"
           placeholder="例如：购买打印纸、硒鼓等办公用品"
           :aria-invalid="hint(f).tone === 'error'"
@@ -359,7 +358,6 @@ function onSubmit(): void {
           :id="fieldId(f)"
           v-model="values[f.key]"
           type="text"
-          :maxlength="nameMax"
           placeholder="姓名"
           :autocomplete="f.key === 'handler' ? 'name' : 'off'"
           :enterkeyhint="f.key === 'handler' ? 'next' : 'done'"
