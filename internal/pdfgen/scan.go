@@ -31,6 +31,11 @@ const (
 	scanDateGap       = 6.5 // 日期行基线在表格上边线之上多少
 	scanSignGapY      = 9.0 // 签字区基线在表格下边线之下多少
 	scanSigCount      = 3   // 签字栏个数：报销人、复核、批准
+
+	// scanDateLabelMaxW 是日期标签位的宽度（mm）：标签（含冒号）超出时截断为
+	// 省略号。labelPt 的全角字宽实测 3.88mm，最长合法覆盖（template.MaxLabelRunes
+	// = 8 个字 + 全角冒号）宽 34.93mm，标签位取 36mm 留有余量——合法标签不会被截断。
+	scanDateLabelMaxW = 36.0
 )
 
 // scanLayout 是模板 B 的全部版式几何（mm）。
@@ -119,14 +124,15 @@ func scanFrame(ctx *canvas.Context, lay scanLayout) {
 	}
 }
 
-// scanHeader 画居中标题、英文副标题，以及日期行（左「日期： 年 月 日」、
-// 右「单据及附件共 N 页」）。
+// scanHeader 画居中标题、英文副标题，以及日期行（左「<日期标签>： 年 月 日」、
+// 右「单据及附件共 N 页」）。日期标签取 labels（覆盖优先，否则模板默认），
+// 与其它栏名同一条解析路径；标签过长时截断为省略号且不越出标签位。
 func (g *Generator) scanHeader(ctx *canvas.Context, lay scanLayout, labels map[string]string, slip Slip) {
 	g.drawTitle(ctx, "原始凭证粘贴单", PageW/2, scanTitleBaseline, scanTitlePt, scanTitleLS)
 	drawPreText(ctx, g.preLatin(scanSubPt), "PASTE THE ORIGINAL RECEIPT", PageW/2, scanSubBaseline, scanSubLS, canvas.Center)
 
 	label := g.pre(labelPt, canvas.FontRegular)
-	x := lay.Form.X + drawPreText(ctx, label, "日期：", lay.Form.X, lay.DateBaseline, 0, canvas.Left) + sigGap
+	x := lay.Form.X + drawDateLabel(ctx, label, labels[template.FieldDate], lay.Form.X, lay.DateBaseline, scanDateLabelMaxW, canvas.Left) + sigGap
 	g.drawDateSlots(ctx, x, lay.DateBaseline, slip.Date)
 	g.drawAttachmentCount(ctx, lay.Form.Right(), lay.DateBaseline, labels[template.FieldAttachments], attachmentUnit(template.Scan1601A4), slip.Attachments)
 }

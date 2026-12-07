@@ -119,6 +119,7 @@ func (s *Server) newSlipJSON(sl slip.Slip) slipJSON {
 // createSlipRequest 是 POST /api/slips 的请求体（桌面与手机共用）。
 // TemplateID 可选：手机端携带也会被忽略；桌面端省略时用当前模板。
 // SlipDate 可省略（取服务器当天）。
+// Extra 里该模板未声明的 key 会被丢弃（见 slip.Draft.Normalize），不落库。
 type createSlipRequest struct {
 	Summary     string            `json:"summary"`
 	Handler     string            `json:"handler"`

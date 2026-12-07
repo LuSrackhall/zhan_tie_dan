@@ -2,6 +2,7 @@ package slip
 
 import (
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -27,10 +28,58 @@ func validDraft() Draft {
 }
 
 // withTemplate 把草稿切到指定模板；photo-a4 的专有字段 witness 在其他模板下
-// 是未知 key，不影响校验。
+// 是未知 key，Normalize 时被丢弃（见 TestNormalizeDropsUndeclaredExtraKeys）。
 func withTemplate(d Draft, id string) Draft {
 	d.TemplateID = id
 	return d
+}
+
+// TestNormalizeDropsUndeclaredExtraKeys 锁定建单路径的专有字段过滤：只保留
+// 草稿绑定模板声明的字段；别的模板的专有字段与未知 key 一律丢弃，空值条目
+// 照旧丢弃。模板未知时原样保留（交由 Validate 报错）。
+func TestNormalizeDropsUndeclaredExtraKeys(t *testing.T) {
+	cases := []struct {
+		name       string
+		templateID string
+		extra      map[string]string
+		want       map[string]string
+	}{
+		{
+			name:       "photo-a4 保留 witness",
+			templateID: template.PhotoA4,
+			extra:      map[string]string{template.FieldWitness: " 李四 "},
+			want:       map[string]string{template.FieldWitness: "李四"},
+		},
+		{
+			name:       "photo-a4 丢弃未知 key",
+			templateID: template.PhotoA4,
+			extra:      map[string]string{template.FieldWitness: "李四", "future_field": "x"},
+			want:       map[string]string{template.FieldWitness: "李四"},
+		},
+		{
+			name:       "scan1601-a4 丢弃 witness",
+			templateID: template.Scan1601A4,
+			extra:      map[string]string{template.FieldWitness: "李四"},
+			want:       nil,
+		},
+		{
+			name:       "未知模板原样保留",
+			templateID: "green-a4",
+			extra:      map[string]string{template.FieldWitness: "李四", "future_field": "x"},
+			want:       map[string]string{template.FieldWitness: "李四", "future_field": "x"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			d := validDraft()
+			d.TemplateID = tc.templateID
+			d.Extra = tc.extra
+			n := d.Normalize()
+			if !reflect.DeepEqual(n.Extra, tc.want) {
+				t.Fatalf("Normalize().Extra = %v，期望 %v", n.Extra, tc.want)
+			}
+		})
+	}
 }
 
 func TestDraftNormalizeAndValidate(t *testing.T) {
@@ -140,11 +189,11 @@ func TestDraftValidateAcceptsBoundaries(t *testing.T) {
 			d.TemplateID = template.Scan1601A4
 			d.Extra = nil
 		}},
-		{"scan1601-a4 携带未知 witness", func(d *Draft) {
+		{"scan1601-a4 携带 witness（建单时丢弃）", func(d *Draft) {
 			d.TemplateID = template.Scan1601A4
 			d.Extra = map[string]string{template.FieldWitness: "李四"}
 		}},
-		{"未知专有 key 忽略", func(d *Draft) {
+		{"未知专有 key（建单时丢弃）", func(d *Draft) {
 			d.Extra = map[string]string{template.FieldWitness: "李四", "future_field": "x"}
 		}},
 	}
@@ -152,11 +201,27 @@ func TestDraftValidateAcceptsBoundaries(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			d := validDraft()
 			tc.mutate(&d)
-			if err := d.Normalize().Validate(); err != nil {
+			n := d.Normalize()
+			if err := n.Validate(); err != nil {
 				t.Fatalf("Validate() = %v，期望通过", err)
+			}
+			for key := range n.Extra {
+				if _, ok := template.Field(mustTemplate(t, n.TemplateID), key); !ok {
+					t.Fatalf("Normalize() 保留了模板 %s 未声明的 key %q：%v", n.TemplateID, key, n.Extra)
+				}
 			}
 		})
 	}
+}
+
+// mustTemplate 按 ID 取模板，测试里用于核对字段声明。
+func mustTemplate(t *testing.T, id string) template.Template {
+	t.Helper()
+	tmpl, ok := template.Get(id)
+	if !ok {
+		t.Fatalf("template.Get(%q) 不存在", id)
+	}
+	return tmpl
 }
 
 // TestSummaryMinLength 覆盖摘要最短长度：空白、全角空格与换行不计入有效

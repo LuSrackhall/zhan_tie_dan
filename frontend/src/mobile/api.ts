@@ -100,7 +100,8 @@ async function toApiError(resp: Response, fallback: string): Promise<SlipApiErro
 
 /**
  * 读取桌面设定的当前模板及其字段定义（含标签覆盖），手机端据此渲染表单。
- * 不缓存：桌面切换模板或改标签后，刷新手机页即跟随。
+ * 不缓存：桌面切换模板或改标签后，刷新手机页、「再填一张」或提交失败时
+ * 重新读取都会跟随。
  */
 export async function fetchCurrentTemplate(): Promise<CurrentTemplate> {
   let resp: Response;
@@ -153,4 +154,48 @@ export async function createSlip(input: CreateSlipInput): Promise<SlipRecord> {
 /** PDF 下载地址（服务端带 Content-Disposition: attachment）。 */
 export function slipPdfDownloadUrl(slip: SlipRecord): string {
   return `${slip.pdf_url}?download=1`;
+}
+
+/**
+ * 建单失败且错误码属于这组时，原因多半是「桌面切了模板而手机页还是旧的」：
+ * 服务端按新模板要求一个表单上没有的专有字段（field_required），或直接指出
+ * 模板/字段对不上。手机页据此重载模板，而不是把用户无从修正的错误丢给用户。
+ */
+const TEMPLATE_CHANGED_CODES: ReadonlySet<string> = new Set([
+  "field_required",
+  "invalid_template",
+  "unknown_field",
+]);
+
+/** 错误是否指向「当前模板已变更」。网络错误等一律为 false。 */
+export function isTemplateChangedError(err: unknown): boolean {
+  return err instanceof SlipApiError && TEMPLATE_CHANGED_CODES.has(err.code);
+}
+
+/**
+ * 两份模板定义是否等价（同一模板、同一字段清单与标签）。用于判断重载到的
+ * 模板是否真的变了：没变就不该重建表单、更不该说「模板已变更」。
+ */
+export function sameTemplate(
+  a: CurrentTemplate | null,
+  b: CurrentTemplate | null,
+): boolean {
+  if (a === null || b === null) {
+    return a === b;
+  }
+  if (a.template_id !== b.template_id || a.fields.length !== b.fields.length) {
+    return false;
+  }
+  return a.fields.every((f, i) => {
+    const other = b.fields[i];
+    return (
+      other !== undefined &&
+      f.key === other.key &&
+      f.kind === other.kind &&
+      f.label === other.label &&
+      f.required === other.required &&
+      f.core === other.core &&
+      (f.unit ?? "") === (other.unit ?? "")
+    );
+  });
 }

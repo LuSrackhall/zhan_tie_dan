@@ -262,6 +262,18 @@ body {
   line-height: 1.5;
 }
 
+/* 模板变更提示：与错误同形但用墨绿，表示「已自动处理」而非「出错」。 */
+.form-notice {
+  margin: 0 0 12px;
+  padding: 12px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-control);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
 /* 主操作吸底：长表单不必滚到底才能提交 */
 
 .form-actions {

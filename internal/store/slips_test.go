@@ -256,15 +256,15 @@ func TestCreateSlipDefaults(t *testing.T) {
 	}
 }
 
-// TestExtraJSONRoundTrip 覆盖 extra 列的 JSON 往返：未知 key 原样保留
-// （向前兼容），空 map 存为 "{}" 并读回空 map（永不为 nil），专有字段值
-// 保持原样不做修剪以外的加工。
+// TestExtraJSONRoundTrip 覆盖 extra 列的 JSON 往返：建单路径丢弃模板未声明的
+// key（不落库），读路径原样保留库里已有的未知 key（向前兼容），空 map 存为
+// "{}" 并读回空 map（永不为 nil），专有字段值保持原样不做修剪以外的加工。
 func TestExtraJSONRoundTrip(t *testing.T) {
 	s := newTestStore(t)
 	setClock(s, testClock)
 	ctx := context.Background()
 
-	// 未知 key：写进去什么，读出来还是什么。
+	// 建单路径：模板未声明的 key 被丢弃，库里只剩 witness。
 	withUnknown := mustDraft(t, "往返测试第一张")
 	withUnknown.Extra = map[string]string{
 		template.FieldWitness: "李四",
@@ -275,21 +275,43 @@ func TestExtraJSONRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateSlip(未知 key): %v", err)
 	}
+	wantCreated := map[string]string{template.FieldWitness: "李四"}
+	if !reflect.DeepEqual(created.Extra, wantCreated) {
+		t.Fatalf("CreateSlip 返回的 Extra = %v，期望只保留已声明的 %v", created.Extra, wantCreated)
+	}
 	got, err := s.GetSlip(ctx, created.ID)
 	if err != nil {
 		t.Fatalf("GetSlip(未知 key): %v", err)
 	}
-	if !reflect.DeepEqual(got.Extra, withUnknown.Extra) {
-		t.Fatalf("extra 往返不一致：%v vs %v", got.Extra, withUnknown.Extra)
+	if !reflect.DeepEqual(got.Extra, wantCreated) {
+		t.Fatalf("extra 往返不一致：%v vs %v", got.Extra, wantCreated)
 	}
 
-	// 原始列文本确实是 JSON 对象，且未知 key 在库里。
+	// 原始列文本确实是 JSON 对象，且不含未声明的 key。
 	var raw string
 	if err := s.db.QueryRow(`SELECT extra FROM slips WHERE id = ?`, created.ID).Scan(&raw); err != nil {
 		t.Fatalf("读取 extra 列: %v", err)
 	}
-	if !strings.Contains(raw, `"future_field"`) {
-		t.Fatalf("extra 列缺少未知 key：%s", raw)
+	if strings.Contains(raw, `"future_field"`) || strings.Contains(raw, `"nested"`) {
+		t.Fatalf("extra 列不应含未声明的 key：%s", raw)
+	}
+
+	// 读路径：库里已有的未知 key（如旧版本写入）原样读出，不被过滤。
+	stored := `{"witness":"李四","future_field":"未来字段的值","nested":"{\"a\":[1,2]}"}`
+	if _, err := s.db.Exec(`UPDATE slips SET extra = ? WHERE id = ?`, stored, created.ID); err != nil {
+		t.Fatalf("写入含未知 key 的 extra: %v", err)
+	}
+	wantStored := map[string]string{
+		template.FieldWitness: "李四",
+		"future_field":        "未来字段的值",
+		"nested":              `{"a":[1,2]}`,
+	}
+	got, err = s.GetSlip(ctx, created.ID)
+	if err != nil {
+		t.Fatalf("GetSlip(库内未知 key): %v", err)
+	}
+	if !reflect.DeepEqual(got.Extra, wantStored) {
+		t.Fatalf("读路径应保留库内未知 key：%v vs %v", got.Extra, wantStored)
 	}
 
 	// 空 extra（scan1601-a4 没有专有字段）：列文本 "{}"，读回非 nil 空 map。
@@ -314,17 +336,65 @@ func TestExtraJSONRoundTrip(t *testing.T) {
 		t.Fatalf("空 extra 回读 = %v，期望非 nil 空 map", gotEmpty.Extra)
 	}
 
-	// 列表接口同样带回模板与专有字段。
+	// 列表接口同样带回模板与专有字段（含读路径保留的未知 key）。
 	listed, err := s.ListSlips(ctx, "")
 	if err != nil || len(listed) != 2 {
 		t.Fatalf("ListSlips = %v, %v", listed, err)
 	}
 	byID := map[string]slip.Slip{listed[0].ID: listed[0], listed[1].ID: listed[1]}
-	if !reflect.DeepEqual(byID[created.ID].Extra, withUnknown.Extra) {
+	if !reflect.DeepEqual(byID[created.ID].Extra, wantStored) {
 		t.Fatalf("列表 extra 不一致：%v", byID[created.ID].Extra)
 	}
 	if byID[createdEmpty.ID].TemplateID != template.Scan1601A4 {
 		t.Fatalf("列表 TemplateID = %q，期望 %q", byID[createdEmpty.ID].TemplateID, template.Scan1601A4)
+	}
+}
+
+// TestCreateSlipDropsExtraNotDeclaredByTemplate 建单只落库该模板声明的专有
+// 字段：手机页按旧模板提交（桌面已切到 scan1601-a4）时，多余的 witness
+// 不写入 extra；photo-a4 下的未知 key 同样被丢弃。
+func TestCreateSlipDropsExtraNotDeclaredByTemplate(t *testing.T) {
+	s := newTestStore(t)
+	setClock(s, testClock)
+	ctx := context.Background()
+
+	scan := mustDraft(t, "切模板后提交的第一张")
+	scan.TemplateID = template.Scan1601A4
+	scan.Extra = map[string]string{template.FieldWitness: "李四", "future_field": "x"}
+	createdScan, err := s.CreateSlip(ctx, scan)
+	if err != nil {
+		t.Fatalf("CreateSlip(scan1601-a4): %v", err)
+	}
+	if len(createdScan.Extra) != 0 {
+		t.Fatalf("scan1601-a4 的 Extra = %v，期望空", createdScan.Extra)
+	}
+	gotScan, err := s.GetSlip(ctx, createdScan.ID)
+	if err != nil {
+		t.Fatalf("GetSlip(scan1601-a4): %v", err)
+	}
+	if gotScan.Extra == nil || len(gotScan.Extra) != 0 {
+		t.Fatalf("scan1601-a4 回读 Extra = %v，期望非 nil 空 map", gotScan.Extra)
+	}
+	var raw string
+	if err := s.db.QueryRow(`SELECT extra FROM slips WHERE id = ?`, createdScan.ID).Scan(&raw); err != nil {
+		t.Fatalf("读取 extra 列: %v", err)
+	}
+	if raw != "{}" {
+		t.Fatalf("scan1601-a4 的 extra 列 = %q，期望 {}", raw)
+	}
+
+	photo := mustDraft(t, "带未知 key 的第二张")
+	photo.Extra = map[string]string{template.FieldWitness: "李四", "future_field": "x"}
+	createdPhoto, err := s.CreateSlip(ctx, photo)
+	if err != nil {
+		t.Fatalf("CreateSlip(photo-a4): %v", err)
+	}
+	gotPhoto, err := s.GetSlip(ctx, createdPhoto.ID)
+	if err != nil {
+		t.Fatalf("GetSlip(photo-a4): %v", err)
+	}
+	if !reflect.DeepEqual(gotPhoto.Extra, map[string]string{template.FieldWitness: "李四"}) {
+		t.Fatalf("photo-a4 回读 Extra = %v，期望仅 witness=李四", gotPhoto.Extra)
 	}
 }
 

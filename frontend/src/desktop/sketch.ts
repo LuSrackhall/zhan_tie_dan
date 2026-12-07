@@ -18,7 +18,11 @@ import type { FieldDef } from "./api";
 export const PAGE_W = 297;
 export const PAGE_H = 210;
 
-/** 预印绿与动态墨色，与 pdfgen.InkPreprinted / InkTyped 及设计 token 一致。 */
+/**
+ * 预印绿与 pdfgen.InkPreprinted 是同一个值（#3F7F6E）。动态内容墨色取设计
+ * token --ink（#1C2420），与 PDF 的 InkTyped（纯黑 #000000）不同：示意偏柔和，
+ * 纸面以 PDF 为准。
+ */
 const PRE = "#3F7F6E";
 const TYPED = "#1C2420";
 
@@ -43,6 +47,8 @@ const SIG_HAND_AREA = 25;
 const SIG_LINE_DROP = 1;
 const DATE_SLOT_GAP = 1;
 const COUNT_SLOT = 9;
+/** 日期标签位宽度（mm），对应 photoDateLabelMaxW / scanDateLabelMaxW。 */
+const DATE_LABEL_MAX_W = 36;
 
 const HEAVY = 0.35;
 const LIGHT = 0.26;
@@ -57,6 +63,7 @@ export interface SketchValues {
 }
 
 export interface SketchLabels {
+  date: string;
   summary: string;
   amount: string;
   handler: string;
@@ -128,16 +135,18 @@ class Svg {
     });
   }
 
-  /** 预印文字；x 为左端或中心（center）。 */
+  /** 预印文字；x 为左端、右端（end）或中心（center）。 */
   pre(
     text: string,
     x: number,
     baseline: number,
-    opts: { center?: boolean; size?: number; spacing?: number } = {},
+    opts: { center?: boolean; end?: boolean; size?: number; spacing?: number } = {},
   ): void {
     const attrs: Attrs = { x, y: yUp(baseline), "font-size": opts.size ?? LABEL_MM, fill: PRE };
     if (opts.center) {
       attrs["text-anchor"] = "middle";
+    } else if (opts.end) {
+      attrs["text-anchor"] = "end";
     }
     if (opts.spacing !== undefined && opts.spacing !== 0) {
       attrs["letter-spacing"] = opts.spacing;
@@ -334,6 +343,15 @@ function drawDateSlots(svg: Svg, x: number, baseline: number, date: string | und
   });
 }
 
+/**
+ * 日期行的预印绿标签「<标签>：」。end 为 true 时 x 是标签右端（标签紧贴它右侧
+ * 的日期空位），否则 x 是左端。标签过长时截断为省略号且不越出 maxW，日期空位
+ * 不被挤动（对应 pdfgen.drawDateLabel）。
+ */
+function drawDateLabel(svg: Svg, label: string, x: number, baseline: number, maxW: number, end: boolean): void {
+  svg.pre(fitLine(`${label}：`, maxW, LABEL_MM), x, baseline, end ? { end: true } : {});
+}
+
 function dateSlotsWidth(): number {
   return DATE_SLOTS.reduce((sum, s) => sum + s.slot + textWidth(s.unit, LABEL_MM), 0);
 }
@@ -343,11 +361,15 @@ function formatAmount(cents: number): string {
   return `${cents < 0 ? "-" : ""}${Math.trunc(abs / 100)}.${String(abs % 100).padStart(2, "0")}`;
 }
 
-/** 单元格里的预印栏名：居中；带字距放不下时去掉字距，仍放不下则截断。 */
-function drawCellLabel(svg: Svg, text: string, r: Rect, spacing: number): void {
+/**
+ * 单元格里的预印栏名：水平居中；垂直方向默认取格中心基线，传入 baseline 时
+ * 用传入的基线（例如合计金额格里与金额行叠放的上排基线）。带字距放不下时去掉
+ * 字距，仍放不下则截断。
+ */
+function drawCellLabel(svg: Svg, text: string, r: Rect, spacing: number, baseline = centerBaseline(r)): void {
   const maxW = r.w - 2 * CELL_PAD_X;
   const ls = textWidth(text, LABEL_MM, spacing) > maxW ? 0 : spacing;
-  svg.pre(fitLine(text, maxW, LABEL_MM, ls), centerX(r), centerBaseline(r), { center: true, spacing: ls });
+  svg.pre(fitLine(text, maxW, LABEL_MM, ls), centerX(r), baseline, { center: true, spacing: ls });
 }
 
 function drawTitle(svg: Svg, baseline: number): void {
@@ -408,7 +430,11 @@ function drawPhoto(svg: Svg, labels: SketchLabels, v: SketchValues, unit: string
   svg.line(amount.x, fee.y, amount.x, top(form), LIGHT);
 
   drawTitle(svg, c.titleBaseline);
-  drawDateSlots(svg, right(form) - dateSlotsWidth(), top(form) + c.dateGap, v.date);
+  // 日期空位右对齐于表格右缘；标签右对齐印在空位左侧（对应 photoHeader）。
+  const dateBaseline = top(form) + c.dateGap;
+  const slotsX = right(form) - dateSlotsWidth();
+  drawDateLabel(svg, labels.date, slotsX - SIG_GAP, dateBaseline, DATE_LABEL_MAX_W, true);
+  drawDateSlots(svg, slotsX, dateBaseline, v.date);
 
   // 粘贴区提示：两行整体在粘贴区居中（对应 stackBaselines）。
   const [hintBaseline = centerY(paste), subBaseline = centerY(paste)] = stackBaselines(
@@ -553,8 +579,9 @@ function drawScan(svg: Svg, labels: SketchLabels, v: SketchValues, unit: string)
     size: c.subPt * MM_PER_PT,
     spacing: 0.5,
   });
-  svg.pre("日期：", form.x, dateBaseline);
-  drawDateSlots(svg, form.x + textWidth("日期：", LABEL_MM) + SIG_GAP, dateBaseline, v.date);
+  const dateLabel = fitLine(`${labels.date}：`, DATE_LABEL_MAX_W, LABEL_MM);
+  svg.pre(dateLabel, form.x, dateBaseline);
+  drawDateSlots(svg, form.x + textWidth(dateLabel, LABEL_MM) + SIG_GAP, dateBaseline, v.date);
   drawAttachmentCount(svg, right(form), dateBaseline, labels.attachments, unit, v.attachments);
 
   drawCellLabel(svg, labels.summary, reasonLabel, 1.0);
@@ -583,7 +610,8 @@ function drawScan(svg: Svg, labels: SketchLabels, v: SketchValues, unit: string)
     LABEL_MM,
     LABEL_MM,
   );
-  drawCellLabel(svg, labels.amount, total, 0.6);
+  // 栏名在上、金额行在下，两行整体在格内居中（对应 scan.go 的 stackBaselines）。
+  drawCellLabel(svg, labels.amount, total, 0.6, totalLabelBaseline);
   const text = v.amountCents === null || v.amountCents === undefined ? "" : formatAmount(v.amountCents);
   const slot = Math.max(COUNT_SLOT, textWidth(text, LABEL_MM));
   const yenW = textWidth("￥", LABEL_MM);
@@ -594,7 +622,6 @@ function drawScan(svg: Svg, labels: SketchLabels, v: SketchValues, unit: string)
     svg.typed(text, numX, totalAmountBaseline);
   }
   svg.pre("元", numX + slot + SIG_GAP, totalAmountBaseline);
-  void totalLabelBaseline;
 
   const colW = form.w / 3;
   drawSignature(svg, form.x, signBaseline, colW, labels.handler, v.handler ?? "");
@@ -622,6 +649,7 @@ export function renderSlipSketch(
   const labelOf = (key: string, fallback: string): string =>
     fields.find((f) => f.key === key)?.label ?? fallback;
   const labels: SketchLabels = {
+    date: labelOf("date", "日期"),
     summary: labelOf("summary", "摘要"),
     amount: labelOf("amount", "金额"),
     handler: labelOf("handler", "经办人"),
