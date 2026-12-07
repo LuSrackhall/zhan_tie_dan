@@ -299,6 +299,142 @@ func TestCreateSlipDropsUndeclaredExtraKeys(t *testing.T) {
 	}
 }
 
+// TestCreateSlipDropsCoreExtraKeys 建单请求的 extra 里带公共字段 key（date /
+// summary / amount / handler / attachments）时，这些 key 不进响应也不落库：
+// 公共字段各有顶层列，留在 extra 里会绕过顶层的长度校验并让响应随请求体
+// 膨胀。顶层值不受 extra 里的同名 key 影响，专有字段照常保留。
+func TestCreateSlipDropsCoreExtraKeys(t *testing.T) {
+	env := newTestEnv(t)
+	// 20 万个字：远超任何顶层上限，一旦漏进 extra 就会把响应撑到几百 KB。
+	huge := strings.Repeat("字", 200_000)
+	coreKeys := []string{
+		template.FieldDate, template.FieldSummary, template.FieldAmount,
+		template.FieldHandler, template.FieldAttachments,
+	}
+
+	for _, key := range coreKeys {
+		t.Run(key, func(t *testing.T) {
+			body := `{"summary":"购买办公用品","handler":"张三","source":"desktop","amount_cents":100,` +
+				`"attachments":2,"extra":{"witness":"李四","` + key + `":"` + huge + `"}}`
+			rec := env.postSlip(body, loopbackAddr)
+			if rec.Code != http.StatusCreated {
+				t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+			}
+			if len(rec.Body.Bytes()) > 4096 {
+				t.Fatalf("响应体 = %d 字节，extra 里的公共字段 key 不应进响应", len(rec.Body.Bytes()))
+			}
+			var got slipJSON
+			if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			want := map[string]string{template.FieldWitness: "李四"}
+			if !reflect.DeepEqual(got.Extra, want) {
+				t.Fatalf("响应 extra = %v，期望 %v", got.Extra, want)
+			}
+			if got.Summary != "购买办公用品" || got.Handler != "张三" ||
+				got.AmountCents == nil || *got.AmountCents != 100 ||
+				got.Attachments == nil || *got.Attachments != 2 {
+				t.Fatalf("顶层字段被 extra 里的同名 key 影响：%+v", got)
+			}
+			stored, err := env.store.GetSlip(context.Background(), got.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !reflect.DeepEqual(stored.Extra, want) {
+				t.Fatalf("库内 extra = %v，期望 %v", stored.Extra, want)
+			}
+			if stored.Summary != "购买办公用品" || stored.Handler != "张三" {
+				t.Fatalf("库内顶层字段被改写：%+v", stored)
+			}
+		})
+	}
+
+	// scan1601-a4 没有专有字段：五个核心 key 加 witness 全部丢弃，extra 为空。
+	// 五个值各 20 万字会超过 1 MiB 的请求体上限（body_too_large），这里用
+	// 20 万字的 summary 复现评审里的膨胀场景，其余用短值。
+	t.Run("scan1601-a4 全部丢弃", func(t *testing.T) {
+		body := `{"summary":"购买办公用品","handler":"张三","source":"desktop","template_id":"scan1601-a4",` +
+			`"slip_date":"2026-12-03","amount_cents":100,"attachments":2,"extra":{"witness":"李四","date":"2026-01-01",` +
+			`"summary":"` + huge + `","amount":"999","handler":"王五","attachments":"9"}}`
+		rec := env.postSlip(body, loopbackAddr)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+		}
+		if len(rec.Body.Bytes()) > 4096 {
+			t.Fatalf("响应体 = %d 字节，extra 里的公共字段 key 不应进响应", len(rec.Body.Bytes()))
+		}
+		var got slipJSON
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.TemplateID != template.Scan1601A4 || len(got.Extra) != 0 {
+			t.Fatalf("template = %s extra = %v，期望 scan1601-a4 且 extra 为空", got.TemplateID, got.Extra)
+		}
+		if got.Summary != "购买办公用品" || got.Handler != "张三" ||
+			got.AmountCents == nil || *got.AmountCents != 100 ||
+			got.Attachments == nil || *got.Attachments != 2 || got.SlipDate != "2026-12-03" {
+			t.Fatalf("顶层字段被 extra 里的同名 key 影响：%+v", got)
+		}
+		stored, err := env.store.GetSlip(context.Background(), got.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(stored.Extra) != 0 {
+			t.Fatalf("库内 extra = %v，期望空", stored.Extra)
+		}
+	})
+
+	// 手机端同样生效（服务端统一处理，与来源无关）。
+	t.Run("mobile", func(t *testing.T) {
+		body := `{"summary":"购买办公用品","handler":"张三","source":"mobile","amount_cents":100,` +
+			`"attachments":2,"extra":{"witness":"李四","summary":"` + huge + `"}}`
+		rec := env.postSlip(body, lanAddr)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+		}
+		var got slipJSON
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(got.Extra, map[string]string{template.FieldWitness: "李四"}) {
+			t.Fatalf("响应 extra = %v，期望只含 witness", got.Extra)
+		}
+	})
+}
+
+// TestCreateSlipHandlerMaxLength 覆盖经办人的服务端长度上限：slip.HandlerMaxRunes
+// 是唯一来源——恰好 20 个字通过，21 个字以 400 field_too_long 拒绝且不落库。
+func TestCreateSlipHandlerMaxLength(t *testing.T) {
+	env := newTestEnv(t)
+	const prefix = `{"summary":"购买办公用品","source":"desktop","amount_cents":100,` +
+		`"attachments":2,"extra":{"witness":"李四"},"handler":"`
+
+	atMax := prefix + strings.Repeat("张", slip.HandlerMaxRunes) + `"}`
+	if rec := env.postSlip(atMax, loopbackAddr); rec.Code != http.StatusCreated {
+		t.Fatalf("%d 个字应通过：status = %d, body = %s", slip.HandlerMaxRunes, rec.Code, rec.Body.String())
+	}
+
+	tooLong := prefix + strings.Repeat("张", slip.HandlerMaxRunes+1) + `"}`
+	rec := env.postSlip(tooLong, loopbackAddr)
+	wantError(t, rec, http.StatusBadRequest, "field_too_long")
+	detail := decodeError(t, rec).Detail
+	for _, want := range []string{"经办人最多 20 个字", "当前 21 个字"} {
+		if !strings.Contains(detail, want) {
+			t.Fatalf("detail = %q，期望包含 %q", detail, want)
+		}
+	}
+
+	// 手机端共用同一上限。
+	mobile := `{"summary":"购买办公用品","source":"mobile","amount_cents":100,` +
+		`"attachments":2,"extra":{"witness":"李四"},"handler":"` + strings.Repeat("张", slip.HandlerMaxRunes+1) + `"}`
+	wantError(t, env.postSlip(mobile, lanAddr), http.StatusBadRequest, "field_too_long")
+
+	// 被拒的请求不落库：只有恰好 20 个字的那一张。
+	if got := listSlips(t, env, "", loopbackAddr); len(got) != 1 {
+		t.Fatalf("只有 20 个字的请求应落库，实际 %d 张", len(got))
+	}
+}
+
 // TestCreateSlipDesktopTemplate 桌面端：省略 template_id 用当前模板；
 // 给了则必须是已注册模板。
 func TestCreateSlipDesktopTemplate(t *testing.T) {
@@ -481,6 +617,11 @@ func TestCreateSlipValidationErrorCodes(t *testing.T) {
 			name:   "证明人过长",
 			body:   `{"summary":"购买办公用品","handler":"张三","source":"desktop","amount_cents":100,"attachments":2,"extra":{"witness":"` + strings.Repeat("王", 21) + `"}}`,
 			status: http.StatusBadRequest, code: "field_too_long", detail: "最多 20 个",
+		},
+		{
+			name:   "经办人过长",
+			body:   `{"summary":"购买办公用品","handler":"` + strings.Repeat("张", 21) + `","source":"desktop","amount_cents":100,"attachments":2,"extra":{"witness":"李四"}}`,
+			status: http.StatusBadRequest, code: "field_too_long", detail: "经办人最多 20 个字",
 		},
 		{
 			name:   "坏 JSON",
