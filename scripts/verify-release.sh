@@ -5,11 +5,11 @@
 # 内的 SHA256SUMS，输出可粘贴进验收记录的结论（见 docs/acceptance-checklist.md
 # 的 I 节）。只在开发机（macOS）执行；不会运行下载的二进制。
 #
-# 用法：scripts/verify-release.sh <tag>（示例：scripts/verify-release.sh v0.3.1）
+# 用法：scripts/verify-release.sh <tag>（示例：scripts/verify-release.sh v0.5.0）
 set -euo pipefail
 
 usage() {
-  echo "用法：$0 <tag>（示例：$0 v0.3.1）" >&2
+  echo "用法：$0 <tag>（示例：$0 v0.5.0）" >&2
   exit 2
 }
 

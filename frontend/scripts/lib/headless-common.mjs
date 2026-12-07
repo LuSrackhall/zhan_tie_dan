@@ -471,7 +471,7 @@ export async function fillMobileForm(page, { summary, amount, handler, attachmen
   return submit;
 }
 /**
- * F-1 回归：摘要有效字数的空白口径必须与服务端 slip.EffectiveRunes 一致。
+ * 摘要空白口径：摘要有效字数的空白口径必须与服务端 slip.EffectiveRunes 一致。
  *
  * 「甲 乙 丙 丁 戊」含 4 个半角空格，有效 5 字：
  *  - 桌面新建页显示「有效 5 字」并禁用「生成并预览」；
@@ -570,7 +570,7 @@ export async function assertSummaryWhitespaceRule({ baseUrl, page, fillDesktop, 
   return detail.join("；");
 }
 /**
- * R-3 回归：摘要长度上限只有一个来源——服务端 slip.SummaryMaxRunes，由
+ * 摘要长度上限同源：摘要长度上限只有一个来源——服务端 slip.SummaryMaxRunes，由
  * GET /api/settings/template（桌面端）与 GET /api/template/current（手机端）
  * 下发，两端表单的计数、提示与提交校验都读接口值。
  *

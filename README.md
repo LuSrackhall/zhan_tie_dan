@@ -85,7 +85,7 @@ Release 创建后，在 macOS 开发机执行发版核验（下载全部 6 个�
 的 `SHA256SUMS` 逐个重算），输出可直接粘贴进验收记录的结论：
 
 ```bash
-scripts/verify-release.sh v0.3.1   # 换成当前发版 tag
+scripts/verify-release.sh v0.5.0   # 换成当前发版 tag
 ```
 
 PR 与 main 的持续集成由 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 负责：
