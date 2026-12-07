@@ -22,12 +22,12 @@
  *   7 /m 手机页建单与预览（无模板选择控件；建单跟随当前模板）
  *   8 /m 手机页跟随模板变更（再填一张按新模板重建；提交失败自动重载并保留
  *     已填公共字段；未声明的 extra key 不落库）
- *   9 摘要空白口径（F-1 回归：桌面/手机「有效 5 字」并禁用提交，服务端 400）
+ *   9 摘要空白口径（桌面/手机「有效 5 字」并禁用提交，服务端 400）
  *   10 摘要长度上限同源（接口下发上下限；两端计数；服务端上限/上限+1 边界）
  *   11 姓名长度口径（手机端含内部空格的超限姓名本地拦截且不发 POST；服务端 400）
  *   12 保存示例 PDF（%PDF- 魔数 + 服务端金额大写核对）
  *
- * 页面异常（pageerror）并入判定（O-1）：主流程 / 旧 API 模拟 / /m 三处都挂
+ * 页面异常（pageerror）并入判定：主流程 / 旧 API 模拟 / /m 三处都挂
  * page.on('pageerror')，任一处出现未捕获异常即验收失败。
  *
  * 用法（在本文件上级 frontend 目录）：
@@ -240,7 +240,7 @@ async function reopenSlip(page, slipId) {
 }
 
 /**
- * 合计金额格的版式断言（评审 R-1，对齐 Go 侧 TestScanColumnsAndPlacement）：
+ * 合计金额格的版式断言（对齐 Go 侧 TestScanColumnsAndPlacement）：
  * 「合计金额」栏名与「￥ 小写 元」金额行是两行叠放，栏名必须印在金额行上方
  * 且两行字形不相交。SVG 的 y 轴向下：栏名的 y 必须小于金额行的 y；两行基线
  * 间距小于一个字号时字形上下相交（上行字身底 = 基线 + 0.12 字号，下行字身顶
@@ -800,7 +800,7 @@ async function main() {
       },
     );
 
-    // 8 手机页跟随模板变更（O-1 回归：再填一张 / 提交失败自动重载 / 未声明 extra 丢弃）。
+    // 8 手机页跟随模板变更（再填一张 / 提交失败自动重载 / 未声明 extra 丢弃）。
     await runStep(
       {
         action: "/m 手机页跟随模板变更",
@@ -813,7 +813,7 @@ async function main() {
         if (!mobilePage) {
           throw new Error("上一步未打开手机页，无法验证模板变更");
         }
-        // O-1 回归 ①：桌面把当前模板切到 scan1601-a4，「再填一张」必须按新模板
+        // 手机页跟随模板变更 ①：桌面把当前模板切到 scan1601-a4，「再填一张」必须按新模板
         // 重建表单（不再出现「证明人」），并能按新模板正常建单。
         const restartButton = mobilePage.getByRole("button", { name: "再填一张" });
         await setCurrentTemplate(base, "scan1601-a4");
@@ -850,7 +850,7 @@ async function main() {
         }
         await mobilePage.locator(".slip-result").waitFor({ state: "visible", timeout: 20000 });
 
-        // O-1 回归 ②：先让手机页停在 scan1601-a4 的表单上（此时桌面仍是
+        // 手机页跟随模板变更 ②：先让手机页停在 scan1601-a4 的表单上（此时桌面仍是
         // scan1601-a4，「再填一张」重载到的也是它），再把桌面切回 photo-a4——
         // 手机页不刷新，提交的就是过期模板的表单。服务端按 photo-a4 拒绝
         // （缺 witness），页面应自动重载模板、保留已填公共字段、出现「证明人」
@@ -931,7 +931,7 @@ async function main() {
         }
         await mobilePage.locator(".slip-result").waitFor({ state: "visible", timeout: 20000 });
 
-        // O-1 回归 ③：建单请求里模板未声明的 extra key 被丢弃，不落库。
+        // 手机页跟随模板变更 ③：建单请求里模板未声明的 extra key 被丢弃，不落库。
         const undeclaredResp = await fetch(`${base}/api/slips`, {
           method: "POST",
           headers: { "content-type": "application/json" },
@@ -967,7 +967,7 @@ async function main() {
       },
     );
 
-    // 9 摘要空白口径（F-1 回归）。
+    // 9 摘要空白口径。
     await runStep(
       {
         action: "摘要空白口径（桌面/手机/服务端一致）",
@@ -1261,7 +1261,7 @@ async function main() {
       frames = framesOf("新建粘贴单");
       seekSeconds = seekOf("新建粘贴单");
     } else if (section.key === "preview") {
-      // 只取业务截图：resize 复渲染是测试项，它的截图题注带像素占比，不进教程（O-5）。
+      // 只取业务截图：resize 复渲染是测试项，它的截图题注带像素占比，不进教程。
       frames = [...framesOf("/app 预览", 1), ...framesOf("保存示例粘贴单 PDF", 1)];
       seekSeconds = seekOf("/app 预览");
     } else if (section.key === "mobile") {

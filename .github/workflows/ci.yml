@@ -155,7 +155,7 @@ jobs:
 
       # 验收脚本优先从 frontend/node_modules 解析 playwright-core；
       # --no-save 不改动 package.json / package-lock.json（验收专用依赖，不入库）。
-      # 固定 1.62.1（评审 O-2）：锁定以避免上游新版本改变浏览器行为导致误报。
+      # 固定 1.62.1：锁定以避免上游新版本改变浏览器行为导致误报。
       - name: Install playwright-core (验收依赖，固定版本，不入库)
         working-directory: frontend
         run: npm i --no-save playwright-core@1.62.1

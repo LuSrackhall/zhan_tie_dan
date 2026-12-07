@@ -19,7 +19,7 @@ tasks:
       - sh: npm version
         msg: "需要 npm（随 Node.js 安装）：https://nodejs.org/"
     cmds:
-      # 评审 O-4：锁文件已补齐 @emnapi 可选依赖条目（PR #7 e219de8），
+      # 锁文件已补齐 @emnapi 可选依赖条目（PR #7 e219de8），
       # npm ci 在 macOS 本机与 GitHub Actions（Node 24 / npm 11）均验证通过，
       # 恢复严格按 package-lock.json 安装，避免 npm install 意外改动锁文件。
       - npm ci --no-audit --no-fund
