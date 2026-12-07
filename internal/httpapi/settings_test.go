@@ -72,6 +72,15 @@ func assertSummaryLimits(t *testing.T, min, max int) {
 	}
 }
 
+// assertNameLimit 确认响应下发的姓名类字段长度上限等于服务端常量
+// （slip.NameMaxRunes）。两端表单只认这个值，前端不自带常量。
+func assertNameLimit(t *testing.T, name int) {
+	t.Helper()
+	if name != slip.NameMaxRunes {
+		t.Fatalf("姓名类字段长度上限 = %d，期望 %d", name, slip.NameMaxRunes)
+	}
+}
+
 // TestSummaryLimitsPublished 覆盖摘要长度上下限的单一来源：桌面端读的
 // GET /api/settings/template 与手机端读的 GET /api/template/current 下发同一组值，
 // 且接口下发的上限就是建单校验的上限（120 通过、121 拒绝）。
@@ -84,6 +93,7 @@ func TestSummaryLimitsPublished(t *testing.T) {
 	}
 	setting := decodeTemplateSetting(t, rec.Body.Bytes())
 	assertSummaryLimits(t, setting.SummaryMinRunes, setting.SummaryMaxRunes)
+	assertNameLimit(t, setting.NameMaxRunes)
 
 	// 手机端从局域网访问当前模板接口，拿到的上下限相同。
 	rec = env.do(newRequest(http.MethodGet, "/api/template/current", "", lanAddr))
@@ -92,6 +102,7 @@ func TestSummaryLimitsPublished(t *testing.T) {
 	}
 	current := decodeCurrentTemplate(t, rec.Body.Bytes())
 	assertSummaryLimits(t, current.SummaryMinRunes, current.SummaryMaxRunes)
+	assertNameLimit(t, current.NameMaxRunes)
 
 	// 切换模板不改变上下限（它们来自 slip 包，与模板无关）；PUT 响应同样下发。
 	if rec := env.do(newJSONPut("/api/settings/template", `{"template":"scan1601-a4"}`, loopbackAddr)); rec.Code != http.StatusOK {
@@ -99,10 +110,12 @@ func TestSummaryLimitsPublished(t *testing.T) {
 	} else {
 		put := decodeTemplateSetting(t, rec.Body.Bytes())
 		assertSummaryLimits(t, put.SummaryMinRunes, put.SummaryMaxRunes)
+		assertNameLimit(t, put.NameMaxRunes)
 	}
 	rec = env.do(newRequest(http.MethodGet, "/api/template/current", "", lanAddr))
 	assertSummaryLimits(t, decodeCurrentTemplate(t, rec.Body.Bytes()).SummaryMinRunes,
 		decodeCurrentTemplate(t, rec.Body.Bytes()).SummaryMaxRunes)
+	assertNameLimit(t, decodeCurrentTemplate(t, rec.Body.Bytes()).NameMaxRunes)
 
 	// 接口下发的上限与建单校验是同一份：下发值个数的摘要通过，多一个字被拒。
 	const prefix = `{"handler":"张三","source":"desktop","amount_cents":100,"attachments":2,"extra":{},"summary":"`
@@ -110,6 +123,59 @@ func TestSummaryLimitsPublished(t *testing.T) {
 		t.Fatalf("%d 个字应通过：status = %d, body = %s", current.SummaryMaxRunes, rec.Code, rec.Body.String())
 	}
 	wantError(t, env.postSlip(prefix+strings.Repeat("摘", current.SummaryMaxRunes+1)+`"}`, lanAddr),
+		http.StatusBadRequest, "field_too_long")
+}
+
+// TestNameLimitPublished 覆盖姓名类字段上限的单一来源：两个模板接口下发同一个
+// slip.NameMaxRunes，且它就是建单校验的上限——经办人与模板专有字段（证明人）
+// 各在边界两侧取值。响应体按原始 JSON 读，确认字段名是 name_max_runes。
+func TestNameLimitPublished(t *testing.T) {
+	env := newTestEnv(t)
+
+	assertPublished := func(label string, body []byte) int {
+		t.Helper()
+		var raw struct {
+			NameMaxRunes *int `json:"name_max_runes"`
+		}
+		if err := json.Unmarshal(body, &raw); err != nil {
+			t.Fatalf("%s：解析响应 %q: %v", label, body, err)
+		}
+		if raw.NameMaxRunes == nil {
+			t.Fatalf("%s：响应缺少 name_max_runes：%s", label, body)
+		}
+		assertNameLimit(t, *raw.NameMaxRunes)
+		return *raw.NameMaxRunes
+	}
+
+	rec := env.do(newRequest(http.MethodGet, "/api/settings/template", "", loopbackAddr))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET settings/template status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	settingMax := assertPublished("GET /api/settings/template", rec.Body.Bytes())
+
+	rec = env.do(newRequest(http.MethodGet, "/api/template/current", "", lanAddr))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET template/current status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	currentMax := assertPublished("GET /api/template/current", rec.Body.Bytes())
+	if settingMax != currentMax {
+		t.Fatalf("两个接口下发的姓名上限不同：settings=%d current=%d", settingMax, currentMax)
+	}
+
+	// 下发值就是建单校验的上限：经办人 name_max_runes 字通过、多一个字被拒。
+	const prefix = `{"summary":"购买办公用品","source":"desktop","amount_cents":100,"attachments":2,"extra":{"witness":"李四"},"handler":"`
+	if rec := env.postSlip(prefix+strings.Repeat("张", currentMax)+`"}`, lanAddr); rec.Code != http.StatusCreated {
+		t.Fatalf("经办人 %d 个字应通过：status = %d, body = %s", currentMax, rec.Code, rec.Body.String())
+	}
+	wantError(t, env.postSlip(prefix+strings.Repeat("张", currentMax+1)+`"}`, lanAddr),
+		http.StatusBadRequest, "field_too_long")
+
+	// 模板专有字段（证明人）同一份上限。
+	const witnessPrefix = `{"summary":"购买办公用品","source":"desktop","amount_cents":100,"attachments":2,"handler":"张三","extra":{"witness":"`
+	if rec := env.postSlip(witnessPrefix+strings.Repeat("王", currentMax)+`"}}`, lanAddr); rec.Code != http.StatusCreated {
+		t.Fatalf("证明人 %d 个字应通过：status = %d, body = %s", currentMax, rec.Code, rec.Body.String())
+	}
+	wantError(t, env.postSlip(witnessPrefix+strings.Repeat("王", currentMax+1)+`"}}`, lanAddr),
 		http.StatusBadRequest, "field_too_long")
 }
 

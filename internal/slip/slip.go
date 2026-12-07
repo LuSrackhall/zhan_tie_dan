@@ -49,7 +49,7 @@ var (
 	ErrInvalidAttachments  = errors.New("附件数不合法")
 	// ErrFieldRequired 表示模板专有字段缺失；错误信息携带字段 key 与标签。
 	ErrFieldRequired = errors.New("必填项未填")
-	// ErrFieldTooLong 表示模板专有字段或经办人超出长度上限。
+	// ErrFieldTooLong 表示经办人或模板专有字段超出长度上限。
 	ErrFieldTooLong = errors.New("字段内容过长")
 )
 
@@ -66,12 +66,11 @@ const (
 	SummaryMaxRunes = 120
 	// AttachmentsMax 是附件数上限。
 	AttachmentsMax = 9999
-	// ExtraValueMaxRunes 是模板专有字段值的长度上限（证明人等姓名）。
-	ExtraValueMaxRunes = 20
-	// HandlerMaxRunes 是经办人的长度上限：按码点计、空白也算字（首尾空白已由
-	// Normalize 去除）。与 ExtraValueMaxRunes 同值——纸面上两者都是姓名栏，
-	// 容量相同；改动任一值时另一处要同步。
-	HandlerMaxRunes = 20
+	// NameMaxRunes 是姓名类字段的长度上限：经办人与模板专有字段值（证明人等
+	// 姓名）共用这一个值——纸面上两者都是姓名栏，容量相同。按码点计、空白
+	// 也算字（首尾空白已由 Normalize 去除）。两端表单不自带常量，由
+	// GET /api/settings/template 与 GET /api/template/current 下发。
+	NameMaxRunes = 20
 )
 
 // Slip 是一张已持久化的粘贴单。VoidedAt 仅在作废后非空。
@@ -174,8 +173,8 @@ func (d Draft) Validate() error {
 	if d.Handler == "" {
 		return ErrHandlerRequired
 	}
-	if n := utf8.RuneCountInString(d.Handler); n > HandlerMaxRunes {
-		return fmt.Errorf("%w：经办人最多 %d 个字，当前 %d 个字", ErrFieldTooLong, HandlerMaxRunes, n)
+	if n := utf8.RuneCountInString(d.Handler); n > NameMaxRunes {
+		return fmt.Errorf("%w：经办人最多 %d 个字，当前 %d 个字", ErrFieldTooLong, NameMaxRunes, n)
 	}
 	if d.AmountCents == nil {
 		return fmt.Errorf("%w：金额不能为空", ErrInvalidAmount)
@@ -206,8 +205,8 @@ func (d Draft) Validate() error {
 			}
 			continue
 		}
-		if n := utf8.RuneCountInString(value); n > ExtraValueMaxRunes {
-			return fmt.Errorf("%w：%s（%s）有 %d 个字，最多 %d 个", ErrFieldTooLong, f.Key, f.Label, n, ExtraValueMaxRunes)
+		if n := utf8.RuneCountInString(value); n > NameMaxRunes {
+			return fmt.Errorf("%w：%s（%s）有 %d 个字，最多 %d 个", ErrFieldTooLong, f.Key, f.Label, n, NameMaxRunes)
 		}
 	}
 

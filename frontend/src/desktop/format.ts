@@ -29,12 +29,11 @@ export function statusLabel(status: string): string {
 }
 
 // 与服务端 internal/slip 的常量对齐；服务端是唯一权威。
-// 摘要长度上下限不在这里定义：它们随 GET /api/settings/template 下发
-// （summary_min_runes / summary_max_runes），表单直接用接口值。
+// 摘要长度上下限与姓名类字段上限都不在这里定义：它们随
+// GET /api/settings/template 下发（summary_min_runes / summary_max_runes /
+// name_max_runes），表单直接用接口值。
 /** 附件数上限。 */
 export const ATTACHMENTS_MAX = 9999;
-/** 模板专有字段值（姓名等）的长度上限。 */
-export const TEXT_MAX_RUNES = 20;
 /** 标签覆盖的长度上限（去除首尾空白后的字符数）。 */
 export const LABEL_MAX_RUNES = 8;
 

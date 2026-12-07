@@ -22,8 +22,8 @@ export interface FieldDef {
 
 /**
  * GET /api/template/current 的响应体。summary_min_runes / summary_max_runes
- * 是服务端 slip.SummaryMinRunes / slip.SummaryMaxRunes：表单的计数、提示与
- * 提交校验只用这两个值，前端不自带常量。
+ * 是服务端 slip.SummaryMinRunes / slip.SummaryMaxRunes，name_max_runes 是
+ * slip.NameMaxRunes：表单的计数、提示与提交校验只用这些值，前端不自带常量。
  */
 export interface CurrentTemplate {
   template_id: string;
@@ -32,6 +32,8 @@ export interface CurrentTemplate {
   summary_min_runes: number;
   /** 摘要字符数上限（按码点计，空白也算字）。 */
   summary_max_runes: number;
+  /** 姓名类字段（经办人、证明人等模板专有字段）的字符数上限（按码点计，空白也算字）。 */
+  name_max_runes: number;
   fields: FieldDef[];
 }
 
@@ -134,7 +136,8 @@ export async function fetchCurrentTemplate(): Promise<CurrentTemplate> {
     !Array.isArray(body.fields) ||
     body.fields.length === 0 ||
     !Number.isInteger(body.summary_min_runes) ||
-    !Number.isInteger(body.summary_max_runes)
+    !Number.isInteger(body.summary_max_runes) ||
+    !Number.isInteger(body.name_max_runes)
   ) {
     throw new SlipApiError("invalid_response", "表单定义加载失败，请刷新重试", 0);
   }
@@ -187,8 +190,10 @@ export function isTemplateChangedError(err: unknown): boolean {
 }
 
 /**
- * 两份模板定义是否等价（同一模板、同一字段清单与标签）。用于判断重载到的
- * 模板是否真的变了：没变就不该重建表单、更不该说「模板已变更」。
+ * 两份模板定义是否等价（同一模板、同一字段清单与标签、同一组长度限制）。
+ * 用于判断重载到的模板是否真的变了：没变就不该重建表单、更不该说「模板已
+ * 变更」。长度限制一并比较——模板没变但上限变了（服务端升级）时，表单的
+ * 计数、提示与提交校验要按新值重建。
  */
 export function sameTemplate(
   a: CurrentTemplate | null,
@@ -197,7 +202,13 @@ export function sameTemplate(
   if (a === null || b === null) {
     return a === b;
   }
-  if (a.template_id !== b.template_id || a.fields.length !== b.fields.length) {
+  if (
+    a.template_id !== b.template_id ||
+    a.fields.length !== b.fields.length ||
+    a.summary_min_runes !== b.summary_min_runes ||
+    a.summary_max_runes !== b.summary_max_runes ||
+    a.name_max_runes !== b.name_max_runes
+  ) {
     return false;
   }
   return a.fields.every((f, i) => {

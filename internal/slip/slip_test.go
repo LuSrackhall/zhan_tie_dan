@@ -150,14 +150,14 @@ func TestHandlerMaxLength(t *testing.T) {
 		handler string
 		wantErr bool
 	}{
-		{"20 个字", strings.Repeat("张", HandlerMaxRunes), false},
-		{"21 个字", strings.Repeat("张", HandlerMaxRunes+1), true},
-		{"20 个字加首尾空白", "  " + strings.Repeat("张", HandlerMaxRunes) + "　", false},
-		{"21 个字加首尾空白", "  " + strings.Repeat("张", HandlerMaxRunes+1) + "　", true},
-		{"20 个表情", strings.Repeat("😀", HandlerMaxRunes), false},
-		{"21 个表情", strings.Repeat("😀", HandlerMaxRunes+1), true},
-		{"20 个字含中间空白", strings.Repeat("张 ", HandlerMaxRunes/2), false},
-		{"21 个字含中间空白", strings.Repeat("张 ", HandlerMaxRunes/2) + "张", true},
+		{"20 个字", strings.Repeat("张", NameMaxRunes), false},
+		{"21 个字", strings.Repeat("张", NameMaxRunes+1), true},
+		{"20 个字加首尾空白", "  " + strings.Repeat("张", NameMaxRunes) + "　", false},
+		{"21 个字加首尾空白", "  " + strings.Repeat("张", NameMaxRunes+1) + "　", true},
+		{"20 个表情", strings.Repeat("😀", NameMaxRunes), false},
+		{"21 个表情", strings.Repeat("😀", NameMaxRunes+1), true},
+		{"20 个字含中间空白", strings.Repeat("张 ", NameMaxRunes/2), false},
+		{"21 个字含中间空白", strings.Repeat("张 ", NameMaxRunes/2) + "张", true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -238,7 +238,7 @@ func TestDraftValidateRejects(t *testing.T) {
 		{"摘要只有空白", func(d *Draft) { d.Summary = "　　 \t\n" }, ErrSummaryRequired},
 		{"摘要过长", func(d *Draft) { d.Summary = strings.Repeat("摘", SummaryMaxRunes+1) }, ErrSummaryTooLong},
 		{"空经办人", func(d *Draft) { d.Handler = "\t\n" }, ErrHandlerRequired},
-		{"经办人过长", func(d *Draft) { d.Handler = strings.Repeat("张", HandlerMaxRunes+1) }, ErrFieldTooLong},
+		{"经办人过长", func(d *Draft) { d.Handler = strings.Repeat("张", NameMaxRunes+1) }, ErrFieldTooLong},
 		{"未知来源", func(d *Draft) { d.Source = "web" }, ErrInvalidSource},
 		{"空来源", func(d *Draft) { d.Source = "" }, ErrInvalidSource},
 		{"缺金额", func(d *Draft) { d.AmountCents = nil }, ErrInvalidAmount},
@@ -253,7 +253,7 @@ func TestDraftValidateRejects(t *testing.T) {
 		{"缺证明人", func(d *Draft) { d.Extra = nil }, ErrFieldRequired},
 		{"空白证明人", func(d *Draft) { d.Extra = map[string]string{template.FieldWitness: "　 "} }, ErrFieldRequired},
 		{"证明人过长", func(d *Draft) {
-			d.Extra = map[string]string{template.FieldWitness: strings.Repeat("王", ExtraValueMaxRunes+1)}
+			d.Extra = map[string]string{template.FieldWitness: strings.Repeat("王", NameMaxRunes+1)}
 		}, ErrFieldTooLong},
 	}
 	for _, tc := range cases {
@@ -283,10 +283,10 @@ func TestDraftValidateAcceptsBoundaries(t *testing.T) {
 		{"最大金额", func(d *Draft) { d.AmountCents = &maxAmount }},
 		{"零附件", func(d *Draft) { d.Attachments = &noAttachments }},
 		{"最大附件数", func(d *Draft) { d.Attachments = &maxAttachments }},
+		{"经办人 20 字", func(d *Draft) { d.Handler = strings.Repeat("张", NameMaxRunes) }},
 		{"证明人 20 字", func(d *Draft) {
-			d.Extra = map[string]string{template.FieldWitness: strings.Repeat("王", ExtraValueMaxRunes)}
+			d.Extra = map[string]string{template.FieldWitness: strings.Repeat("王", NameMaxRunes)}
 		}},
-		{"经办人 20 字", func(d *Draft) { d.Handler = strings.Repeat("张", HandlerMaxRunes) }},
 		{"摘要 120 字", func(d *Draft) { d.Summary = strings.Repeat("摘", SummaryMaxRunes) }},
 		{"无日期（store 补当天）", func(d *Draft) { d.SlipDate = nil }},
 		{"scan1601-a4 无 witness", func(d *Draft) {

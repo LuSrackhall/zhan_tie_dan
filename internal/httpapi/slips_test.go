@@ -402,19 +402,19 @@ func TestCreateSlipDropsCoreExtraKeys(t *testing.T) {
 	})
 }
 
-// TestCreateSlipHandlerMaxLength 覆盖经办人的服务端长度上限：slip.HandlerMaxRunes
+// TestCreateSlipHandlerMaxLength 覆盖经办人的服务端长度上限：slip.NameMaxRunes
 // 是唯一来源——恰好 20 个字通过，21 个字以 400 field_too_long 拒绝且不落库。
 func TestCreateSlipHandlerMaxLength(t *testing.T) {
 	env := newTestEnv(t)
 	const prefix = `{"summary":"购买办公用品","source":"desktop","amount_cents":100,` +
 		`"attachments":2,"extra":{"witness":"李四"},"handler":"`
 
-	atMax := prefix + strings.Repeat("张", slip.HandlerMaxRunes) + `"}`
+	atMax := prefix + strings.Repeat("张", slip.NameMaxRunes) + `"}`
 	if rec := env.postSlip(atMax, loopbackAddr); rec.Code != http.StatusCreated {
-		t.Fatalf("%d 个字应通过：status = %d, body = %s", slip.HandlerMaxRunes, rec.Code, rec.Body.String())
+		t.Fatalf("%d 个字应通过：status = %d, body = %s", slip.NameMaxRunes, rec.Code, rec.Body.String())
 	}
 
-	tooLong := prefix + strings.Repeat("张", slip.HandlerMaxRunes+1) + `"}`
+	tooLong := prefix + strings.Repeat("张", slip.NameMaxRunes+1) + `"}`
 	rec := env.postSlip(tooLong, loopbackAddr)
 	wantError(t, rec, http.StatusBadRequest, "field_too_long")
 	detail := decodeError(t, rec).Detail
@@ -426,7 +426,7 @@ func TestCreateSlipHandlerMaxLength(t *testing.T) {
 
 	// 手机端共用同一上限。
 	mobile := `{"summary":"购买办公用品","source":"mobile","amount_cents":100,` +
-		`"attachments":2,"extra":{"witness":"李四"},"handler":"` + strings.Repeat("张", slip.HandlerMaxRunes+1) + `"}`
+		`"attachments":2,"extra":{"witness":"李四"},"handler":"` + strings.Repeat("张", slip.NameMaxRunes+1) + `"}`
 	wantError(t, env.postSlip(mobile, lanAddr), http.StatusBadRequest, "field_too_long")
 
 	// 被拒的请求不落库：只有恰好 20 个字的那一张。
