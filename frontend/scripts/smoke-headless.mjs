@@ -20,6 +20,9 @@
  *  6. 摘要长度上限同源：上限由服务端接口下发，桌面端 121 个字被拦截，手机端
  *     按码点计数（121 个字计数显示 121/120、提交禁用），恰好 120 个字两端提示
  *     已达上限并可提交；服务端对 121 个字返回 400 field_too_long。
+ *  7. 姓名长度口径：经办人「19 字 + 1 个内部空格 + 1 字」在手机端被本地拦截并
+ *     提示「最多 20 个字」、不发 POST，「20 字无空格」可建单；桌面端同一输入
+ *     同样拦截；服务端对 21 个码点返回 400 field_too_long。
  *
  * 播种的粘贴单与手机表单都按「当前模板」（默认 photo-a4）填齐必填项：金额、
  * 附件数与模板专有字段「证明人」缺一不可，摘要至少 6 个有效字。
@@ -58,6 +61,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  assertNameLengthRule,
   assertNoErrorPanel,
   assertSummaryMaxLengthRule,
   assertSummaryWhitespaceRule,
@@ -256,6 +260,48 @@ async function checkSummaryMaxLength(browser, baseUrl) {
 }
 
 /**
+ * 姓名长度口径：经办人「19 字 + 1 个内部空格 + 1 字」在手机端被本地拦截并提示
+ * 「最多 20 个字」、不发 POST，「20 字无空格」可建单；桌面端同一输入同样拦截；
+ * 服务端对 21 个码点返回 400 field_too_long。
+ */
+async function checkNameLength(browser, baseUrl) {
+  const context = await browser.newContext({ viewport: { width: 1000, height: 700 } });
+  try {
+    const page = await context.newPage();
+    const pageErrors = [];
+    page.on("pageerror", (err) => pageErrors.push(String(err)));
+    await page.goto(`${baseUrl}/app/`, { waitUntil: "domcontentloaded" });
+    await page.locator(".app-nav button", { hasText: "新建粘贴单" }).click();
+    await page.locator(".slip-form").waitFor({ state: "visible", timeout: 20000 });
+
+    const mobilePage = await context.newPage();
+    mobilePage.on("pageerror", (err) => pageErrors.push(String(err)));
+    await mobilePage.goto(`${baseUrl}/m/`, { waitUntil: "domcontentloaded" });
+
+    const detail = await assertNameLengthRule({
+      baseUrl,
+      page,
+      // 桌面表单填到「只差姓名」：摘要之外，金额、附件数与证明人都要填齐。
+      fillDesktop: async () => {
+        await page
+          .getByPlaceholder("例如：购买财务室办公用品一批（打印纸、文件夹）")
+          .fill("姓名长度口径-桌面");
+        await page.getByPlaceholder("例如：1234.56").fill("1.00");
+        const witness = page.getByPlaceholder("例如：李四");
+        if ((await witness.count()) > 0) {
+          await witness.fill("李四");
+        }
+      },
+      mobilePage,
+    });
+    record("姓名长度口径（桌面/手机/服务端一致）", true, detail);
+    record("姓名长度口径无页面异常", pageErrors.length === 0, pageErrors.join(" | ") || "无 pageerror");
+  } finally {
+    await context.close();
+  }
+}
+
+/**
  * 对照模式：旧 API 删除模拟下预览「必须失败」（验证模拟本身有效）。
  * 若 canvas 在删除全集合后仍渲染成功，说明模拟没有生效或构建已自带降级。
  */
@@ -385,6 +431,8 @@ async function main() {
     await checkSummaryWhitespace(browser, baseUrl);
     // 6：摘要长度上限同源——桌面/手机/服务端读同一个接口值。
     await checkSummaryMaxLength(browser, baseUrl);
+    // 7：姓名长度口径——手机端按码点计数，内部空白也算字。
+    await checkNameLength(browser, baseUrl);
 
     finish(results.every((item) => item.ok));
   } finally {
