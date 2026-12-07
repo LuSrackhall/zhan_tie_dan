@@ -470,6 +470,107 @@ export async function fillMobileForm(page, { summary, amount, handler, attachmen
   );
   return submit;
 }
+/**
+ * F-1 回归：摘要有效字数的空白口径必须与服务端 slip.EffectiveRunes 一致。
+ *
+ * 「甲 乙 丙 丁 戊」含 4 个半角空格，有效 5 字：
+ *  - 桌面新建页显示「有效 5 字」并禁用「生成并预览」；
+ *  - 手机页显示「有效 5 字」并禁用「提交并生成 PDF」；
+ *  - 服务端对同一摘要返回 400 summary_too_short；
+ *  - 对照：「甲乙丙丁戊己」6 个有效字，两端都放行。
+ *
+ * 修复前桌面端的空白字符类漏了 U+0020，同一摘要桌面显示 9 字并放行。
+ * 调用方传入 fillDesktop(page) 负责把表单填到「只差摘要」的状态（不同页面
+ * 的字段与控件不同），本函数只负责摘要这一项。
+ */
+export const F1_SHORT_SUMMARY = "甲 乙 丙 丁 戊";
+export const F1_OK_SUMMARY = "甲乙丙丁戊己";
+
+export async function assertSummaryWhitespaceRule({ baseUrl, page, fillDesktop, mobilePage }) {
+  const detail = [];
+  const desktopSubmit = page.getByRole("button", { name: "生成并预览" });
+  const mobileSubmit = mobilePage.getByRole("button", { name: "提交并生成 PDF" });
+  const mobileCounter = mobilePage.locator(".summary-counter");
+
+  // 桌面：5 个有效字 → 计数 5、按钮禁用。
+  await page.locator(".slip-form").waitFor({ state: "visible", timeout: 10000 });
+  await fillDesktop();
+  const desktopSummary = page.getByPlaceholder("例如：购买财务室办公用品一批（打印纸、文件夹）");
+  await desktopSummary.fill(F1_SHORT_SUMMARY);
+  const desktopCounter = page.locator(".slip-form .counter", { hasText: "有效" }).first();
+  await desktopCounter.waitFor({ state: "visible", timeout: 5000 });
+  const desktopText = (await desktopCounter.innerText()).replace(/\s+/g, " ").trim();
+  if (desktopText !== "有效 5 字") {
+    throw new Error(`桌面摘要「${F1_SHORT_SUMMARY}」的计数应为「有效 5 字」，实际「${desktopText}」`);
+  }
+  if (!(await desktopSubmit.isDisabled())) {
+    throw new Error(`桌面摘要「${F1_SHORT_SUMMARY}」只有 5 个有效字，「生成并预览」应被禁用`);
+  }
+  detail.push(`桌面「有效 5 字」且提交按钮禁用`);
+
+  // 桌面：6 个有效字 → 计数 6、按钮恢复可用。
+  await desktopSummary.fill(F1_OK_SUMMARY);
+  const okText = (await desktopCounter.innerText()).replace(/\s+/g, " ").trim();
+  if (okText !== "有效 6 字") {
+    throw new Error(`桌面摘要「${F1_OK_SUMMARY}」的计数应为「有效 6 字」，实际「${okText}」`);
+  }
+  if (await desktopSubmit.isDisabled()) {
+    throw new Error(`桌面摘要「${F1_OK_SUMMARY}」有 6 个有效字，「生成并预览」不应被禁用`);
+  }
+  detail.push(`桌面「有效 6 字」可提交`);
+
+  // 手机：同一摘要同样 5 字并禁用；6 字放行。
+  await mobilePage.locator(".slip-form").waitFor({ state: "visible", timeout: 20000 });
+  const mobileSummary = mobilePage.locator(MOBILE_FIELD_IDS.summary);
+  await mobileSummary.fill(F1_SHORT_SUMMARY);
+  const shortText = (await mobileCounter.innerText()).replace(/\s+/g, " ").trim();
+  if (!shortText.startsWith("有效 5 字")) {
+    throw new Error(`手机摘要「${F1_SHORT_SUMMARY}」的计数应以「有效 5 字」开头，实际「${shortText}」`);
+  }
+  if (!(await mobileSubmit.isDisabled())) {
+    throw new Error(`手机摘要「${F1_SHORT_SUMMARY}」只有 5 个有效字，「提交并生成 PDF」应被禁用`);
+  }
+  await mobileSummary.fill(F1_OK_SUMMARY);
+  const mobileOkText = (await mobileCounter.innerText()).replace(/\s+/g, " ").trim();
+  if (mobileOkText !== "有效 6 字") {
+    throw new Error(`手机摘要「${F1_OK_SUMMARY}」的计数应为「有效 6 字」，实际「${mobileOkText}」`);
+  }
+  if (await mobileSubmit.isDisabled()) {
+    throw new Error(`手机摘要「${F1_OK_SUMMARY}」有 6 个有效字，「提交并生成 PDF」不应被禁用`);
+  }
+  detail.push(`手机「有效 5 字」禁用、「有效 6 字」可提交`);
+
+  // 服务端：同一摘要必须是 400 summary_too_short（两端口径一致的唯一权威）。
+  const post = (summary) =>
+    fetch(`${baseUrl}/api/slips`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        summary,
+        handler: "空白口径",
+        source: "desktop",
+        amount_cents: 100,
+        slip_date: new Date().toISOString().slice(0, 10),
+        attachments: 1,
+        extra: { witness: "李四" },
+      }),
+    });
+  const shortResp = await post(F1_SHORT_SUMMARY);
+  const shortBody = await shortResp.json().catch(() => ({}));
+  if (shortResp.status !== 400 || shortBody.error !== "summary_too_short") {
+    throw new Error(
+      `服务端应拒绝「${F1_SHORT_SUMMARY}」并返回 400 summary_too_short，实际 HTTP ${shortResp.status} ${JSON.stringify(shortBody)}`,
+    );
+  }
+  const okResp = await post(F1_OK_SUMMARY);
+  if (okResp.status !== 201) {
+    throw new Error(`服务端应接受「${F1_OK_SUMMARY}」（6 个有效字），实际 HTTP ${okResp.status} ${await okResp.text()}`);
+  }
+  detail.push(`服务端 400 summary_too_short / 201 对照通过`);
+
+  return detail.join("；");
+}
+
 /** 打印结果清单并设置退出码（冒烟与验收共用同一输出习惯）。 */
 export function printResults(results) {
   console.log("\n== 结果 ==");

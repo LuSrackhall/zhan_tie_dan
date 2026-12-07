@@ -14,6 +14,9 @@
  *     DecompressionStream / OffscreenCanvas），/app 与 /m 预览仍须渲染。
  *     worker realm 的删除由脚本内置反向代理在 worker 产物响应前注入，
  *     页面用 Playwright init script 删除。
+ *  5. 摘要空白口径（F-1 回归）：「甲 乙 丙 丁 戊」在桌面与手机端都显示
+ *     「有效 5 字」并禁用提交，6 个有效字放行；服务端对同一摘要返回
+ *     400 summary_too_short。
  *
  * 播种的粘贴单与手机表单都按「当前模板」（默认 photo-a4）填齐必填项：金额、
  * 附件数与模板专有字段「证明人」缺一不可，摘要至少 6 个有效字。
@@ -53,6 +56,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   assertNoErrorPanel,
+  assertSummaryWhitespaceRule,
   buildServerBinary,
   canvasCount,
   checkStaticBlocks,
@@ -175,6 +179,39 @@ async function checkMobileFlow(browser, baseUrl, { simulateOldApis, label }) {
     }
     record(`${label} 预览渲染`, true, `非白像素占比 ${ratio.toFixed(4)}`);
     record(`${label} 无页面异常`, pageErrors.length === 0, pageErrors.join(" | ") || "无 pageerror");
+  } finally {
+    await context.close();
+  }
+}
+
+/**
+ * F-1 回归：摘要「甲 乙 丙 丁 戊」在桌面与手机端都必须是「有效 5 字」并禁用
+ * 提交，6 个有效字放行；服务端对同一摘要返回 400 summary_too_short。
+ */
+async function checkSummaryWhitespace(browser, baseUrl) {
+  const context = await browser.newContext({ viewport: { width: 1000, height: 700 } });
+  try {
+    const page = await context.newPage();
+    const pageErrors = [];
+    page.on("pageerror", (err) => pageErrors.push(String(err)));
+    await page.goto(`${baseUrl}/app/`, { waitUntil: "domcontentloaded" });
+    await page.locator(".app-nav button", { hasText: "新建粘贴单" }).click();
+    await page.locator(".slip-form").waitFor({ state: "visible", timeout: 20000 });
+    // 摘要之外只需填经办人：按钮的禁用只取决于摘要有效字数。
+    await page.getByPlaceholder("例如：张三").fill("冒烟");
+
+    const mobilePage = await context.newPage();
+    mobilePage.on("pageerror", (err) => pageErrors.push(String(err)));
+    await mobilePage.goto(`${baseUrl}/m/`, { waitUntil: "domcontentloaded" });
+
+    const detail = await assertSummaryWhitespaceRule({
+      baseUrl,
+      page,
+      fillDesktop: async () => {},
+      mobilePage,
+    });
+    record("摘要空白口径（桌面/手机/服务端一致）", true, detail);
+    record("摘要空白口径无页面异常", pageErrors.length === 0, pageErrors.join(" | ") || "无 pageerror");
   } finally {
     await context.close();
   }
@@ -305,6 +342,9 @@ async function main() {
     } finally {
       await proxy.close();
     }
+
+    // 5：摘要空白口径（F-1 回归）——桌面/手机/服务端三方一致。
+    await checkSummaryWhitespace(browser, baseUrl);
 
     finish(results.every((item) => item.ok));
   } finally {

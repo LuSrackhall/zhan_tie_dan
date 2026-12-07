@@ -1,6 +1,6 @@
 // 展示格式化、表单长度提示与字段标签辅助。
 
-import { formatCents } from "../money";
+import { effectiveRunes, formatCents } from "../money";
 import type { FieldDef, Slip } from "./api";
 
 /** 把 API 的 UTC 时间（毫秒精度）格式化为本地时间 "YYYY-MM-DD HH:mm"。 */
@@ -38,17 +38,9 @@ export const TEXT_MAX_RUNES = 20;
 /** 标签覆盖的长度上限（去除首尾空白后的字符数）。 */
 export const LABEL_MAX_RUNES = 8;
 
-// Go 的 unicode.IsSpace 认的空白集合：ASCII 控制空白与空格、U+0085、U+00A0，
-// 以及 Unicode White_Space（U+1680、U+2000–U+200A、U+2028、U+2029、U+202F、
-// U+205F、全角空格 U+3000）。不照搬 JS 的 \s：它多认 U+FEFF、少认 U+0085，
-// 口径会与服务端不一致。
-const WHITESPACE =
-  /[\t\n\v\f\r\u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/gu;
-
-/** 摘要去掉所有空白（含全角空格与换行）后的字符数，与 slip.EffectiveRunes 同口径。 */
-export function effectiveRunes(text: string): number {
-  return [...text.replace(WHITESPACE, "")].length;
-}
+// 空白字符类只在 money.ts 定义一份（GO_SPACE）：桌面端与手机端的有效字数都走
+// money.ts 的 effectiveRunes，与服务端 slip.EffectiveRunes 同口径。
+export { effectiveRunes };
 
 /** 字符数（按码点计）。 */
 export function runeLength(text: string): number {

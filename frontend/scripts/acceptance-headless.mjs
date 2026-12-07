@@ -22,7 +22,8 @@
  *   7 /m 手机页建单与预览（无模板选择控件；建单跟随当前模板）
  *   8 /m 手机页跟随模板变更（再填一张按新模板重建；提交失败自动重载并保留
  *     已填公共字段；未声明的 extra key 不落库）
- *   9 保存示例 PDF（%PDF- 魔数 + 服务端金额大写核对）
+ *   9 摘要空白口径（F-1 回归：桌面/手机「有效 5 字」并禁用提交，服务端 400）
+ *   10 保存示例 PDF（%PDF- 魔数 + 服务端金额大写核对）
  *
  * 页面异常（pageerror）并入判定（O-1）：主流程 / 旧 API 模拟 / /m 三处都挂
  * page.on('pageerror')，任一处出现未捕获异常即验收失败。
@@ -45,6 +46,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   assertNoErrorPanel,
+  assertSummaryWhitespaceRule,
   buildServerBinary,
   canvasCount,
   checkStaticBlocks,
@@ -961,7 +963,42 @@ async function main() {
       },
     );
 
-    // 9 保存示例 PDF。
+    // 9 摘要空白口径（F-1 回归）。
+    await runStep(
+      {
+        action: "摘要空白口径（桌面/手机/服务端一致）",
+        expected:
+          "摘要「甲 乙 丙 丁 戊」在桌面新建页与手机页都显示「有效 5 字」并禁用提交，6 个有效字放行；服务端对同一摘要返回 400 summary_too_short",
+        player: "main",
+        failurePage: () => page,
+      },
+      async (step) => {
+        await page.locator(".app-nav button", { hasText: "新建粘贴单" }).click();
+        await page.locator(".slip-form").waitFor({ state: "visible", timeout: 10000 });
+        await page.getByPlaceholder("例如：张三").fill(DEMO.handler);
+
+        const mobilePage = await mainContext.newPage();
+        mobilePage.on("pageerror", (err) => pageErrors.mobile.push(String(err)));
+        try {
+          await mobilePage.goto(`${base}/m/`, { waitUntil: "domcontentloaded" });
+          const fillDesktop = async () => {};
+          const detail = await assertSummaryWhitespaceRule({ baseUrl: base, page, fillDesktop, mobilePage });
+          step.screenshots.push(
+            await capture(page, "桌面新建页：摘要「甲 乙 丙 丁 戊」显示「有效 5 字」，提交按钮禁用", {
+              selector: ".slip-form",
+            }),
+          );
+          step.screenshots.push(
+            await capture(mobilePage, "手机页：同一摘要同样显示「有效 5 字」，提交按钮禁用", { selector: ".slip-form" }),
+          );
+          return detail;
+        } finally {
+          await mobilePage.close();
+        }
+      },
+    );
+
+    // 10 保存示例 PDF。
     await runStep(
       {
         action: "保存示例粘贴单 PDF",
@@ -972,6 +1009,9 @@ async function main() {
         if (!desktopSlipId) {
           throw new Error("未创建粘贴单，无法保存示例 PDF");
         }
+        // 上一步把主页面停在了新建页：回到示例单的全屏预览再截图。
+        await page.getByRole("button", { name: "取消" }).click();
+        await openSlipPreview(page, desktopSlipId);
         const resp = await fetch(`${base}/api/slips/${encodeURIComponent(desktopSlipId)}/pdf`);
         if (!resp.ok) {
           throw new Error(`下载 PDF 失败：HTTP ${resp.status} ${await resp.text()}`);

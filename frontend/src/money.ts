@@ -25,14 +25,18 @@ export const ATTACHMENTS_MAX = 9999;
 export const NAME_MAX_RUNES = 20;
 
 /**
- * Go `unicode.IsSpace` 的 JS 等价字符类。刻意与 `\s` 区分开：
- * `\s` 多算 U+FEFF（Go 不视其为空白）、少算 U+0085（Go 视为空白），
- * 两端口径不一致会让「刚好 6 个字」的摘要在前端放行、服务端拒绝。
+ * Go `unicode.IsSpace` 的 JS 等价字符类，是仓库里唯一的一份空白定义：桌面端与
+ * 手机端的 effectiveRunes 都用它。刻意与 `\s` 区分开：`\s` 多算 U+FEFF
+ * （Go 不视其为空白）、少算 U+0085（Go 视为空白），两端口径不一致会让
+ * 「刚好 6 个字」的摘要在前端放行、服务端拒绝。
+ *
+ * 集合：U+0020、\t \n \v \f \r、U+0085、U+00A0、U+1680、U+2000–U+200A、
+ * U+2028、U+2029、U+202F、U+205F、U+3000；不含 U+FEFF、U+200B。
  */
 const GO_SPACE = /[\t\n\v\f\r \u00a0\u0085\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/u;
 
 /**
- * 去掉所有空白字符（含全角空格 U+3000 与换行）后的字符数，
+ * 去掉所有空白字符（含半角空格、全角空格 U+3000 与换行）后的字符数，
  * 与服务端 slip.EffectiveRunes 同一口径；按码点计数。
  */
 export function effectiveRunes(s: string): number {
