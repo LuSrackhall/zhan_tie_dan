@@ -7,6 +7,7 @@ import {
   effectiveRunes,
   formatCents,
   parseYuanInput,
+  runeLength,
   trimmedRuneLength,
   todayISO,
   upperYuan,
@@ -174,7 +175,9 @@ function validate(f: FieldDef): string {
       if (!value) {
         return f.required ? `请填写${f.label}` : "";
       }
-      return effectiveRunes(value) > nameMax.value ? `最多 ${nameMax.value} 个字` : "";
+      // 姓名类字段按码点计、内部空白也算字，与服务端 Normalize（只去首尾空白）后
+      // utf8.RuneCountInString 同一个数；effectiveRunes 会忽略内部空白，放行服务端拒绝的输入。
+      return runeLength(value) > nameMax.value ? `最多 ${nameMax.value} 个字` : "";
     default:
       return "";
   }
