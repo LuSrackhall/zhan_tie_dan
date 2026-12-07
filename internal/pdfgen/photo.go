@@ -156,8 +156,8 @@ func (g *Generator) photoSide(ctx *canvas.Context, lay photoLayout, labels map[s
 	typed := g.typed(typedPt, canvas.FontRegular)
 
 	headBaseline := centerBaseline(label.FontFace, lay.FeeHead)
-	drawCellLabel(ctx, label, labels[template.FieldSummary], lay.FeeHead, headBaseline, 0.6)
-	drawCellLabel(ctx, label, labels[template.FieldAmount], lay.AmountHead, headBaseline, 0.6)
+	g.drawCellLabel(ctx, labels[template.FieldSummary], lay.FeeHead, headBaseline, 0.6)
+	g.drawCellLabel(ctx, labels[template.FieldAmount], lay.AmountHead, headBaseline, 0.6)
 
 	drawTypedBlock(ctx, typed, slip.Summary, lay.Fee)
 	if slip.AmountCents != nil {
@@ -165,8 +165,8 @@ func (g *Generator) photoSide(ctx *canvas.Context, lay photoLayout, labels map[s
 		drawTypedText(ctx, typed, text, lay.Amount.CenterX(), centerBaseline(typed.FontFace, lay.Amount), 0, canvas.Center)
 	}
 
-	drawCellLabel(ctx, label, "合计", lay.Total, centerBaseline(label.FontFace, lay.Total), 1.5)
-	drawCellLabel(ctx, label, "领导审批", lay.Approval, centerBaseline(label.FontFace, lay.Approval), 1.0)
+	g.drawCellLabel(ctx, "合计", lay.Total, centerBaseline(label.FontFace, lay.Total), 1.5)
+	g.drawCellLabel(ctx, "领导审批", lay.Approval, centerBaseline(label.FontFace, lay.Approval), 1.0)
 }
 
 // photoUpper 画底栏：预印栏名「合计人民币（大写）」后跟黑色大写金额。

@@ -140,7 +140,7 @@ func (g *Generator) scanHeader(ctx *canvas.Context, lay scanLayout, labels map[s
 // scanReason 画「事由」行：预印栏名 + 黑色摘要（按字折行，不越格）。
 func (g *Generator) scanReason(ctx *canvas.Context, lay scanLayout, labels map[string]string, slip Slip) {
 	label := g.pre(labelPt, canvas.FontRegular)
-	drawCellLabel(ctx, label, labels[template.FieldSummary], lay.ReasonLabel, centerBaseline(label.FontFace, lay.ReasonLabel), 1.0)
+	g.drawCellLabel(ctx, labels[template.FieldSummary], lay.ReasonLabel, centerBaseline(label.FontFace, lay.ReasonLabel), 1.0)
 	drawTypedBlock(ctx, g.typed(typedPt, canvas.FontRegular), slip.Summary, lay.ReasonText)
 }
 
@@ -151,7 +151,7 @@ func (g *Generator) scanAmount(ctx *canvas.Context, lay scanLayout, labels map[s
 	typed := g.typed(typedPt, canvas.FontRegular)
 	unit := g.pre(unitPt, canvas.FontRegular)
 
-	drawCellLabel(ctx, label, "金额（大写）", lay.AmountLabel, centerBaseline(label.FontFace, lay.AmountLabel), 0)
+	g.drawCellLabel(ctx, "金额（大写）", lay.AmountLabel, centerBaseline(label.FontFace, lay.AmountLabel), 0)
 
 	var chars [len(rmb.CellUnits)]string
 	if slip.AmountCents != nil {
@@ -164,7 +164,7 @@ func (g *Generator) scanAmount(ctx *canvas.Context, lay scanLayout, labels map[s
 	}
 
 	baselines := stackBaselines(lay.Total, label.FontFace, label.FontFace)
-	drawCellLabel(ctx, label, labels[template.FieldAmount], lay.Total, baselines[0], 0.6)
+	g.drawCellLabel(ctx, labels[template.FieldAmount], lay.Total, baselines[0], 0.6)
 	g.drawAmountLine(ctx, lay.Total.CenterX(), baselines[1], slip.AmountCents)
 }
 

@@ -13,15 +13,18 @@ import (
 
 // 两模板共用的字号（pt）与间距（mm）。
 const (
-	labelPt   = 11.0 // 栏名、签字标签、日期行
-	typedPt   = 11.0 // 动态录入内容：摘要、金额、姓名、日期数字、附件数
-	hintPt    = 14.0 // 粘贴区主提示
-	hintSubPt = 9.0  // 粘贴区小字提示
+	labelPt    = 11.0 // 栏名、签字标签、日期行
+	labelMinPt = 7.5  // 窄栏位放不下时栏名可缩到的最小字号；再小就不像标签了
+	typedPt    = 11.0 // 动态录入内容：摘要、金额、姓名、日期数字、附件数
+	hintPt     = 14.0 // 粘贴区主提示
+	hintSubPt  = 9.0  // 粘贴区小字提示
 
 	cellPadX = 2.0 // 单元格左右内边距
 	cellPadY = 1.6 // 单元格上下内边距
 	typedGap = 1.2 // 栏名与它下方动态内容的间距
 	lineMul  = 1.6 // 动态文本行高（字号倍数）
+
+	labelShrinkStep = 0.25 // 栏名缩字号每档的步长（pt）：11pt → 7.5pt 共 14 档
 
 	sigGap      = 1.5  // 签字栏内标签、姓名、签字线之间的水平间距
 	sigHandArea = 25.0 // 姓名右侧至少留给手写签字的宽度
@@ -116,12 +119,22 @@ func fitLine(face *canvas.FontFace, s string, maxW, letterSpacing float64) strin
 	return out
 }
 
-// drawCellLabel 在单元格 r 里水平居中印一个预印栏名：带字距放不下时先去掉
-// 字距，仍放不下再截断为省略号——标签再长也不会撑破单元格。
-func drawCellLabel(ctx *canvas.Context, face preprintedFace, s string, r Rect, baseline, letterSpacing float64) {
+// drawCellLabel 在单元格 r 里水平居中印一个预印栏名，放不下时依次降级：
+// 带字距放不下先去字距；labelPt 仍放不下就逐档缩小字号（每档 labelShrinkStep，
+// 最小 labelMinPt）；缩到下限仍放不下才截断为省略号——标签再长也不会撑破
+// 单元格，窄栏位里的 8 字标签则能完整印出。
+//
+// 缩小后的字号只影响这一条标签：垂直方向保持传入的 baseline（按原字号算出的
+// 基线）不变，字变小后视觉重心比格中心略低零点几毫米，但不会与格内其它行
+// 相撞；水平方向仍以 r.CenterX() 居中。
+func (g *Generator) drawCellLabel(ctx *canvas.Context, s string, r Rect, baseline, letterSpacing float64) {
 	maxW := r.W - 2*cellPadX
+	face := g.pre(labelPt, canvas.FontRegular)
 	if textWidth(face.FontFace, s, letterSpacing) > maxW {
 		letterSpacing = 0
+	}
+	for pt := labelPt; pt > labelMinPt && textWidth(face.FontFace, s, letterSpacing) > maxW; pt -= labelShrinkStep {
+		face = g.pre(pt-labelShrinkStep, canvas.FontRegular)
 	}
 	drawPreText(ctx, face, fitLine(face.FontFace, s, maxW, letterSpacing), r.CenterX(), baseline, letterSpacing, canvas.Center)
 }
