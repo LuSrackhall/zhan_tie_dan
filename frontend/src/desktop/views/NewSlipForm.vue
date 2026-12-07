@@ -4,7 +4,6 @@ import { ApiError, createSlip, type FieldDef, type Slip } from "../api";
 import { useTemplateSettings } from "../templates";
 import {
   ATTACHMENTS_MAX,
-  TEXT_MAX_RUNES,
   effectiveRunes,
   fieldLabel,
   runeLength,
@@ -13,16 +12,19 @@ import {
 import { AMOUNT_MAX_CENTS, formatCents, parseYuanInput, todayISO, upperYuan } from "../../money";
 import { PAGE_H, PAGE_W, renderSlipSketch } from "../sketch";
 
-// 经办人上限：与版式容量对齐，超出打印容量的部分由缩略图里的截断与提示告知。
-// 摘要上限不写死：来自接口下发的 summary_max_runes（见 summaryMax）。
-const HANDLER_MAX = 20;
-
 const emit = defineEmits<{
   (e: "created", slip: Slip): void;
   (e: "cancel"): void;
 }>();
 
-const { current, summaryMinRunes, summaryMaxRunes, loadError, refresh } = useTemplateSettings();
+const {
+  current,
+  summaryMinRunes,
+  summaryMaxRunes,
+  nameMaxRunes,
+  loadError,
+  refresh,
+} = useTemplateSettings();
 
 // 表单值：公共字段单列，模板专有字段（如 witness）按模板定义动态渲染。
 const values = reactive({
@@ -51,6 +53,8 @@ const extraFields = computed(() => fields.value.filter((field) => !field.core));
 // 不会放行。
 const summaryMin = computed(() => summaryMinRunes.value ?? 0);
 const summaryMax = computed(() => summaryMaxRunes.value ?? 0);
+// 经办人与模板专有字段（证明人等姓名）共用接口下发的同一个上限。
+const nameMax = computed(() => nameMaxRunes.value ?? 0);
 
 const summaryValid = computed(() => effectiveRunes(values.summary));
 // 上限按码点计、空白也算字，首尾空白不计（与服务端 Normalize 后同口径）。
@@ -107,8 +111,8 @@ function validate(): boolean {
   }
   if (handlerText === "") {
     errors.handler = "请填写" + fieldLabel(fields.value, "handler", "经办人");
-  } else if (runeLength(handlerText) > HANDLER_MAX) {
-    errors.handler = `${fieldLabel(fields.value, "handler", "经办人")}过长：最多 ${HANDLER_MAX} 字（当前 ${runeLength(handlerText)} 字）`;
+  } else if (runeLength(handlerText) > nameMax.value) {
+    errors.handler = `${fieldLabel(fields.value, "handler", "经办人")}过长：最多 ${nameMax.value} 字（当前 ${runeLength(handlerText)} 字）`;
   }
   if (attachmentsCount.value === null) {
     errors.attachments = `请填写 0–${ATTACHMENTS_MAX} 的整数`;
@@ -117,8 +121,8 @@ function validate(): boolean {
     const text = (extra[field.key] ?? "").trim();
     if (text === "" && field.required) {
       errors[field.key] = `请填写${field.label}`;
-    } else if (runeLength(text) > TEXT_MAX_RUNES) {
-      errors[field.key] = `${field.label}过长：最多 ${TEXT_MAX_RUNES} 字（当前 ${runeLength(text)} 字）`;
+    } else if (runeLength(text) > nameMax.value) {
+      errors[field.key] = `${field.label}过长：最多 ${nameMax.value} 字（当前 ${runeLength(text)} 字）`;
     }
   }
 
@@ -243,8 +247,8 @@ async function submit(): Promise<void> {
             <label class="field">
               <span class="field-label">
                 {{ fieldLabel(fields, "handler", "经办人") }} <em class="required">*</em>
-                <span class="counter" :class="{ 'is-over': runeLength(values.handler) > HANDLER_MAX }">
-                  {{ runeLength(values.handler) }}/{{ HANDLER_MAX }}
+                <span class="counter" :class="{ 'is-over': runeLength(values.handler) > nameMax }">
+                  {{ runeLength(values.handler) }}/{{ nameMax }}
                 </span>
               </span>
               <input
@@ -278,8 +282,8 @@ async function submit(): Promise<void> {
           <label v-for="field in extraFields" :key="field.key" class="field">
             <span class="field-label">
               {{ field.label }} <em v-if="field.required" class="required">*</em>
-              <span class="counter" :class="{ 'is-over': runeLength(extra[field.key] ?? '') > TEXT_MAX_RUNES }">
-                {{ runeLength(extra[field.key] ?? "") }}/{{ TEXT_MAX_RUNES }}
+              <span class="counter" :class="{ 'is-over': runeLength(extra[field.key] ?? '') > nameMax }">
+                {{ runeLength(extra[field.key] ?? "") }}/{{ nameMax }}
               </span>
             </span>
             <input

@@ -25,9 +25,10 @@ export interface TemplateInfo {
 }
 
 /**
- * 模板设置：当前模板 + 全部内置模板 + 摘要长度上下限
+ * 模板设置：当前模板 + 全部内置模板 + 摘要长度上下限 + 姓名类字段长度上限
  * （GET/PUT /api/settings/template）。上下限由服务端 slip.SummaryMinRunes /
- * slip.SummaryMaxRunes 下发，表单校验与计数只认这两个值，前端不自带常量。
+ * slip.SummaryMaxRunes 下发，姓名上限由 slip.NameMaxRunes 下发，表单校验与
+ * 计数只认这些值，前端不自带常量。
  */
 export interface TemplateSettings {
   template: string;
@@ -36,6 +37,8 @@ export interface TemplateSettings {
   summary_min_runes: number;
   /** 摘要字符数上限（按码点计，空白也算字）。 */
   summary_max_runes: number;
+  /** 姓名类字段（经办人、证明人等模板专有字段）的字符数上限（按码点计，空白也算字）。 */
+  name_max_runes: number;
 }
 
 /** 粘贴单 API 表示（与 internal/httpapi 的 slipJSON 对应）。 */

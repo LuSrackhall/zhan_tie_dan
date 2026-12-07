@@ -138,6 +138,7 @@ func TestDraftValidateRejects(t *testing.T) {
 		{"摘要只有空白", func(d *Draft) { d.Summary = "　　 \t\n" }, ErrSummaryRequired},
 		{"摘要过长", func(d *Draft) { d.Summary = strings.Repeat("摘", SummaryMaxRunes+1) }, ErrSummaryTooLong},
 		{"空经办人", func(d *Draft) { d.Handler = "\t\n" }, ErrHandlerRequired},
+		{"经办人过长", func(d *Draft) { d.Handler = strings.Repeat("张", NameMaxRunes+1) }, ErrFieldTooLong},
 		{"未知来源", func(d *Draft) { d.Source = "web" }, ErrInvalidSource},
 		{"空来源", func(d *Draft) { d.Source = "" }, ErrInvalidSource},
 		{"缺金额", func(d *Draft) { d.AmountCents = nil }, ErrInvalidAmount},
@@ -152,7 +153,7 @@ func TestDraftValidateRejects(t *testing.T) {
 		{"缺证明人", func(d *Draft) { d.Extra = nil }, ErrFieldRequired},
 		{"空白证明人", func(d *Draft) { d.Extra = map[string]string{template.FieldWitness: "　 "} }, ErrFieldRequired},
 		{"证明人过长", func(d *Draft) {
-			d.Extra = map[string]string{template.FieldWitness: strings.Repeat("王", ExtraValueMaxRunes+1)}
+			d.Extra = map[string]string{template.FieldWitness: strings.Repeat("王", NameMaxRunes+1)}
 		}, ErrFieldTooLong},
 	}
 	for _, tc := range cases {
@@ -182,8 +183,9 @@ func TestDraftValidateAcceptsBoundaries(t *testing.T) {
 		{"最大金额", func(d *Draft) { d.AmountCents = &maxAmount }},
 		{"零附件", func(d *Draft) { d.Attachments = &noAttachments }},
 		{"最大附件数", func(d *Draft) { d.Attachments = &maxAttachments }},
+		{"经办人 20 字", func(d *Draft) { d.Handler = strings.Repeat("张", NameMaxRunes) }},
 		{"证明人 20 字", func(d *Draft) {
-			d.Extra = map[string]string{template.FieldWitness: strings.Repeat("王", ExtraValueMaxRunes)}
+			d.Extra = map[string]string{template.FieldWitness: strings.Repeat("王", NameMaxRunes)}
 		}},
 		{"摘要 120 字", func(d *Draft) { d.Summary = strings.Repeat("摘", SummaryMaxRunes) }},
 		{"无日期（store 补当天）", func(d *Draft) { d.SlipDate = nil }},

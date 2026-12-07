@@ -57,11 +57,13 @@ const current = computed<TemplateInfo | null>(() => {
   return value.templates.find((item) => item.id === value.template) ?? null;
 });
 
-// 摘要长度上下限：服务端是唯一来源（slip.SummaryMinRunes / slip.SummaryMaxRunes），
-// 由 GET /api/settings/template 下发。表单等设置读回来才渲染，读不到时返回
-// null——不拿本地常量兜底，避免前后端各有一份定义。
+// 摘要长度上下限与姓名类字段上限：服务端是唯一来源（slip.SummaryMinRunes /
+// slip.SummaryMaxRunes / slip.NameMaxRunes），由 GET /api/settings/template 下发。
+// 表单等设置读回来才渲染，读不到时返回 null——不拿本地常量兜底，避免前后端
+// 各有一份定义。
 const summaryMinRunes = computed<number | null>(() => settings.value?.summary_min_runes ?? null);
 const summaryMaxRunes = computed<number | null>(() => settings.value?.summary_max_runes ?? null);
+const nameMaxRunes = computed<number | null>(() => settings.value?.name_max_runes ?? null);
 
 export function useTemplateSettings() {
   return {
@@ -69,6 +71,7 @@ export function useTemplateSettings() {
     current,
     summaryMinRunes,
     summaryMaxRunes,
+    nameMaxRunes,
     busy,
     loadError,
     refresh,

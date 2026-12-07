@@ -18,25 +18,32 @@ type templateJSON struct {
 }
 
 // templateSettingJSON 是 GET /api/settings/template 的响应体：
-// 当前模板 + 全部内置模板及字段 + 摘要长度上下限。上下限取自服务端
-// slip.SummaryMinRunes / slip.SummaryMaxRunes，桌面端表单据此校验与计数，
-// 前端不自带常量。
+// 当前模板 + 全部内置模板及字段 + 摘要长度上下限 + 姓名类字段长度上限。
+// 上下限取自服务端 slip.SummaryMinRunes / slip.SummaryMaxRunes，姓名上限取自
+// slip.NameMaxRunes，桌面端表单据此校验与计数，前端不自带常量。
 type templateSettingJSON struct {
 	Template        string         `json:"template"`
 	Templates       []templateJSON `json:"templates"`
 	SummaryMinRunes int            `json:"summary_min_runes"`
 	SummaryMaxRunes int            `json:"summary_max_runes"`
+	// NameMaxRunes 是姓名类字段（经办人、证明人等模板专有字段）的字符数上限：
+	// 按码点计、空白也算字（首尾空白不计）。
+	NameMaxRunes int `json:"name_max_runes"`
 }
 
 // currentTemplateJSON 是 GET /api/template/current 的响应体：
-// 当前模板 ID、名称、摘要长度上下限与字段定义（含标签），手机端据此渲染表单。
-// 上下限的含义与 GET /api/settings/template 相同，两端共用同一份服务端定义。
+// 当前模板 ID、名称、摘要长度上下限、姓名类字段长度上限与字段定义（含标签），
+// 手机端据此渲染表单。上下限与姓名上限的含义与 GET /api/settings/template
+// 相同，两端共用同一份服务端定义。
 type currentTemplateJSON struct {
-	TemplateID      string      `json:"template_id"`
-	TemplateName    string      `json:"template_name"`
-	SummaryMinRunes int         `json:"summary_min_runes"`
-	SummaryMaxRunes int         `json:"summary_max_runes"`
-	Fields          []fieldJSON `json:"fields"`
+	TemplateID      string `json:"template_id"`
+	TemplateName    string `json:"template_name"`
+	SummaryMinRunes int    `json:"summary_min_runes"`
+	SummaryMaxRunes int    `json:"summary_max_runes"`
+	// NameMaxRunes 是姓名类字段（经办人、证明人等模板专有字段）的字符数上限：
+	// 按码点计、空白也算字（首尾空白不计）。
+	NameMaxRunes int         `json:"name_max_runes"`
+	Fields       []fieldJSON `json:"fields"`
 }
 
 // setTemplateRequest 是 PUT /api/settings/template 的请求体。
@@ -73,6 +80,7 @@ func (s *Server) handleGetTemplateSetting(w http.ResponseWriter, r *http.Request
 		Templates:       s.templatesJSON(),
 		SummaryMinRunes: slip.SummaryMinRunes,
 		SummaryMaxRunes: slip.SummaryMaxRunes,
+		NameMaxRunes:    slip.NameMaxRunes,
 	})
 }
 
@@ -98,6 +106,7 @@ func (s *Server) handleSetTemplateSetting(w http.ResponseWriter, r *http.Request
 		Templates:       s.templatesJSON(),
 		SummaryMinRunes: slip.SummaryMinRunes,
 		SummaryMaxRunes: slip.SummaryMaxRunes,
+		NameMaxRunes:    slip.NameMaxRunes,
 	})
 }
 
@@ -152,6 +161,7 @@ func (s *Server) handleCurrentTemplate(w http.ResponseWriter, r *http.Request) {
 		TemplateName:    tmpl.Name,
 		SummaryMinRunes: slip.SummaryMinRunes,
 		SummaryMaxRunes: slip.SummaryMaxRunes,
+		NameMaxRunes:    slip.NameMaxRunes,
 		Fields:          fieldsJSON(tmpl, s.settings.Labels(tmpl.ID)),
 	})
 }

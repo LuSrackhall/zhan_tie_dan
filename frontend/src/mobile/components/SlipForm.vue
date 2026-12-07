@@ -4,7 +4,6 @@ import type { CreateSlipInput, CurrentTemplate, FieldDef } from "../api";
 import {
   AMOUNT_MAX_CENTS,
   ATTACHMENTS_MAX,
-  NAME_MAX_RUNES,
   effectiveRunes,
   formatCents,
   parseYuanInput,
@@ -101,10 +100,12 @@ const groups = computed<FieldGroup[]>(() => {
 const summaryField = computed(() => props.template.fields.find((f) => f.kind === "summary"));
 const amountField = computed(() => props.template.fields.find((f) => f.kind === "amount"));
 
-// 摘要长度上下限都取接口下发的值（服务端 slip.SummaryMinRunes /
-// slip.SummaryMaxRunes）：fetchCurrentTemplate 已校验两者是整数。
+// 摘要长度上下限与姓名类字段上限都取接口下发的值（slip.SummaryMinRunes /
+// slip.SummaryMaxRunes / slip.NameMaxRunes）：fetchCurrentTemplate 已校验
+// 三者是整数。
 const summaryMin = computed(() => props.template.summary_min_runes);
 const summaryMax = computed(() => props.template.summary_max_runes);
+const nameMax = computed(() => props.template.name_max_runes);
 
 const summaryEffective = computed(() =>
   summaryField.value ? effectiveRunes(raw(summaryField.value)) : summaryMin.value,
@@ -173,7 +174,7 @@ function validate(f: FieldDef): string {
       if (!value) {
         return f.required ? `请填写${f.label}` : "";
       }
-      return effectiveRunes(value) > NAME_MAX_RUNES ? `最多 ${NAME_MAX_RUNES} 个字` : "";
+      return effectiveRunes(value) > nameMax.value ? `最多 ${nameMax.value} 个字` : "";
     default:
       return "";
   }
@@ -358,7 +359,7 @@ function onSubmit(): void {
           :id="fieldId(f)"
           v-model="values[f.key]"
           type="text"
-          :maxlength="NAME_MAX_RUNES"
+          :maxlength="nameMax"
           placeholder="姓名"
           :autocomplete="f.key === 'handler' ? 'name' : 'off'"
           :enterkeyhint="f.key === 'handler' ? 'next' : 'done'"

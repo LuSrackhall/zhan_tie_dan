@@ -16,12 +16,6 @@ export const AMOUNT_MAX_CENTS = 100_000_000_000;
 export const ATTACHMENTS_MAX = 9999;
 
 /**
- * 姓名类文本字段的长度上限：与服务端 slip.ExtraValueMaxRunes 对齐。
- * 经办人服务端只要求非空，这里取同一上限避免无意义的超长输入。
- */
-export const NAME_MAX_RUNES = 20;
-
-/**
  * Go `unicode.IsSpace` 的 JS 等价字符类，是仓库里唯一的一份空白定义：桌面端与
  * 手机端的 effectiveRunes 都用它。刻意与 `\s` 区分开：`\s` 多算 U+FEFF
  * （Go 不视其为空白）、少算 U+0085（Go 视为空白），两端口径不一致会让
