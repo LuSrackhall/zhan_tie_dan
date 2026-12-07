@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # 发版后核验：下载 GitHub Release 的全部 6 个资产（双平台程序包、3 个验收包、
-# 1 个教程包），校验 zip 结构、二进制大小、macOS 代码签名，以及 4 个验收/教程包
+# 1 个教程包），校验 zip 结构（程序包根目录 = 平台二进制 + THIRD_PARTY_LICENSES.md，
+# 不多不少；许可汇总非空）、二进制大小、macOS 代码签名，以及 4 个验收/教程包
 # 内的 SHA256SUMS，输出可粘贴进验收记录的结论（见 docs/acceptance-checklist.md
 # 的 I 节）。只在开发机（macOS）执行；不会运行下载的二进制。
 #
@@ -101,10 +102,12 @@ for asset in "$win_asset" "$mac_asset" "$tutorial_asset" "${acceptance_assets[@]
   fi
 done
 
-# 核验单个平台资产：zip 完整性与结构（根目录只应有一个平台二进制）、
-# 二进制大小；返回二进制路径（写入全局变量 verified_bin），失败时置空。
+# 核验单个平台资产：zip 完整性与结构（根目录只应有平台二进制 + 第三方许可
+# 汇总，不多不少）、许可汇总非空、二进制大小；返回二进制路径（写入全局变量
+# verified_bin），失败时置空。
 verified_bin=""
 asset_status=""
+licenses_file="THIRD_PARTY_LICENSES.md"
 verify_asset() {
   local asset="$1" expected_bin="$2" platform="$3"
   verified_bin=""
@@ -121,10 +124,12 @@ verify_asset() {
 
   local entries
   entries="$(unzip -Z1 "$zip")"
-  if [ "$entries" = "$expected_bin" ]; then
-    pass "${platform}：结构正确（根目录仅含 ${expected_bin}）"
+  local expected_entries
+  expected_entries="$(printf '%s\n%s\n' "$expected_bin" "$licenses_file" | LC_ALL=C sort)"
+  if [ "$(printf '%s\n' "$entries" | LC_ALL=C sort)" = "$expected_entries" ]; then
+    pass "${platform}：结构正确（根目录含 ${expected_bin} + ${licenses_file}，不多不少）"
   else
-    fail "${platform}：结构不符，期望仅含 ${expected_bin}，实际：$(echo "$entries" | tr '\n' ' ')"
+    fail "${platform}：结构不符，期望仅含 ${expected_bin} 与 ${licenses_file}，实际：$(echo "$entries" | tr '\n' ' ')"
     return 0
   fi
 
@@ -137,12 +142,19 @@ verify_asset() {
     return 0
   fi
 
+  # 第三方许可汇总必须非空（防止打包进空文件或占位文件）。
+  if [ ! -s "$out/$licenses_file" ]; then
+    fail "${platform}：${licenses_file} 为空或不存在"
+    return 0
+  fi
+  pass "${platform}：${licenses_file} 非空（$(human_size "$(file_size "$out/$licenses_file")")）"
+
   local size
   size="$(file_size "$bin")"
   if [ "$size" -ge "$min_bin_size" ] && [ "$size" -le "$max_bin_size" ]; then
     pass "${platform}：二进制大小合理（$(human_size "$size")）"
     verified_bin="$bin"
-    asset_status="通过（unzip -t + 结构 + 大小）"
+    asset_status="通过（unzip -t + 结构 + 许可汇总非空 + 大小）"
   else
     fail "${platform}：二进制大小异常（$(human_size "$size")，期望 5~200 MiB）"
   fi
