@@ -897,6 +897,77 @@ func TestScanColumnsAndPlacement(t *testing.T) {
 
 // --- 缺值留空 ---
 
+// TestAmountMaxFitsCells 钉死「校验上限（999,999,999.99 元）在两个模板上都不被
+// 裁剪」这一几何约束。上限值与 slip.AmountMaxCents 保持一致（pdfgen 不依赖
+// slip，故写死数值）。
+func TestAmountMaxFitsCells(t *testing.T) {
+	g := testGenerator(t)
+	const maxAmount int64 = 99_999_999_999
+
+	// photo-a4：金额小写在金额格内居中，大写在底栏内、栏名右侧，都不带省略号。
+	photo := fullSlip(template.PhotoA4)
+	photo.AmountCents = ptr(maxAmount)
+	photoLay := newPhotoLayout()
+	r := record(t, g, photo)
+	amount := r.mustText(t, "999999999.99")
+	if !inRect(amount.Box, photoLay.Amount, tol) {
+		t.Errorf("上限金额小写越出金额格：%+v / %+v", amount.Box, photoLay.Amount)
+	}
+	if !near(centerX(amount.Box), photoLay.Amount.CenterX()) {
+		t.Errorf("上限金额小写未居中：%.3f vs %.3f", centerX(amount.Box), photoLay.Amount.CenterX())
+	}
+	upper := r.mustText(t, "玖亿玖仟玖佰玖拾玖万玖仟玖佰玖拾玖元玖角玖分")
+	upperLabel := r.mustText(t, "合计人民币（大写）")
+	if !inRect(upper.Box, photoLay.Upper, tol) || upper.Box.X0 < upperLabel.Box.X1 {
+		t.Errorf("上限金额大写越出底栏或压到栏名：upper=%+v label=%+v / %+v", upper.Box, upperLabel.Box, photoLay.Upper)
+	}
+
+	// scan1601-a4：11 个大写格全部有字且各在自己的格子里，小写完整。
+	scan := fullSlip(template.Scan1601A4)
+	scan.AmountCents = ptr(maxAmount)
+	scanLay := newScanLayout()
+	r = record(t, g, scan)
+	cells := rmb.Cells(maxAmount)
+	for i, want := range cells {
+		if want == "" {
+			t.Fatalf("Cells(%d) 第 %d 格应非空：%#v", maxAmount, i, cells)
+		}
+		cell := scanLay.Cells[i]
+		got := r.typedTextsIn(cell)
+		if len(got) != 1 || got[0].Text != want {
+			t.Errorf("第 %d 格（%q）应印大写 %q，实际 %q", i, rmb.CellUnits[i], want, textOf(got))
+			continue
+		}
+		if !inRect(got[0].Box, cell, tol) {
+			t.Errorf("第 %d 格的大写 %q 越出格子：%+v / %+v", i, want, got[0].Box, cell)
+		}
+	}
+	total := r.mustText(t, "999999999.99")
+	if !inRect(total.Box, scanLay.Total, tol) {
+		t.Errorf("上限金额小写越出合计金额格：%+v / %+v", total.Box, scanLay.Total)
+	}
+
+	// 两个模板的金额格位里都没有省略号（摘要格本来就按纸面容量截断，不在此列）。
+	for _, c := range []struct {
+		id    string
+		slip  Slip
+		cells []Rect
+	}{
+		{template.PhotoA4, photo, []Rect{photoLay.Amount, photoLay.Upper}},
+		{template.Scan1601A4, scan, append(scanLay.Cells[:], scanLay.Total)},
+	} {
+		for _, rect := range c.cells {
+			for _, tx := range record(t, g, c.slip).typedTextsIn(rect) {
+				if strings.Contains(tx.Text, "…") {
+					t.Errorf("%s：上限金额被裁剪：%q", c.id, tx.Text)
+				}
+			}
+		}
+	}
+}
+
+func ptr(v int64) *int64 { return &v }
+
 // TestMissingValuesLeaveBlanks 无金额/无日期/无附件/无姓名时对应位置留空且不报错：
 // 预印的栏名、单位字、签字线照常印出，预印层与完整单据完全一致；只有摘要与
 // 经办人的旧数据不印出日期/金额/大写/附件数/证明人，全空的单据一处动态内容

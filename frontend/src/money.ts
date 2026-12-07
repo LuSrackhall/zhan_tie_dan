@@ -9,8 +9,12 @@
 //   100000000 → 壹亿元整；
 //   123456789.12 → 壹亿贰仟叁佰肆拾伍万陆仟柒佰捌拾玖元壹角贰分。
 
-/** 金额上限（分）：10 亿元，与服务端 slip.AmountMaxCents 对齐。 */
-export const AMOUNT_MAX_CENTS = 100_000_000_000;
+/**
+ * 金额上限（分）：999,999,999.99 元，与服务端 slip.AmountMaxCents 对齐。
+ * 整数部分最多 9 位：白底黑框（1601 版）的 11 个大写格位最高到「亿」位，
+ * 恰好能完整呈现大写；≥ 10 亿元时整数部分超出亿位，高位会被丢弃。
+ */
+export const AMOUNT_MAX_CENTS = 99_999_999_999;
 
 /** 附件数上限：与服务端 slip.AttachmentsMax 对齐。 */
 export const ATTACHMENTS_MAX = 9999;
@@ -150,7 +154,7 @@ export function formatCents(cents: number): string {
 
 /**
  * 校验并解析用户输入的元字符串：必须形如 ^\d+(\.\d{1,2})?$，
- * 且金额在 (0, 10 亿元] 内；非法输入返回 null。
+ * 且金额在 (0, AMOUNT_MAX_CENTS] 内；非法输入返回 null。
  */
 export function parseYuanInput(text: string): number | null {
   const trimmed = text.trim();

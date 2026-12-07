@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/LuSrackhall/zhan_tie_dan/internal/rmb"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/slip"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/template"
 )
@@ -517,7 +519,10 @@ func TestCreateSlipInvalidAmountAndDate(t *testing.T) {
 		{"负数金额", prefix + `,"amount_cents":-1}`, "invalid_amount"},
 		{"零金额", prefix + `,"amount_cents":0}`, "invalid_amount"},
 		{"缺金额", prefix + `}`, "invalid_amount"},
-		{"超额金额", prefix + `,"amount_cents":100000000001}`, "invalid_amount"},
+		// 边界由 slip.AmountMaxCents 派生：上限 + 1 分被拒。
+		{"超额金额", prefix + fmt.Sprintf(`,"amount_cents":%d}`, slip.AmountMaxCents+1), "invalid_amount"},
+		// 旧上限 10 亿元现在已超出校验上限。
+		{"旧上限 10 亿元", prefix + `,"amount_cents":100000000000}`, "invalid_amount"},
 		{"日期格式错误", prefix + `,"amount_cents":100,"slip_date":"2026/12/03"}`, "invalid_date"},
 		{"不存在的日期", prefix + `,"amount_cents":100,"slip_date":"2026-02-31"}`, "invalid_date"},
 		{"日期超出范围", prefix + `,"amount_cents":100,"slip_date":"1899-12-31"}`, "invalid_date"},
@@ -969,6 +974,39 @@ func TestVoidSlipRejectsFormContentType(t *testing.T) {
 	}
 	if stored.Status != slip.StatusActive {
 		t.Fatalf("status = %q, want active", stored.Status)
+	}
+}
+
+// TestCreateSlipAtAmountMax 覆盖金额上限本身：恰好等于 slip.AmountMaxCents 的
+// 金额被接受，amount_upper 由 rmb.Upper 派生，且 rmb.Cells 的 11 个大写格位
+// 全部有字（1601 版格位最高到亿位，整数部分 9 位恰好完整呈现）。
+func TestCreateSlipAtAmountMax(t *testing.T) {
+	env := newTestEnv(t)
+	body := fmt.Sprintf(`{"summary":"购买办公用品","handler":"张三","source":"desktop","amount_cents":%d,`+
+		`"attachments":2,"extra":{"witness":"李四"}}`, slip.AmountMaxCents)
+	created := env.createSlipBody(body, lanAddr)
+
+	if created.AmountCents == nil || *created.AmountCents != slip.AmountMaxCents {
+		t.Fatalf("amount_cents = %v，期望 %d", created.AmountCents, slip.AmountMaxCents)
+	}
+	const wantUpper = "玖亿玖仟玖佰玖拾玖万玖仟玖佰玖拾玖元玖角玖分"
+	if created.AmountUpper != wantUpper {
+		t.Fatalf("amount_upper = %q，期望 %q", created.AmountUpper, wantUpper)
+	}
+	cells := rmb.Cells(*created.AmountCents)
+	for i, c := range cells {
+		if c == "" {
+			t.Fatalf("rmb.Cells(%d) = %#v，格位 %d（%s）不应为空", *created.AmountCents, cells, i, rmb.CellUnits[i])
+		}
+	}
+
+	// PDF 渲染路径拿到的也是上限金额。
+	rec := env.do(newRequest(http.MethodGet, "/api/slips/"+created.ID+"/pdf", "", lanAddr))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("pdf status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if env.pdf.last.AmountCents == nil || *env.pdf.last.AmountCents != slip.AmountMaxCents {
+		t.Fatalf("渲染器 AmountCents = %v，期望 %d", env.pdf.last.AmountCents, slip.AmountMaxCents)
 	}
 }
 

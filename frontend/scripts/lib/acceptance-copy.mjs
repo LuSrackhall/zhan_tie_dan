@@ -5,6 +5,8 @@
  *
  * 流程：选模板 → 填单 → 预览 → 打印/另存（另有手机扫码填单）。
  */
+import { AMOUNT_MAX_CENTS, formatCents } from "../../src/money.ts";
+
 export const TUTORIAL_SECTIONS = [
   {
     key: "install",
@@ -57,7 +59,7 @@ export const TUTORIAL_SECTIONS = [
       "字段名称与纸面栏位一致，附件数的单位随模板而定（照片版为「张」，1601 版为「页」）。",
     ],
     note: [
-      "金额需大于 0、最多两位小数，上限 10 亿元。",
+      `金额需大于 0、最多两位小数，上限 ${formatCents(AMOUNT_MAX_CENTS)} 元。`,
       "摘要超出纸面格位时，右侧会提示；打印时只保留格内部分，更长的内容截断为省略号。",
       "日期默认今天，可改为实际报销日期。",
     ],

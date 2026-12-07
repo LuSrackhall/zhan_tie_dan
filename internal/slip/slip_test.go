@@ -267,6 +267,35 @@ func TestDraftValidateRejects(t *testing.T) {
 	}
 }
 
+// TestDraftValidateAmountBoundaries 钉死金额上限的边界：恰好等于
+// AmountMaxCents（999,999,999.99 元）合法，+1 分即非法；上限 +1 与旧上限
+// 10 亿元都落在非法一侧。整数部分最多 9 位是 1601 版 11 个大写格位能完整
+// 呈现大写的前提。
+func TestDraftValidateAmountBoundaries(t *testing.T) {
+	if AmountMaxCents != 99_999_999_999 {
+		t.Fatalf("AmountMaxCents = %d，期望 99999999999", AmountMaxCents)
+	}
+	base := validDraft()
+	accept := []int64{1, AmountMaxCents - 1, AmountMaxCents}
+	for _, cents := range accept {
+		amount := cents
+		d := base
+		d.AmountCents = &amount
+		if err := d.Normalize().Validate(); err != nil {
+			t.Fatalf("Validate(amount=%d) = %v，期望通过", cents, err)
+		}
+	}
+	reject := []int64{-1, AmountMaxCents + 1, 100_000_000_000}
+	for _, cents := range reject {
+		amount := cents
+		d := base
+		d.AmountCents = &amount
+		if err := d.Normalize().Validate(); !errors.Is(err, ErrInvalidAmount) {
+			t.Fatalf("Validate(amount=%d) = %v，期望 errors.Is ErrInvalidAmount", cents, err)
+		}
+	}
+}
+
 // TestDraftValidateAcceptsBoundaries 锁定各范围的两端：金额 1 分与上限、
 // 附件数 0 与上限、证明人与经办人恰好 20 字、scan1601-a4 不要求 witness。
 func TestDraftValidateAcceptsBoundaries(t *testing.T) {

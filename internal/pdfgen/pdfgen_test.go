@@ -130,7 +130,7 @@ func TestDedupeRunes(t *testing.T) {
 }
 
 func TestFormatAmountAndDate(t *testing.T) {
-	cases := map[int64]string{0: "0.00", 5: "0.05", 100: "1.00", 123456: "1234.56", 100_000_000_000: "1000000000.00"}
+	cases := map[int64]string{0: "0.00", 5: "0.05", 100: "1.00", 123456: "1234.56", 99_999_999_999: "999999999.99"}
 	for cents, want := range cases {
 		if got := formatAmount(cents); got != want {
 			t.Errorf("formatAmount(%d) = %q，期望 %q", cents, got, want)

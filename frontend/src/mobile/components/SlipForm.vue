@@ -124,7 +124,7 @@ const summaryCounterText = computed(() =>
     : `有效 ${summaryEffective.value} 字`,
 );
 
-// 金额（分）：非法或超出 (0, 10 亿元] 时为 null；大写预览用本地实现，
+// 金额（分）：非法或超出 (0, AMOUNT_MAX_CENTS] 时为 null；大写预览用本地实现，
 // 服务端结果权威（建单响应里的 amount_upper）。
 const amountCents = computed(() =>
   amountField.value ? parseYuanInput(raw(amountField.value)) : null,
