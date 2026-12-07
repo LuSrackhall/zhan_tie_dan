@@ -216,6 +216,42 @@ async function reopenSlip(page, slipId) {
   await openSlipPreview(page, slipId);
 }
 
+/**
+ * 合计金额格的版式断言（评审 R-1，对齐 Go 侧 TestScanColumnsAndPlacement）：
+ * 「合计金额」栏名与「￥ 小写 元」金额行是两行叠放，栏名必须印在金额行上方
+ * 且两行字形不相交。SVG 的 y 轴向下：栏名的 y 必须小于金额行的 y；两行基线
+ * 间距小于一个字号时字形上下相交（上行字身底 = 基线 + 0.12 字号，下行字身顶
+ * = 基线 - 0.88 字号），因此间距必须不小于字号。
+ */
+async function assertTotalCellStacked(page, amountText) {
+  const stack = await page.evaluate((expected) => {
+    const svg = document.querySelector(".form-preview .sketch");
+    if (!svg) {
+      return null;
+    }
+    const rows = [...svg.querySelectorAll("text")].map((el) => ({
+      text: el.textContent ?? "",
+      y: Number(el.getAttribute("y")),
+      size: Number(el.getAttribute("font-size")),
+      fill: el.getAttribute("fill"),
+    }));
+    const label = rows.find((row) => row.text === "合计金额");
+    // 金额行：合计金额格里的动态墨色数字（示意里墨色只用动态内容）。
+    const amount = rows.find((row) => row.text === expected && row.fill !== "#3F7F6E");
+    return label && amount ? { label, amount } : null;
+  }, amountText);
+  if (!stack) {
+    throw new Error(`右侧示意里未找到「合计金额」栏名或金额行「${amountText}」`);
+  }
+  const gap = stack.amount.y - stack.label.y;
+  if (!(stack.label.y < stack.amount.y) || gap < stack.label.size) {
+    throw new Error(
+      `「合计金额」栏名应印在金额行上方且两行不相交：栏名 y=${stack.label.y}，金额行 y=${stack.amount.y}，间距 ${gap.toFixed(3)}mm（字号 ${stack.label.size.toFixed(3)}mm）`,
+    );
+  }
+  return gap;
+}
+
 async function seedSlip(base) {
   const resp = await fetch(`${base}/api/slips`, {
     method: "POST",
@@ -446,7 +482,7 @@ async function main() {
       {
         action: "模板切换（photo-a4 / scan1601-a4）",
         expected:
-          "顶栏把当前模板切到 scan1601-a4 并保存到服务端；新建页按新模板渲染字段（摘要标签变为「事由」、无「证明人」）；按新模板建单后预览按新模板渲染；再切回 photo-a4；此前建的单子仍按 photo-a4",
+          "顶栏把当前模板切到 scan1601-a4 并保存到服务端；新建页按新模板渲染字段（摘要标签变为「事由」、无「证明人」），右侧示意「合计金额」栏名印在金额行上方且两行不相交；按新模板建单后预览按新模板渲染；再切回 photo-a4；此前建的单子仍按 photo-a4",
         player: "main",
         failurePage: () => page,
       },
@@ -480,6 +516,8 @@ async function main() {
         await page.locator('.slip-form input[type="date"]').fill(slipDate);
         await page.getByPlaceholder("例如：张三").fill(DEMO.handler);
         await page.getByPlaceholder("例如：3").fill("2");
+        // R-1：合计金额栏名与金额行是两行叠放，栏名必须在金额行上方且不相交。
+        const totalGap = await assertTotalCellStacked(page, DEMO.amount);
         step.screenshots.push(
           await capture(page, "按新模板渲染的新建页：字段标签与右侧版式示意都随模板变化", { selector: ".form-panel" }),
         );
@@ -508,7 +546,7 @@ async function main() {
         step.screenshots.push(
           await capture(page, "顶栏「当前模板」切回「绿印粘贴单（照片版）」", { selector: ".template-switch" }),
         );
-        return `当前模板 scan1601-a4 → photo-a4 均已保存到服务端；按 scan1601-a4 建单 ${switchedSlipId}（预览非白像素占比 ${scanRatio.toFixed(4)}），${desktopSlipId} 仍为 photo-a4`;
+        return `当前模板 scan1601-a4 → photo-a4 均已保存到服务端；按 scan1601-a4 建单 ${switchedSlipId}（预览非白像素占比 ${scanRatio.toFixed(4)}；合计金额栏名与金额行基线间距 ${totalGap.toFixed(3)}mm），${desktopSlipId} 仍为 photo-a4`;
       },
     );
 

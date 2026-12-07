@@ -18,7 +18,11 @@ import type { FieldDef } from "./api";
 export const PAGE_W = 297;
 export const PAGE_H = 210;
 
-/** 预印绿与动态墨色，与 pdfgen.InkPreprinted / InkTyped 及设计 token 一致。 */
+/**
+ * 预印绿与 pdfgen.InkPreprinted 是同一个值（#3F7F6E）。动态内容墨色取设计
+ * token --ink（#1C2420），与 PDF 的 InkTyped（纯黑 #000000）不同：示意偏柔和，
+ * 纸面以 PDF 为准。
+ */
 const PRE = "#3F7F6E";
 const TYPED = "#1C2420";
 
@@ -343,11 +347,15 @@ function formatAmount(cents: number): string {
   return `${cents < 0 ? "-" : ""}${Math.trunc(abs / 100)}.${String(abs % 100).padStart(2, "0")}`;
 }
 
-/** 单元格里的预印栏名：居中；带字距放不下时去掉字距，仍放不下则截断。 */
-function drawCellLabel(svg: Svg, text: string, r: Rect, spacing: number): void {
+/**
+ * 单元格里的预印栏名：水平居中；垂直方向默认取格中心基线，传入 baseline 时
+ * 用传入的基线（例如合计金额格里与金额行叠放的上排基线）。带字距放不下时去掉
+ * 字距，仍放不下则截断。
+ */
+function drawCellLabel(svg: Svg, text: string, r: Rect, spacing: number, baseline = centerBaseline(r)): void {
   const maxW = r.w - 2 * CELL_PAD_X;
   const ls = textWidth(text, LABEL_MM, spacing) > maxW ? 0 : spacing;
-  svg.pre(fitLine(text, maxW, LABEL_MM, ls), centerX(r), centerBaseline(r), { center: true, spacing: ls });
+  svg.pre(fitLine(text, maxW, LABEL_MM, ls), centerX(r), baseline, { center: true, spacing: ls });
 }
 
 function drawTitle(svg: Svg, baseline: number): void {
@@ -583,7 +591,8 @@ function drawScan(svg: Svg, labels: SketchLabels, v: SketchValues, unit: string)
     LABEL_MM,
     LABEL_MM,
   );
-  drawCellLabel(svg, labels.amount, total, 0.6);
+  // 栏名在上、金额行在下，两行整体在格内居中（对应 scan.go 的 stackBaselines）。
+  drawCellLabel(svg, labels.amount, total, 0.6, totalLabelBaseline);
   const text = v.amountCents === null || v.amountCents === undefined ? "" : formatAmount(v.amountCents);
   const slot = Math.max(COUNT_SLOT, textWidth(text, LABEL_MM));
   const yenW = textWidth("￥", LABEL_MM);
@@ -594,7 +603,6 @@ function drawScan(svg: Svg, labels: SketchLabels, v: SketchValues, unit: string)
     svg.typed(text, numX, totalAmountBaseline);
   }
   svg.pre("元", numX + slot + SIG_GAP, totalAmountBaseline);
-  void totalLabelBaseline;
 
   const colW = form.w / 3;
   drawSignature(svg, form.x, signBaseline, colW, labels.handler, v.handler ?? "");
