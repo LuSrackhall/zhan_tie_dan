@@ -82,6 +82,106 @@ func TestNormalizeDropsUndeclaredExtraKeys(t *testing.T) {
 	}
 }
 
+// coreKeys 是全部公共字段的 key：它们各有顶层列，不经 extra 存储。
+var coreKeys = []string{
+	template.FieldDate,
+	template.FieldSummary,
+	template.FieldAmount,
+	template.FieldHandler,
+	template.FieldAttachments,
+}
+
+// TestNormalizeDropsCoreExtraKeys 锁定公共字段的 key 不进 extra：两个模板都
+// 声明了这些字段（Core: true），但值各有顶层列。留在 extra 里会让同一份数据
+// 有两个来源、绕过顶层的长度校验，并让单据响应随请求体膨胀。顶层值不受影响。
+func TestNormalizeDropsCoreExtraKeys(t *testing.T) {
+	huge := strings.Repeat("字", 200_000)
+	for _, templateID := range []string{template.PhotoA4, template.Scan1601A4} {
+		// scan1601-a4 不声明 witness：专有字段按模板而定，核心 key 的丢弃
+		// 规则与模板无关。
+		wantExtra := map[string]string{template.FieldWitness: "李四"}
+		if templateID == template.Scan1601A4 {
+			wantExtra = nil
+		}
+		for _, key := range coreKeys {
+			t.Run(templateID+"/"+key, func(t *testing.T) {
+				d := validDraft()
+				d.TemplateID = templateID
+				// 与专有字段同单提交，核心 key 单独被丢弃、专有字段保留。
+				d.Extra = map[string]string{template.FieldWitness: "李四", key: huge}
+				n := d.Normalize()
+				if _, ok := n.Extra[key]; ok {
+					t.Fatalf("Normalize() 保留了公共字段 key %q：%v", key, n.Extra)
+				}
+				if !reflect.DeepEqual(n.Extra, wantExtra) {
+					t.Fatalf("Normalize().Extra = %v，期望 %v", n.Extra, wantExtra)
+				}
+				// 顶层值原样保留，且没被 extra 里的同名 key 覆盖。
+				if n.Summary != d.Summary || n.Handler != d.Handler {
+					t.Fatalf("Normalize() 改动了顶层字段：%+v", n)
+				}
+				// 调用方的 map 不被改动。
+				if d.Extra[key] != huge {
+					t.Fatalf("Normalize() 改动了调用方的 Extra")
+				}
+			})
+		}
+	}
+
+	// 只带核心 key 时 Extra 归零（nil），建单照常通过（scan1601-a4 无必填专有字段）。
+	d := validDraft()
+	d.TemplateID = template.Scan1601A4
+	d.Extra = map[string]string{template.FieldSummary: huge, template.FieldHandler: "王五"}
+	n := d.Normalize()
+	if n.Extra != nil {
+		t.Fatalf("Normalize().Extra = %v，期望 nil", n.Extra)
+	}
+	if err := n.Validate(); err != nil {
+		t.Fatalf("Validate() = %v，期望通过", err)
+	}
+}
+
+// TestHandlerMaxLength 覆盖经办人的服务端长度上限：按码点计、空白也算字
+// （首尾空白已由 Normalize 去除）。恰好 20 个字通过，21 个字以
+// ErrFieldTooLong 拒绝；emoji 按码点计。
+func TestHandlerMaxLength(t *testing.T) {
+	cases := []struct {
+		name    string
+		handler string
+		wantErr bool
+	}{
+		{"20 个字", strings.Repeat("张", HandlerMaxRunes), false},
+		{"21 个字", strings.Repeat("张", HandlerMaxRunes+1), true},
+		{"20 个字加首尾空白", "  " + strings.Repeat("张", HandlerMaxRunes) + "　", false},
+		{"21 个字加首尾空白", "  " + strings.Repeat("张", HandlerMaxRunes+1) + "　", true},
+		{"20 个表情", strings.Repeat("😀", HandlerMaxRunes), false},
+		{"21 个表情", strings.Repeat("😀", HandlerMaxRunes+1), true},
+		{"20 个字含中间空白", strings.Repeat("张 ", HandlerMaxRunes/2), false},
+		{"21 个字含中间空白", strings.Repeat("张 ", HandlerMaxRunes/2) + "张", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			d := validDraft()
+			d.Handler = tc.handler
+			err := d.Normalize().Validate()
+			if !tc.wantErr {
+				if err != nil {
+					t.Fatalf("Validate() = %v，期望通过", err)
+				}
+				return
+			}
+			if !errors.Is(err, ErrFieldTooLong) {
+				t.Fatalf("Validate() = %v，期望 errors.Is ErrFieldTooLong", err)
+			}
+			for _, want := range []string{"经办人最多 20 个字", "当前 21 个字"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Fatalf("错误信息应说明「%s」：%v", want, err)
+				}
+			}
+		})
+	}
+}
+
 func TestDraftNormalizeAndValidate(t *testing.T) {
 	amount := int64(123456)
 	attachments := 2
@@ -107,7 +207,7 @@ func TestDraftNormalizeAndValidate(t *testing.T) {
 		t.Fatalf("Normalize() 未修剪专有字段值：%q", got)
 	}
 	if _, ok := n.Extra[template.FieldSummary]; ok {
-		t.Fatalf("Normalize() 应丢弃空白专有字段值：%v", n.Extra)
+		t.Fatalf("Normalize() 应丢弃公共字段 key：%v", n.Extra)
 	}
 	if err := n.Validate(); err != nil {
 		t.Fatalf("Validate() = %v，期望通过", err)
@@ -138,6 +238,7 @@ func TestDraftValidateRejects(t *testing.T) {
 		{"摘要只有空白", func(d *Draft) { d.Summary = "　　 \t\n" }, ErrSummaryRequired},
 		{"摘要过长", func(d *Draft) { d.Summary = strings.Repeat("摘", SummaryMaxRunes+1) }, ErrSummaryTooLong},
 		{"空经办人", func(d *Draft) { d.Handler = "\t\n" }, ErrHandlerRequired},
+		{"经办人过长", func(d *Draft) { d.Handler = strings.Repeat("张", HandlerMaxRunes+1) }, ErrFieldTooLong},
 		{"未知来源", func(d *Draft) { d.Source = "web" }, ErrInvalidSource},
 		{"空来源", func(d *Draft) { d.Source = "" }, ErrInvalidSource},
 		{"缺金额", func(d *Draft) { d.AmountCents = nil }, ErrInvalidAmount},
@@ -167,7 +268,7 @@ func TestDraftValidateRejects(t *testing.T) {
 }
 
 // TestDraftValidateAcceptsBoundaries 锁定各范围的两端：金额 1 分与上限、
-// 附件数 0 与上限、证明人恰好 20 字、scan1601-a4 不要求 witness。
+// 附件数 0 与上限、证明人与经办人恰好 20 字、scan1601-a4 不要求 witness。
 func TestDraftValidateAcceptsBoundaries(t *testing.T) {
 	minAmount := int64(1)
 	maxAmount := AmountMaxCents
@@ -185,6 +286,7 @@ func TestDraftValidateAcceptsBoundaries(t *testing.T) {
 		{"证明人 20 字", func(d *Draft) {
 			d.Extra = map[string]string{template.FieldWitness: strings.Repeat("王", ExtraValueMaxRunes)}
 		}},
+		{"经办人 20 字", func(d *Draft) { d.Handler = strings.Repeat("张", HandlerMaxRunes) }},
 		{"摘要 120 字", func(d *Draft) { d.Summary = strings.Repeat("摘", SummaryMaxRunes) }},
 		{"无日期（store 补当天）", func(d *Draft) { d.SlipDate = nil }},
 		{"scan1601-a4 无 witness", func(d *Draft) {
@@ -208,8 +310,12 @@ func TestDraftValidateAcceptsBoundaries(t *testing.T) {
 				t.Fatalf("Validate() = %v，期望通过", err)
 			}
 			for key := range n.Extra {
-				if _, ok := template.Field(mustTemplate(t, n.TemplateID), key); !ok {
+				f, ok := template.Field(mustTemplate(t, n.TemplateID), key)
+				if !ok {
 					t.Fatalf("Normalize() 保留了模板 %s 未声明的 key %q：%v", n.TemplateID, key, n.Extra)
+				}
+				if f.Core {
+					t.Fatalf("Normalize() 保留了公共字段 key %q：%v", key, n.Extra)
 				}
 			}
 		})

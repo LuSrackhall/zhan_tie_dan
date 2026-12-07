@@ -49,7 +49,7 @@ var (
 	ErrInvalidAttachments  = errors.New("附件数不合法")
 	// ErrFieldRequired 表示模板专有字段缺失；错误信息携带字段 key 与标签。
 	ErrFieldRequired = errors.New("必填项未填")
-	// ErrFieldTooLong 表示模板专有字段超出长度上限。
+	// ErrFieldTooLong 表示模板专有字段或经办人超出长度上限。
 	ErrFieldTooLong = errors.New("字段内容过长")
 )
 
@@ -68,6 +68,10 @@ const (
 	AttachmentsMax = 9999
 	// ExtraValueMaxRunes 是模板专有字段值的长度上限（证明人等姓名）。
 	ExtraValueMaxRunes = 20
+	// HandlerMaxRunes 是经办人的长度上限：按码点计、空白也算字（首尾空白已由
+	// Normalize 去除）。与 ExtraValueMaxRunes 同值——纸面上两者都是姓名栏，
+	// 容量相同；改动任一值时另一处要同步。
+	HandlerMaxRunes = 20
 )
 
 // Slip 是一张已持久化的粘贴单。VoidedAt 仅在作废后非空。
@@ -93,7 +97,8 @@ type Slip struct {
 
 // Draft 是新建粘贴单的输入；ID 与时间戳由 store 分配。
 // TemplateID 必须是已注册模板；SlipDate 为 nil 时 store 缺省取服务器当天。
-// Extra 只保留 TemplateID 声明的专有字段（Normalize 时丢弃其余 key）。
+// Extra 只保留 TemplateID 声明的专有字段（Normalize 时丢弃其余 key 与公共
+// 字段的 key——公共字段走顶层列，不经 extra 存储）。
 type Draft struct {
 	TemplateID  string
 	Summary     string
@@ -106,7 +111,7 @@ type Draft struct {
 }
 
 // Normalize 去除必填文本的首尾空白，并把来源规范为小写；
-// 同时按草稿绑定的模板丢弃 extra 里该模板未声明的 key。
+// 同时按草稿绑定的模板丢弃 extra 里该模板未声明的 key 与公共字段的 key。
 func (d Draft) Normalize() Draft {
 	out := d
 	out.TemplateID = strings.TrimSpace(d.TemplateID)
@@ -118,11 +123,13 @@ func (d Draft) Normalize() Draft {
 }
 
 // normalizeExtra 修剪专有字段值的首尾空白并复制一份，调用方后续修改原 map
-// 不会影响已规范化的草稿；空值条目直接丢弃。模板未声明的 key 一并丢弃：
-// 客户端可能按旧模板提交（桌面切了模板而手机页没刷新），把别的模板的专有
-// 字段写进本单既污染数据，也不会印在纸上。模板未知时（非法 template_id，
-// 交由 Validate 报错）原样保留，不做猜测。读路径不经过这里，库里已有的
-// 未知 key 仍原样读出。
+// 不会影响已规范化的草稿；空值条目直接丢弃。模板未声明的 key 与公共字段
+// （Core）的 key 一并丢弃：公共字段各有自己的顶层列（摘要、经办人、金额、
+// 日期、附件数），不经 extra 存储——把它们留在 extra 里既让同一份数据有两个
+// 来源、绕过顶层的长度校验，也让单据响应随请求体膨胀。客户端可能按旧模板
+// 提交（桌面切了模板而手机页没刷新），把别的模板的专有字段写进本单既污染
+// 数据，也不会印在纸上。模板未知时（非法 template_id，交由 Validate 报错）
+// 原样保留，不做猜测。读路径不经过这里，库里已有的未知 key 仍原样读出。
 func normalizeExtra(extra map[string]string, templateID string) map[string]string {
 	if len(extra) == 0 {
 		return nil
@@ -131,7 +138,7 @@ func normalizeExtra(extra map[string]string, templateID string) map[string]strin
 	out := make(map[string]string, len(extra))
 	for k, v := range extra {
 		if known {
-			if _, ok := template.Field(tmpl, k); !ok {
+			if f, ok := template.Field(tmpl, k); !ok || f.Core {
 				continue
 			}
 		}
@@ -146,9 +153,9 @@ func normalizeExtra(extra map[string]string, templateID string) map[string]strin
 }
 
 // Validate 校验模板、必填项、来源取值与金额/日期/附件数范围。先用 Normalize
-// 处理输入（Normalize 已按模板丢弃未声明的专有字段 key）。校验规则来自模板定义：
-// 公共字段对所有模板一致，模板专有字段按模板的 Required 判定。只在建单时调用——
-// 旧数据不满足新规则时原样保留。
+// 处理输入（Normalize 已按模板丢弃未声明的专有字段 key 与公共字段 key）。
+// 校验规则来自模板定义：公共字段对所有模板一致，模板专有字段按模板的
+// Required 判定。只在建单时调用——旧数据不满足新规则时原样保留。
 func (d Draft) Validate() error {
 	tmpl, ok := template.Get(d.TemplateID)
 	if !ok {
@@ -166,6 +173,9 @@ func (d Draft) Validate() error {
 	}
 	if d.Handler == "" {
 		return ErrHandlerRequired
+	}
+	if n := utf8.RuneCountInString(d.Handler); n > HandlerMaxRunes {
+		return fmt.Errorf("%w：经办人最多 %d 个字，当前 %d 个字", ErrFieldTooLong, HandlerMaxRunes, n)
 	}
 	if d.AmountCents == nil {
 		return fmt.Errorf("%w：金额不能为空", ErrInvalidAmount)
