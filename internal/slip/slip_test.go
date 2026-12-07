@@ -87,6 +87,7 @@ func TestDraftValidateRejects(t *testing.T) {
 		{"空模板", func(d *Draft) { d.TemplateID = "" }, ErrInvalidTemplate},
 		{"空摘要", func(d *Draft) { d.Summary = "  " }, ErrSummaryRequired},
 		{"摘要只有空白", func(d *Draft) { d.Summary = "　　 \t\n" }, ErrSummaryRequired},
+		{"摘要过长", func(d *Draft) { d.Summary = strings.Repeat("摘", SummaryMaxRunes+1) }, ErrSummaryTooLong},
 		{"空经办人", func(d *Draft) { d.Handler = "\t\n" }, ErrHandlerRequired},
 		{"未知来源", func(d *Draft) { d.Source = "web" }, ErrInvalidSource},
 		{"空来源", func(d *Draft) { d.Source = "" }, ErrInvalidSource},
@@ -135,6 +136,7 @@ func TestDraftValidateAcceptsBoundaries(t *testing.T) {
 		{"证明人 20 字", func(d *Draft) {
 			d.Extra = map[string]string{template.FieldWitness: strings.Repeat("王", ExtraValueMaxRunes)}
 		}},
+		{"摘要 120 字", func(d *Draft) { d.Summary = strings.Repeat("摘", SummaryMaxRunes) }},
 		{"无日期（store 补当天）", func(d *Draft) { d.SlipDate = nil }},
 		{"scan1601-a4 无 witness", func(d *Draft) {
 			d.TemplateID = template.Scan1601A4
@@ -195,6 +197,46 @@ func TestSummaryMinLength(t *testing.T) {
 			}
 			if !strings.Contains(err.Error(), "至少要 6 个字") {
 				t.Fatalf("错误信息应说明「至少要 6 个字」：%v", err)
+			}
+		})
+	}
+}
+
+// TestSummaryMaxLength 覆盖摘要长度上限：按码点计、空白也算字（首尾空白已由
+// Normalize 去除）。恰好 120 个字通过，121 个字被拒。下限按有效字数、上限按
+// 总字数，两条规则各管各的。
+func TestSummaryMaxLength(t *testing.T) {
+	cases := []struct {
+		name    string
+		summary string
+		wantErr error
+	}{
+		{"120 个字", strings.Repeat("摘", SummaryMaxRunes), nil},
+		{"121 个字", strings.Repeat("摘", SummaryMaxRunes+1), ErrSummaryTooLong},
+		{"120 个字含换行", strings.Repeat("摘\n", SummaryMaxRunes/2), nil},
+		{"121 个字含换行", strings.Repeat("摘\n", SummaryMaxRunes/2) + "摘", ErrSummaryTooLong},
+		{"中间空白计入上限", strings.Repeat("摘 ", SummaryMaxRunes/2) + "摘", ErrSummaryTooLong},
+		{"首尾空白不计入", " " + strings.Repeat("摘", SummaryMaxRunes) + "　", nil},
+		// 上限按码点计、不按 UTF-16 码元或字素簇：120 个表情算 120 个字。
+		{"120 个表情", strings.Repeat("😀", SummaryMaxRunes), nil},
+		{"121 个表情", strings.Repeat("😀", SummaryMaxRunes+1), ErrSummaryTooLong},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			d := validDraft()
+			d.Summary = tc.summary
+			err := d.Normalize().Validate()
+			if tc.wantErr == nil {
+				if err != nil {
+					t.Fatalf("Validate() = %v，期望通过", err)
+				}
+				return
+			}
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("Validate() = %v，期望 errors.Is %v", err, tc.wantErr)
+			}
+			if !strings.Contains(err.Error(), "最多 120 个字") || !strings.Contains(err.Error(), "当前 121 个字") {
+				t.Fatalf("错误信息应说明「最多 120 个字，当前 121 个字」：%v", err)
 			}
 		})
 	}

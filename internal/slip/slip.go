@@ -36,6 +36,7 @@ const (
 var (
 	ErrSummaryRequired = errors.New("摘要不能为空")
 	ErrSummaryTooShort = errors.New("摘要太短")
+	ErrSummaryTooLong  = errors.New("摘要太长")
 	ErrHandlerRequired = errors.New("经办人不能为空")
 	ErrInvalidSource   = errors.New("来源必须是 desktop 或 mobile")
 	ErrInvalidStatus   = errors.New("未知的粘贴单状态")
@@ -58,6 +59,11 @@ const (
 	// SummaryMinRunes 是摘要的有效字符数下限：去除所有空白（含全角空格
 	// U+3000）后至少这么多字符，摘要才算把一件事说清楚。
 	SummaryMinRunes = 6
+	// SummaryMaxRunes 是摘要的字符数上限：按码点计、空白也算字（首尾空白已由
+	// Normalize 去除）。与下限不同口径——下限问「说没说清楚」，上限问「纸面
+	// 装不装得下」，排版占位的是字符本身。给纸面容量留余量；仍超出格位的
+	// 部分在 PDF 里截断为省略号。
+	SummaryMaxRunes = 120
 	// AttachmentsMax 是附件数上限。
 	AttachmentsMax = 9999
 	// ExtraValueMaxRunes 是模板专有字段值的长度上限（证明人等姓名）。
@@ -141,6 +147,9 @@ func (d Draft) Validate() error {
 	}
 	if n := EffectiveRunes(d.Summary); n < SummaryMinRunes {
 		return fmt.Errorf("%w：摘要去掉空白后只有 %d 个字，至少要 %d 个字", ErrSummaryTooShort, n, SummaryMinRunes)
+	}
+	if n := utf8.RuneCountInString(d.Summary); n > SummaryMaxRunes {
+		return fmt.Errorf("%w：摘要最多 %d 个字，当前 %d 个字", ErrSummaryTooLong, SummaryMaxRunes, n)
 	}
 	if d.Handler == "" {
 		return ErrHandlerRequired

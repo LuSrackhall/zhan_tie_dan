@@ -14,6 +14,9 @@
  *     DecompressionStream / OffscreenCanvas），/app 与 /m 预览仍须渲染。
  *     worker realm 的删除由脚本内置反向代理在 worker 产物响应前注入，
  *     页面用 Playwright init script 删除。
+ *  5. 摘要长度上限（R-3 回归）：上限由服务端接口下发，桌面端 121 个字被拦截、
+ *     手机端截到上限，恰好 120 个字两端提示已达上限并可提交；服务端对 121 个字
+ *     返回 400 field_too_long。
  *
  * 播种的粘贴单与手机表单都按「当前模板」（默认 photo-a4）填齐必填项：金额、
  * 附件数与模板专有字段「证明人」缺一不可，摘要至少 6 个有效字。
@@ -53,6 +56,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   assertNoErrorPanel,
+  assertSummaryMaxLengthRule,
   buildServerBinary,
   canvasCount,
   checkStaticBlocks,
@@ -175,6 +179,39 @@ async function checkMobileFlow(browser, baseUrl, { simulateOldApis, label }) {
     }
     record(`${label} 预览渲染`, true, `非白像素占比 ${ratio.toFixed(4)}`);
     record(`${label} 无页面异常`, pageErrors.length === 0, pageErrors.join(" | ") || "无 pageerror");
+  } finally {
+    await context.close();
+  }
+}
+
+/**
+ * R-3 回归：摘要长度上限来自服务端接口；桌面端 121 个字被拦截，手机端截到上限，
+ * 恰好 120 个字两端提示已达上限并可提交；服务端 120 通过、121 拒绝。
+ */
+async function checkSummaryMaxLength(browser, baseUrl) {
+  const context = await browser.newContext({ viewport: { width: 1000, height: 700 } });
+  try {
+    const page = await context.newPage();
+    const pageErrors = [];
+    page.on("pageerror", (err) => pageErrors.push(String(err)));
+    await page.goto(`${baseUrl}/app/`, { waitUntil: "domcontentloaded" });
+    await page.locator(".app-nav button", { hasText: "新建粘贴单" }).click();
+    await page.locator(".slip-form").waitFor({ state: "visible", timeout: 20000 });
+    // 摘要之外只需填经办人：按钮的禁用只取决于摘要长度。
+    await page.getByPlaceholder("例如：张三").fill("冒烟");
+
+    const mobilePage = await context.newPage();
+    mobilePage.on("pageerror", (err) => pageErrors.push(String(err)));
+    await mobilePage.goto(`${baseUrl}/m/`, { waitUntil: "domcontentloaded" });
+
+    const detail = await assertSummaryMaxLengthRule({
+      baseUrl,
+      page,
+      fillDesktop: async () => {},
+      mobilePage,
+    });
+    record("摘要长度上限（桌面/手机/服务端同源）", true, detail);
+    record("摘要长度上限无页面异常", pageErrors.length === 0, pageErrors.join(" | ") || "无 pageerror");
   } finally {
     await context.close();
   }
@@ -305,6 +342,9 @@ async function main() {
     } finally {
       await proxy.close();
     }
+
+    // 5：摘要长度上限（R-3 回归）——桌面/手机/服务端同源。
+    await checkSummaryMaxLength(browser, baseUrl);
 
     finish(results.every((item) => item.ok));
   } finally {

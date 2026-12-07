@@ -352,6 +352,8 @@ func (s *Server) writeSlipError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusBadRequest, "field_required", err.Error())
 	case errors.Is(err, slip.ErrFieldTooLong):
 		writeError(w, http.StatusBadRequest, "field_too_long", err.Error())
+	case errors.Is(err, slip.ErrSummaryTooLong):
+		writeError(w, http.StatusBadRequest, "field_too_long", err.Error())
 	case errors.Is(err, slip.ErrSummaryRequired),
 		errors.Is(err, slip.ErrHandlerRequired),
 		errors.Is(err, slip.ErrInvalidSource),
