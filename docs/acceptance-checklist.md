@@ -157,7 +157,7 @@
 
 | 编号 | 步骤 | 预期结果 | 实测结果 |
 |---|---|---|---|
-| I-1 | 在仓库根目录执行 `scripts/verify-release.sh <tag>`（如 `scripts/verify-release.sh v0.5.0`；需已登录 `gh`） | 退出码 0：6 个 zip 全部下载成功；双平台包 `unzip -t` 完整性通过、根目录仅含对应平台二进制（`zhan-tie-dan.exe` / `zhan-tie-dan`）且大小在合理区间，macOS 包内二进制 `codesign --verify --strict` 通过（ad-hoc）；3 个验收包与 1 个教程包 `unzip -t` 通过、包内文件清单与约定一致、`SHA256SUMS` 与包内文件逐个重算一致、PDF 以 `%PDF-` 开头且 HTML/录像非空；输出「核验结论」表格，可整段粘贴到本清单/PR 描述 | |
+| I-1 | 在仓库根目录执行 `scripts/verify-release.sh <tag>`（如 `scripts/verify-release.sh v0.5.0`；需已登录 `gh`） | 退出码 0：6 个 zip 全部下载成功；双平台包 `unzip -t` 完整性通过、根目录含对应平台二进制（`zhan-tie-dan.exe` / `zhan-tie-dan`）与 `THIRD_PARTY_LICENSES.md` 且不多不少、许可汇总非空、二进制大小在合理区间，macOS 包内二进制 `codesign --verify --strict` 通过（ad-hoc）；3 个验收包与 1 个教程包 `unzip -t` 通过、包内文件清单与约定一致、`SHA256SUMS` 与包内文件逐个重算一致、PDF 以 `%PDF-` 开头且 HTML/录像非空；输出「核验结论」表格，可整段粘贴到本清单/PR 描述 | |
 
 ## J. 三端自动验收报告与教程包怎么看（自动项，CI / Release 产出）
 

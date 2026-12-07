@@ -19,6 +19,9 @@
 - Windows 10/11（x64）：`zhan-tie-dan-<版本>-windows-amd64.zip`
 - macOS（Apple Silicon）：`zhan-tie-dan-<版本>-macos-arm64.zip`
 
+两个 zip 的根目录除平台二进制外都附带 `THIRD_PARTY_LICENSES.md`（随二进制分发的
+第三方组件的版本、许可类型与许可全文）。
+
 ## 构建
 
 ```bash
@@ -44,6 +47,10 @@ Line Tools（macOS）、wails3 CLI（与 go.mod 中 wails 版本一致，当前 
   6.5.438，Apache License 2.0）：桌面预览（/app）与手机预览（/m）共用同一
   依赖版本，由 Vite 打包进单二进制，不引入 CDN、保持离线可用。升级时改
   `frontend/package.json` 并跑一遍两端 PDF 预览回归。
+- 界面使用 [Vue](https://vuejs.org/)（npm 包 `vue` 3.5.46，MIT）。
+- 随二进制分发的全部第三方组件（前端与 Go 依赖）的许可汇总见仓库根目录的
+  [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md)；升级依赖后按该文件
+  顶部的「生成方式」重新生成。
 
 ## 文档
 
@@ -73,7 +80,8 @@ Release 资产共 6 个（验收证据链随版本发布）：
 「▶ 看本步过程」录像跳转。
 
 Release 创建后，在 macOS 开发机执行发版核验（下载全部 6 个资产 → zip 结构与
-二进制大小校验 → macOS 包内二进制 `codesign --verify --strict` → 4 个验收/教程包
+二进制大小校验（程序包根目录 = 平台二进制 + `THIRD_PARTY_LICENSES.md`，不多不少，
+且许可汇总非空）→ macOS 包内二进制 `codesign --verify --strict` → 4 个验收/教程包
 的 `SHA256SUMS` 逐个重算），输出可直接粘贴进验收记录的结论：
 
 ```bash
