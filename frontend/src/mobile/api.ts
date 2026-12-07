@@ -20,10 +20,18 @@ export interface FieldDef {
   unit?: string;
 }
 
-/** GET /api/template/current 的响应体。 */
+/**
+ * GET /api/template/current 的响应体。summary_min_runes / summary_max_runes
+ * 是服务端 slip.SummaryMinRunes / slip.SummaryMaxRunes：表单的计数、提示与
+ * 提交校验只用这两个值，前端不自带常量。
+ */
 export interface CurrentTemplate {
   template_id: string;
   template_name: string;
+  /** 摘要去掉空白后的有效字符数下限。 */
+  summary_min_runes: number;
+  /** 摘要字符数上限（按码点计，空白也算字）。 */
+  summary_max_runes: number;
   fields: FieldDef[];
 }
 
@@ -121,7 +129,13 @@ export async function fetchCurrentTemplate(): Promise<CurrentTemplate> {
     throw await toApiError(resp, "加载表单失败");
   }
   const body = (await resp.json()) as CurrentTemplate;
-  if (!body || !Array.isArray(body.fields) || body.fields.length === 0) {
+  if (
+    !body ||
+    !Array.isArray(body.fields) ||
+    body.fields.length === 0 ||
+    !Number.isInteger(body.summary_min_runes) ||
+    !Number.isInteger(body.summary_max_runes)
+  ) {
     throw new SlipApiError("invalid_response", "表单定义加载失败，请刷新重试", 0);
   }
   return body;

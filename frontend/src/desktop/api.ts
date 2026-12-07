@@ -24,10 +24,18 @@ export interface TemplateInfo {
   fields: FieldDef[];
 }
 
-/** 模板设置：当前模板 + 全部内置模板（GET/PUT /api/settings/template）。 */
+/**
+ * 模板设置：当前模板 + 全部内置模板 + 摘要长度上下限
+ * （GET/PUT /api/settings/template）。上下限由服务端 slip.SummaryMinRunes /
+ * slip.SummaryMaxRunes 下发，表单校验与计数只认这两个值，前端不自带常量。
+ */
 export interface TemplateSettings {
   template: string;
   templates: TemplateInfo[];
+  /** 摘要去掉空白后的有效字符数下限。 */
+  summary_min_runes: number;
+  /** 摘要字符数上限（按码点计，空白也算字）。 */
+  summary_max_runes: number;
 }
 
 /** 粘贴单 API 表示（与 internal/httpapi 的 slipJSON 对应）。 */

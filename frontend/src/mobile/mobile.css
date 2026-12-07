@@ -156,6 +156,27 @@ body {
   color: var(--danger);
 }
 
+/* 摘要长度计数：有效字数与「n/上限」并排，两者各自变色互不影响。 */
+.summary-counts {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px 10px;
+  min-width: 0;
+}
+
+.summary-limit {
+  color: var(--ink-muted);
+  font-size: 0.75rem;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.summary-limit.is-over {
+  color: var(--danger);
+}
+
 .field textarea,
 .field input {
   display: block;

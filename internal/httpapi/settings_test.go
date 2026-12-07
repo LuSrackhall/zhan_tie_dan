@@ -5,9 +5,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/LuSrackhall/zhan_tie_dan/internal/config"
+	"github.com/LuSrackhall/zhan_tie_dan/internal/slip"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/template"
 )
 
@@ -58,6 +60,57 @@ func fieldByKey(t *testing.T, fields []fieldJSON, key string) fieldJSON {
 	}
 	t.Fatalf("字段数组缺少 %s：%+v", key, fields)
 	return fieldJSON{}
+}
+
+// assertSummaryLimits 确认响应下发的摘要长度上下限等于服务端常量
+// （slip.SummaryMinRunes / slip.SummaryMaxRunes）。两端表单只认这两个值，
+// 前端不自带常量，所以这里与建单校验对照的是同一份定义。
+func assertSummaryLimits(t *testing.T, min, max int) {
+	t.Helper()
+	if min != slip.SummaryMinRunes || max != slip.SummaryMaxRunes {
+		t.Fatalf("摘要长度上下限 = %d/%d，期望 %d/%d", min, max, slip.SummaryMinRunes, slip.SummaryMaxRunes)
+	}
+}
+
+// TestSummaryLimitsPublished 覆盖摘要长度上下限的单一来源：桌面端读的
+// GET /api/settings/template 与手机端读的 GET /api/template/current 下发同一组值，
+// 且接口下发的上限就是建单校验的上限（120 通过、121 拒绝）。
+func TestSummaryLimitsPublished(t *testing.T) {
+	env := newTestEnv(t)
+
+	rec := env.do(newRequest(http.MethodGet, "/api/settings/template", "", loopbackAddr))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET settings/template status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	setting := decodeTemplateSetting(t, rec.Body.Bytes())
+	assertSummaryLimits(t, setting.SummaryMinRunes, setting.SummaryMaxRunes)
+
+	// 手机端从局域网访问当前模板接口，拿到的上下限相同。
+	rec = env.do(newRequest(http.MethodGet, "/api/template/current", "", lanAddr))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET template/current status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	current := decodeCurrentTemplate(t, rec.Body.Bytes())
+	assertSummaryLimits(t, current.SummaryMinRunes, current.SummaryMaxRunes)
+
+	// 切换模板不改变上下限（它们来自 slip 包，与模板无关）；PUT 响应同样下发。
+	if rec := env.do(newJSONPut("/api/settings/template", `{"template":"scan1601-a4"}`, loopbackAddr)); rec.Code != http.StatusOK {
+		t.Fatalf("PUT settings/template status = %d", rec.Code)
+	} else {
+		put := decodeTemplateSetting(t, rec.Body.Bytes())
+		assertSummaryLimits(t, put.SummaryMinRunes, put.SummaryMaxRunes)
+	}
+	rec = env.do(newRequest(http.MethodGet, "/api/template/current", "", lanAddr))
+	assertSummaryLimits(t, decodeCurrentTemplate(t, rec.Body.Bytes()).SummaryMinRunes,
+		decodeCurrentTemplate(t, rec.Body.Bytes()).SummaryMaxRunes)
+
+	// 接口下发的上限与建单校验是同一份：下发值个数的摘要通过，多一个字被拒。
+	const prefix = `{"handler":"张三","source":"desktop","amount_cents":100,"attachments":2,"extra":{},"summary":"`
+	if rec := env.postSlip(prefix+strings.Repeat("摘", current.SummaryMaxRunes)+`"}`, lanAddr); rec.Code != http.StatusCreated {
+		t.Fatalf("%d 个字应通过：status = %d, body = %s", current.SummaryMaxRunes, rec.Code, rec.Body.String())
+	}
+	wantError(t, env.postSlip(prefix+strings.Repeat("摘", current.SummaryMaxRunes+1)+`"}`, lanAddr),
+		http.StatusBadRequest, "field_too_long")
 }
 
 // TestTemplateSwitchAffectsNewSlips 覆盖当前模板的读取、切换与生效链路：

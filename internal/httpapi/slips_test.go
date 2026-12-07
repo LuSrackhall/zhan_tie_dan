@@ -510,6 +510,33 @@ func TestCreateSlipValidationErrorCodes(t *testing.T) {
 	}
 }
 
+// TestCreateSlipSummaryMaxLength 覆盖摘要长度上限的边界：slip.SummaryMaxRunes 是
+// 唯一来源——恰好 120 个字通过，121 个字以 400 field_too_long 拒绝且不落库。
+func TestCreateSlipSummaryMaxLength(t *testing.T) {
+	env := newTestEnv(t)
+	const prefix = `{"handler":"张三","source":"desktop","amount_cents":100,"attachments":2,"extra":{"witness":"李四"},"summary":"`
+
+	atMax := prefix + strings.Repeat("摘", slip.SummaryMaxRunes) + `"}`
+	if rec := env.postSlip(atMax, lanAddr); rec.Code != http.StatusCreated {
+		t.Fatalf("%d 个字应通过：status = %d, body = %s", slip.SummaryMaxRunes, rec.Code, rec.Body.String())
+	}
+
+	tooLong := prefix + strings.Repeat("摘", slip.SummaryMaxRunes+1) + `"}`
+	rec := env.postSlip(tooLong, lanAddr)
+	wantError(t, rec, http.StatusBadRequest, "field_too_long")
+	detail := decodeError(t, rec).Detail
+	for _, want := range []string{"最多 120 个字", "当前 121 个字"} {
+		if !strings.Contains(detail, want) {
+			t.Fatalf("detail = %q，期望包含 %q", detail, want)
+		}
+	}
+
+	// 被拒的请求不落库：只有恰好 120 个字的那一张。
+	if got := listSlips(t, env, "", loopbackAddr); len(got) != 1 {
+		t.Fatalf("只有 120 个字的请求应落库，实际 %d 张", len(got))
+	}
+}
+
 func TestCreateSlipBodyTooLarge(t *testing.T) {
 	env := newTestEnv(t)
 	big := strings.Repeat("a", maxRequestBody+100)

@@ -567,7 +567,151 @@ export async function assertSummaryWhitespaceRule({ baseUrl, page, fillDesktop, 
     throw new Error(`服务端应接受「${F1_OK_SUMMARY}」（6 个有效字），实际 HTTP ${okResp.status} ${await okResp.text()}`);
   }
   detail.push(`服务端 400 summary_too_short / 201 对照通过`);
+  return detail.join("；");
+}
+/**
+ * R-3 回归：摘要长度上限只有一个来源——服务端 slip.SummaryMaxRunes，由
+ * GET /api/settings/template（桌面端）与 GET /api/template/current（手机端）
+ * 下发，两端表单的计数、提示与提交校验都读接口值。
+ *
+ * - 两个接口下发的 summary_min_runes / summary_max_runes 相同，且与建单校验一致：
+ *   上限个数的摘要服务端返回 201，多一个字返回 400 field_too_long；
+ * - 桌面新建页与手机页的计数都显示「n/上限」（上限取自接口，不是写死的 100/120）；
+ * - 桌面端 121 个字被拦截并提示「最多 120 字」；手机端输入框 maxlength 等于上限并截住
+ *   第 121 个字，绕过 maxlength 的值同样被禁用提交；
+ * - 恰好 120 个字时两端都提示已达上限，且可提交。
+ *
+ * 修复前桌面端写死 100、手机端写死 120、服务端不设上限：101–120 字的摘要手机能
+ * 提交、桌面被拦。调用方传入 fillDesktop(page) 把桌面表单填到「只差摘要」。
+ */
+export async function assertSummaryMaxLengthRule({ baseUrl, page, fillDesktop, mobilePage }) {
+  const detail = [];
 
+  // 接口下发的上下限：两端同源。
+  const [settingResp, currentResp] = await Promise.all([
+    fetch(`${baseUrl}/api/settings/template`),
+    fetch(`${baseUrl}/api/template/current`),
+  ]);
+  if (!settingResp.ok || !currentResp.ok) {
+    throw new Error(`读取摘要上下限失败：HTTP ${settingResp.status} / ${currentResp.status}`);
+  }
+  const setting = await settingResp.json();
+  const current = await currentResp.json();
+  const min = setting.summary_min_runes;
+  const max = setting.summary_max_runes;
+  if (!Number.isInteger(min) || !Number.isInteger(max) || min !== current.summary_min_runes || max !== current.summary_max_runes) {
+    throw new Error(
+      `两个模板接口下发的摘要上下限应相同且为整数：settings=${min}/${max} current=${current.summary_min_runes}/${current.summary_max_runes}`,
+    );
+  }
+  detail.push(`接口下发上下限 ${min}/${max}`);
+
+  const atMax = "摘".repeat(max);
+  const overMax = "摘".repeat(max + 1);
+  const post = (summary) =>
+    fetch(`${baseUrl}/api/slips`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        summary,
+        handler: "上限口径",
+        source: "desktop",
+        amount_cents: 100,
+        slip_date: new Date().toISOString().slice(0, 10),
+        attachments: 1,
+        extra: { witness: "李四" },
+      }),
+    });
+
+  // 服务端：上限是接口下发的那个数（120 通过、121 拒绝）。
+  const okResp = await post(atMax);
+  if (okResp.status !== 201) {
+    throw new Error(`服务端应接受 ${max} 个字的摘要，实际 HTTP ${okResp.status} ${await okResp.text()}`);
+  }
+  const overResp = await post(overMax);
+  const overBody = await overResp.json().catch(() => ({}));
+  if (overResp.status !== 400 || overBody.error !== "field_too_long") {
+    throw new Error(
+      `服务端应拒绝 ${max + 1} 个字并返回 400 field_too_long，实际 HTTP ${overResp.status} ${JSON.stringify(overBody)}`,
+    );
+  }
+  if (typeof overBody.detail !== "string" || !overBody.detail.includes(`最多 ${max} 个字`)) {
+    throw new Error(`400 的 detail 应说明「最多 ${max} 个字」，实际 ${JSON.stringify(overBody.detail)}`);
+  }
+  detail.push(`服务端 ${max} 字 201 / ${max + 1} 字 400 field_too_long`);
+
+  // 桌面：计数与上限来自接口；121 字被拦截；120 字提示已达上限并可提交。
+  await page.locator(".slip-form").waitFor({ state: "visible", timeout: 10000 });
+  await fillDesktop();
+  const desktopSummary = page.getByPlaceholder("例如：购买财务室办公用品一批（打印纸、文件夹）");
+  const desktopLimit = page.locator(".slip-form .counter", { hasText: `/${max}` }).first();
+  await desktopLimit.waitFor({ state: "visible", timeout: 5000 });
+  const desktopSubmit = page.getByRole("button", { name: "生成并预览" });
+
+  await desktopSummary.fill(overMax);
+  const overText = (await desktopLimit.innerText()).replace(/\s+/g, " ").trim();
+  if (overText !== `${max + 1}/${max}`) {
+    throw new Error(`桌面摘要 ${max + 1} 个字的计数应为「${max + 1}/${max}」，实际「${overText}」`);
+  }
+  if (!(await desktopSubmit.isDisabled())) {
+    throw new Error(`桌面摘要 ${max + 1} 个字超出上限，「生成并预览」应被禁用`);
+  }
+  const overHint = page.locator(".slip-form .field-warn", { hasText: `最多 ${max} 字` });
+  await overHint.waitFor({ state: "visible", timeout: 5000 });
+  detail.push(`桌面「${max + 1}/${max}」禁用并提示「最多 ${max} 字」`);
+
+  await desktopSummary.fill(atMax);
+  const atText = (await desktopLimit.innerText()).replace(/\s+/g, " ").trim();
+  if (atText !== `${max}/${max}`) {
+    throw new Error(`桌面摘要 ${max} 个字的计数应为「${max}/${max}」，实际「${atText}」`);
+  }
+  if (await desktopSubmit.isDisabled()) {
+    throw new Error(`桌面摘要恰好 ${max} 个字，「生成并预览」不应被禁用`);
+  }
+  await page.locator(".slip-form .field-tip", { hasText: `已达 ${max} 字上限` }).waitFor({ state: "visible", timeout: 5000 });
+  detail.push(`桌面「${max}/${max}」提示已达上限且可提交`);
+
+  // 手机：计数同样读接口值；输入框 maxlength 等于上限并截住继续输入；绕过 maxlength
+  // 的超限值（脚本赋值）被禁用提交并提示；恰好上限时提示已达上限。
+  await mobilePage.locator(".slip-form").waitFor({ state: "visible", timeout: 20000 });
+  const mobileSummary = mobilePage.locator(MOBILE_FIELD_IDS.summary);
+  const mobileLimit = mobilePage.locator(".summary-limit");
+  await mobileLimit.waitFor({ state: "visible", timeout: 5000 });
+  const mobileSubmit = mobilePage.getByRole("button", { name: "提交并生成 PDF" });
+
+  const maxlength = await mobileSummary.getAttribute("maxlength");
+  if (maxlength !== String(max)) {
+    throw new Error(`手机摘要输入框的 maxlength 应为接口下发的 ${max}，实际 ${maxlength}`);
+  }
+  await mobileSummary.fill(atMax);
+  await mobileSummary.pressSequentially("摘");
+  const typedValue = await mobileSummary.inputValue();
+  if ([...typedValue].length !== max) {
+    throw new Error(`手机摘要输入框应把第 ${max + 1} 个字截住，实际保留了 ${[...typedValue].length} 个字`);
+  }
+  const mobileAtText = (await mobileLimit.innerText()).replace(/\s+/g, " ").trim();
+  if (mobileAtText !== `${max}/${max}`) {
+    throw new Error(`手机摘要 ${max} 个字的计数应为「${max}/${max}」，实际「${mobileAtText}」`);
+  }
+  if (await mobileSubmit.isDisabled()) {
+    throw new Error(`手机摘要恰好 ${max} 个字，「提交并生成 PDF」不应被禁用`);
+  }
+  await mobilePage.locator(".field-tip", { hasText: `已达 ${max} 字上限` }).waitFor({ state: "visible", timeout: 5000 });
+
+  // 绕过 maxlength 的超限值（脚本直接赋值并派发 input 事件）：计数如实显示、禁用提交并提示。
+  await mobileSummary.evaluate((el, value) => {
+    el.value = value;
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  }, overMax);
+  const mobileOverText = (await mobileLimit.innerText()).replace(/\s+/g, " ").trim();
+  if (mobileOverText !== `${max + 1}/${max}`) {
+    throw new Error(`手机摘要 ${max + 1} 个字的计数应为「${max + 1}/${max}」，实际「${mobileOverText}」`);
+  }
+  if (!(await mobileSubmit.isDisabled())) {
+    throw new Error(`手机摘要 ${max + 1} 个字超出上限，「提交并生成 PDF」应被禁用`);
+  }
+  await mobilePage.locator(".field-tip.is-error", { hasText: `最多 ${max} 个字` }).waitFor({ state: "visible", timeout: 5000 });
+  detail.push(`手机 maxlength=${max} 截住第 ${max + 1} 个字、「${max}/${max}」提示已达上限、绕过时「${max + 1}/${max}」禁用`);
   return detail.join("；");
 }
 

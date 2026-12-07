@@ -57,6 +57,22 @@ const current = computed<TemplateInfo | null>(() => {
   return value.templates.find((item) => item.id === value.template) ?? null;
 });
 
+// 摘要长度上下限：服务端是唯一来源（slip.SummaryMinRunes / slip.SummaryMaxRunes），
+// 由 GET /api/settings/template 下发。表单等设置读回来才渲染，读不到时返回
+// null——不拿本地常量兜底，避免前后端各有一份定义。
+const summaryMinRunes = computed<number | null>(() => settings.value?.summary_min_runes ?? null);
+const summaryMaxRunes = computed<number | null>(() => settings.value?.summary_max_runes ?? null);
+
 export function useTemplateSettings() {
-  return { settings, current, busy, loadError, refresh, switchTemplate, saveLabels };
+  return {
+    settings,
+    current,
+    summaryMinRunes,
+    summaryMaxRunes,
+    busy,
+    loadError,
+    refresh,
+    switchTemplate,
+    saveLabels,
+  };
 }

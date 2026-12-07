@@ -4,17 +4,17 @@ import { ApiError, createSlip, type FieldDef, type Slip } from "../api";
 import { useTemplateSettings } from "../templates";
 import {
   ATTACHMENTS_MAX,
-  SUMMARY_MIN_RUNES,
   TEXT_MAX_RUNES,
   effectiveRunes,
   fieldLabel,
   runeLength,
+  trimmedRuneLength,
 } from "../format";
 import { AMOUNT_MAX_CENTS, formatCents, parseYuanInput, todayISO, upperYuan } from "../../money";
 import { PAGE_H, PAGE_W, renderSlipSketch } from "../sketch";
 
-// 输入上限：与版式容量对齐，超出打印容量的部分由缩略图里的截断与提示告知。
-const SUMMARY_MAX = 100;
+// 经办人上限：与版式容量对齐，超出打印容量的部分由缩略图里的截断与提示告知。
+// 摘要上限不写死：来自接口下发的 summary_max_runes（见 summaryMax）。
 const HANDLER_MAX = 20;
 
 const emit = defineEmits<{
@@ -22,7 +22,7 @@ const emit = defineEmits<{
   (e: "cancel"): void;
 }>();
 
-const { current, loadError, refresh } = useTemplateSettings();
+const { current, summaryMinRunes, summaryMaxRunes, loadError, refresh } = useTemplateSettings();
 
 // 表单值：公共字段单列，模板专有字段（如 witness）按模板定义动态渲染。
 const values = reactive({
@@ -45,9 +45,21 @@ const fields = computed<FieldDef[]>(() => current.value?.fields ?? []);
 const templateId = computed(() => current.value?.id ?? "");
 const extraFields = computed(() => fields.value.filter((field) => !field.core));
 
+// 摘要长度上下限都取接口下发的值（服务端 slip.SummaryMinRunes /
+// slip.SummaryMaxRunes）。表单只在设置读回来之后渲染（见模板里的 v-else），
+// 所以这里拿到的不是 null；类型上仍收窄一次，缺失时按 0 处理只会让校验更严，
+// 不会放行。
+const summaryMin = computed(() => summaryMinRunes.value ?? 0);
+const summaryMax = computed(() => summaryMaxRunes.value ?? 0);
+
 const summaryValid = computed(() => effectiveRunes(values.summary));
-/** 摘要有效字数不足时禁用提交（服务端同样以 summary_too_short 拒绝）。 */
-const summaryShort = computed(() => summaryValid.value < SUMMARY_MIN_RUNES);
+// 上限按码点计、空白也算字，首尾空白不计（与服务端 Normalize 后同口径）。
+const summaryLength = computed(() => trimmedRuneLength(values.summary));
+/** 摘要有效字数不足（服务端同样以 summary_too_short 拒绝）。 */
+const summaryShort = computed(() => summaryValid.value < summaryMin.value);
+/** 摘要超过接口下发的上限（服务端同样以 field_too_long 拒绝）。 */
+const summaryOver = computed(() => summaryLength.value > summaryMax.value);
+const summaryAtLimit = computed(() => summaryLength.value === summaryMax.value);
 const amountCents = computed(() => parseYuanInput(values.amountInput));
 const amountUpperPreview = computed(() =>
   amountCents.value === null ? "" : upperYuan(amountCents.value),
@@ -80,10 +92,10 @@ function validate(): boolean {
 
   if (summaryText === "") {
     errors.summary = "请填写事项摘要";
-  } else if (summaryValid.value < SUMMARY_MIN_RUNES) {
-    errors.summary = `摘要至少 ${SUMMARY_MIN_RUNES} 个字（当前有效 ${summaryValid.value} 个）`;
-  } else if (runeLength(summaryText) > SUMMARY_MAX) {
-    errors.summary = `摘要过长：最多 ${SUMMARY_MAX} 字（当前 ${runeLength(summaryText)} 字）`;
+  } else if (summaryShort.value) {
+    errors.summary = `摘要至少 ${summaryMin.value} 个字（当前有效 ${summaryValid.value} 个）`;
+  } else if (summaryOver.value) {
+    errors.summary = `摘要过长：最多 ${summaryMax.value} 字（当前 ${summaryLength.value} 字）`;
   }
   if (values.amountInput.trim() === "") {
     errors.amount = "请填写金额";
@@ -179,6 +191,9 @@ async function submit(): Promise<void> {
               <span class="counter" :class="{ 'is-over': summaryShort }">
                 有效 {{ summaryValid }} 字
               </span>
+              <span class="counter" :class="{ 'is-over': summaryOver }">
+                {{ summaryLength }}/{{ summaryMax }}
+              </span>
             </span>
             <textarea
               v-model="values.summary"
@@ -188,9 +203,13 @@ async function submit(): Promise<void> {
             ></textarea>
             <span v-if="fieldErrors.summary" class="field-error">{{ fieldErrors.summary }}</span>
             <span v-else-if="summaryShort" class="field-warn">
-              至少 {{ SUMMARY_MIN_RUNES }} 个字（空白不计），当前有效 {{ summaryValid }} 个。
+              至少 {{ summaryMin }} 个字（空白不计），当前有效 {{ summaryValid }} 个。
             </span>
-            <span v-else class="field-tip">已满足「至少 {{ SUMMARY_MIN_RUNES }} 个字」。</span>
+            <span v-else-if="summaryOver" class="field-warn">
+              摘要过长：最多 {{ summaryMax }} 字（当前 {{ summaryLength }} 字）；超出纸面容量的部分打印时截断为省略号。
+            </span>
+            <span v-else-if="summaryAtLimit" class="field-tip">已达 {{ summaryMax }} 字上限。</span>
+            <span v-else class="field-tip">已满足「至少 {{ summaryMin }} 个字」，还可填 {{ summaryMax - summaryLength }} 字。</span>
           </label>
 
           <div class="field-row">
@@ -276,7 +295,7 @@ async function submit(): Promise<void> {
           <p v-if="submitError !== ''" class="form-error">{{ submitError }}</p>
 
           <div class="form-actions">
-            <button type="submit" class="btn btn-primary" :disabled="submitting || summaryShort">
+            <button type="submit" class="btn btn-primary" :disabled="submitting || summaryShort || summaryOver">
               {{ submitting ? "正在生成…" : "生成并预览" }}
             </button>
             <button type="button" class="btn" :disabled="submitting" @click="emit('cancel')">

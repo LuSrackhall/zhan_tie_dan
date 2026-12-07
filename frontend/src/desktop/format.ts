@@ -1,6 +1,6 @@
 // 展示格式化、表单长度提示与字段标签辅助。
 
-import { effectiveRunes, formatCents } from "../money";
+import { effectiveRunes, formatCents, runeLength, trimmedRuneLength } from "../money";
 import type { FieldDef, Slip } from "./api";
 
 /** 把 API 的 UTC 时间（毫秒精度）格式化为本地时间 "YYYY-MM-DD HH:mm"。 */
@@ -29,8 +29,8 @@ export function statusLabel(status: string): string {
 }
 
 // 与服务端 internal/slip 的常量对齐；服务端是唯一权威。
-/** 摘要去掉所有空白后的有效字符数下限。 */
-export const SUMMARY_MIN_RUNES = 6;
+// 摘要长度上下限不在这里定义：它们随 GET /api/settings/template 下发
+// （summary_min_runes / summary_max_runes），表单直接用接口值。
 /** 附件数上限。 */
 export const ATTACHMENTS_MAX = 9999;
 /** 模板专有字段值（姓名等）的长度上限。 */
@@ -38,14 +38,10 @@ export const TEXT_MAX_RUNES = 20;
 /** 标签覆盖的长度上限（去除首尾空白后的字符数）。 */
 export const LABEL_MAX_RUNES = 8;
 
-// 空白字符类只在 money.ts 定义一份（GO_SPACE）：桌面端与手机端的有效字数都走
-// money.ts 的 effectiveRunes，与服务端 slip.EffectiveRunes 同口径。
-export { effectiveRunes };
-
-/** 字符数（按码点计）。 */
-export function runeLength(text: string): number {
-  return [...text].length;
-}
+// 摘要的字数口径只在 money.ts 定义一份（GO_SPACE + effectiveRunes / runeLength /
+// trimmedRuneLength），桌面端从那里导入并再导出，与服务端 slip.EffectiveRunes、
+// utf8.RuneCountInString 同口径。
+export { effectiveRunes, runeLength, trimmedRuneLength };
 
 /** 粘贴单在某字段上的展示值；未填（旧数据）时返回空串。 */
 export function fieldValue(slip: Slip, field: FieldDef): string {

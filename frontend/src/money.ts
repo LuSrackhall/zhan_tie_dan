@@ -12,9 +12,6 @@
 /** 金额上限（分）：10 亿元，与服务端 slip.AmountMaxCents 对齐。 */
 export const AMOUNT_MAX_CENTS = 100_000_000_000;
 
-/** 摘要有效字数下限：与服务端 slip.SummaryMinRunes 对齐。 */
-export const SUMMARY_MIN_RUNES = 6;
-
 /** 附件数上限：与服务端 slip.AttachmentsMax 对齐。 */
 export const ATTACHMENTS_MAX = 9999;
 
@@ -47,6 +44,25 @@ export function effectiveRunes(s: string): number {
     }
   }
   return n;
+}
+
+/**
+ * 字符数（按码点计，空白也算字）。摘要上限按这个口径计数，与服务端
+ * utf8.RuneCountInString 同一个数：上限问的是「纸面装不装得下」。
+ */
+export function runeLength(s: string): number {
+  return [...s].length;
+}
+
+/**
+ * 去掉首尾空白后的字符数。首尾空白按 Go `strings.TrimSpace`（unicode.IsSpace）
+ * 的口径识别，与服务端 Normalize 后的计数一致：服务端先 TrimSpace 再数码点，
+ * 摘要上限必须按这个数比较——按 JS 的 `trim()`（不认 U+0085 等）数，以这些
+ * 空白结尾的摘要两端会差出一个字。空白字符类只在 GO_SPACE 定义一份。
+ */
+export function trimmedRuneLength(s: string): number {
+  const edge = new RegExp(`^${GO_SPACE.source}+|${GO_SPACE.source}+$`, "gu");
+  return [...s.replace(edge, "")].length;
 }
 
 /** 大写数字，charAt 取值。 */

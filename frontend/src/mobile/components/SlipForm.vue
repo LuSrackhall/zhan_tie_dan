@@ -5,16 +5,13 @@ import {
   AMOUNT_MAX_CENTS,
   ATTACHMENTS_MAX,
   NAME_MAX_RUNES,
-  SUMMARY_MIN_RUNES,
   effectiveRunes,
   formatCents,
   parseYuanInput,
+  trimmedRuneLength,
   todayISO,
   upperYuan,
 } from "../../money";
-
-/** 摘要输入上限：服务端不限长（纸上超出部分截断为省略号），前端防止误输过长。 */
-const SUMMARY_MAX = 120;
 
 const props = defineProps<{
   template: CurrentTemplate;
@@ -104,14 +101,25 @@ const groups = computed<FieldGroup[]>(() => {
 const summaryField = computed(() => props.template.fields.find((f) => f.kind === "summary"));
 const amountField = computed(() => props.template.fields.find((f) => f.kind === "amount"));
 
+// 摘要长度上下限都取接口下发的值（服务端 slip.SummaryMinRunes /
+// slip.SummaryMaxRunes）：fetchCurrentTemplate 已校验两者是整数。
+const summaryMin = computed(() => props.template.summary_min_runes);
+const summaryMax = computed(() => props.template.summary_max_runes);
+
 const summaryEffective = computed(() =>
-  summaryField.value ? effectiveRunes(raw(summaryField.value)) : SUMMARY_MIN_RUNES,
+  summaryField.value ? effectiveRunes(raw(summaryField.value)) : summaryMin.value,
 );
-/** 摘要不足 6 个有效字符时禁用提交（服务端同样拒绝）。 */
-const summaryShort = computed(() => summaryEffective.value < SUMMARY_MIN_RUNES);
+/** 上限按码点计、空白也算字，首尾空白不计（与服务端 Normalize 后同口径）。 */
+const summaryLength = computed(() =>
+  summaryField.value ? trimmedRuneLength(raw(summaryField.value)) : 0,
+);
+/** 摘要不足下限个有效字符时禁用提交（服务端同样拒绝）。 */
+const summaryShort = computed(() => summaryEffective.value < summaryMin.value);
+/** 摘要超出上限：输入框 maxlength 会截住继续输入，绕过它（如脚本赋值）的值提交时拦截。 */
+const summaryOver = computed(() => summaryLength.value > summaryMax.value);
 const summaryCounterText = computed(() =>
   summaryShort.value
-    ? `有效 ${summaryEffective.value} 字，至少 ${SUMMARY_MIN_RUNES} 个字`
+    ? `有效 ${summaryEffective.value} 字，至少 ${summaryMin.value} 个字`
     : `有效 ${summaryEffective.value} 字`,
 );
 
@@ -134,8 +142,12 @@ function validate(f: FieldDef): string {
         return "请填写摘要";
       }
       const n = effectiveRunes(value);
-      return n < SUMMARY_MIN_RUNES
-        ? `至少 ${SUMMARY_MIN_RUNES} 个字，还差 ${SUMMARY_MIN_RUNES - n} 个`
+      if (n < summaryMin.value) {
+        return `至少 ${summaryMin.value} 个字，还差 ${summaryMin.value - n} 个`;
+      }
+      const total = trimmedRuneLength(value);
+      return total > summaryMax.value
+        ? `最多 ${summaryMax.value} 个字，当前 ${total} 个字`
         : "";
     }
     case "amount":
@@ -177,7 +189,9 @@ function hint(f: FieldDef): Hint {
   const problem = validate(f);
   if (problem) {
     const typed = raw(f).trim() !== "";
-    const immediate = f.kind === "amount" || f.kind === "count";
+    // 金额、数量与摘要超限即时显示；其余缺失项在首次点提交后才提示。
+    const immediate =
+      f.kind === "amount" || f.kind === "count" || (f.kind === "summary" && summaryOver.value);
     if (attempted.value || (typed && immediate)) {
       return { text: problem, tone: "error" };
     }
@@ -185,6 +199,10 @@ function hint(f: FieldDef): Hint {
   }
   if (f.kind === "amount") {
     return { text: `大写：${amountUpper.value}`, tone: "muted" };
+  }
+  // 摘要达到上限时给出提示（计数已显示 n/上限，这里说明「到头了」）。
+  if (f.kind === "summary" && summaryLength.value === summaryMax.value) {
+    return { text: `已达 ${summaryMax.value} 字上限`, tone: "muted" };
   }
   return { text: "", tone: "muted" };
 }
@@ -200,7 +218,7 @@ function stepCount(f: FieldDef, delta: number): void {
 }
 
 function onSubmit(): void {
-  if (props.submitting || summaryShort.value) {
+  if (props.submitting || summaryShort.value || summaryOver.value) {
     return;
   }
   attempted.value = true;
@@ -259,13 +277,17 @@ function onSubmit(): void {
           <label :for="fieldId(f)">
             {{ fieldLabel(f) }}<span v-if="f.required" class="field-required">必填</span>
           </label>
-          <span
-            v-if="f.kind === 'summary'"
-            class="summary-counter"
-            :class="{ 'is-short': summaryShort }"
-            aria-live="polite"
-          >
-            {{ summaryCounterText }}
+          <span v-if="f.kind === 'summary'" class="summary-counts">
+            <span
+              class="summary-counter"
+              :class="{ 'is-short': summaryShort }"
+              aria-live="polite"
+            >
+              {{ summaryCounterText }}
+            </span>
+            <span class="summary-limit" :class="{ 'is-over': summaryOver }" aria-live="polite">
+              {{ summaryLength }}/{{ summaryMax }}
+            </span>
           </span>
         </div>
 
@@ -273,7 +295,7 @@ function onSubmit(): void {
           v-if="f.kind === 'summary'"
           :id="fieldId(f)"
           v-model="values[f.key]"
-          :maxlength="SUMMARY_MAX"
+          :maxlength="summaryMax"
           rows="3"
           placeholder="例如：购买打印纸、硒鼓等办公用品"
           :aria-invalid="hint(f).tone === 'error'"
@@ -360,7 +382,7 @@ function onSubmit(): void {
       <button
         type="submit"
         class="button button-primary"
-        :disabled="submitting || summaryShort"
+        :disabled="submitting || summaryShort || summaryOver"
         :aria-busy="submitting"
       >
         {{ submitting ? "正在提交…" : "提交并生成 PDF" }}
