@@ -46,6 +46,8 @@ const templateId = computed(() => current.value?.id ?? "");
 const extraFields = computed(() => fields.value.filter((field) => !field.core));
 
 const summaryValid = computed(() => effectiveRunes(values.summary));
+/** 摘要有效字数不足时禁用提交（服务端同样以 summary_too_short 拒绝）。 */
+const summaryShort = computed(() => summaryValid.value < SUMMARY_MIN_RUNES);
 const amountCents = computed(() => parseYuanInput(values.amountInput));
 const amountUpperPreview = computed(() =>
   amountCents.value === null ? "" : upperYuan(amountCents.value),
@@ -114,6 +116,11 @@ function validate(): boolean {
 
 async function submit(): Promise<void> {
   submitError.value = "";
+  if (summaryShort.value) {
+    // 提交按钮已禁用；这里兜住回车提交等旁路，直接给出同一条校验提示。
+    validate();
+    return;
+  }
   if (!validate()) {
     return;
   }
@@ -169,7 +176,7 @@ async function submit(): Promise<void> {
           <label class="field">
             <span class="field-label">
               {{ fieldLabel(fields, "summary", "摘要") }} <em class="required">*</em>
-              <span class="counter" :class="{ 'is-over': summaryValid < SUMMARY_MIN_RUNES }">
+              <span class="counter" :class="{ 'is-over': summaryShort }">
                 有效 {{ summaryValid }} 字
               </span>
             </span>
@@ -180,8 +187,8 @@ async function submit(): Promise<void> {
               :disabled="submitting"
             ></textarea>
             <span v-if="fieldErrors.summary" class="field-error">{{ fieldErrors.summary }}</span>
-            <span v-else-if="summaryValid < SUMMARY_MIN_RUNES" class="field-warn">
-              至少 {{ SUMMARY_MIN_RUNES }} 个字（空白不计）。
+            <span v-else-if="summaryShort" class="field-warn">
+              至少 {{ SUMMARY_MIN_RUNES }} 个字（空白不计），当前有效 {{ summaryValid }} 个。
             </span>
             <span v-else class="field-tip">已满足「至少 {{ SUMMARY_MIN_RUNES }} 个字」。</span>
           </label>
@@ -269,7 +276,7 @@ async function submit(): Promise<void> {
           <p v-if="submitError !== ''" class="form-error">{{ submitError }}</p>
 
           <div class="form-actions">
-            <button type="submit" class="btn btn-primary" :disabled="submitting">
+            <button type="submit" class="btn btn-primary" :disabled="submitting || summaryShort">
               {{ submitting ? "正在生成…" : "生成并预览" }}
             </button>
             <button type="button" class="btn" :disabled="submitting" @click="emit('cancel')">
