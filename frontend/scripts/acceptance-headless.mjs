@@ -20,7 +20,9 @@
  *   5 resize 与返回重进复渲染
  *   6 旧 API 全集合删除模拟（page + worker realm，含 workerChunkServed 断言）
  *   7 /m 手机页建单与预览（无模板选择控件；建单跟随当前模板）
- *   8 保存示例 PDF（%PDF- 魔数 + 服务端金额大写核对）
+ *   8 /m 手机页跟随模板变更（再填一张按新模板重建；提交失败自动重载并保留
+ *     已填公共字段；未声明的 extra key 不落库）
+ *   9 保存示例 PDF（%PDF- 魔数 + 服务端金额大写核对）
  *
  * 页面异常（pageerror）并入判定（O-1）：主流程 / 旧 API 模拟 / /m 三处都挂
  * page.on('pageerror')，任一处出现未捕获异常即验收失败。
@@ -48,6 +50,8 @@ import {
   checkStaticBlocks,
   delay,
   fillMobileForm,
+  MOBILE_FIELD_IDS,
+  mobileExtraFieldId,
   oldApisInitScript,
   openSlipPreview,
   printResults,
@@ -202,6 +206,19 @@ async function waitForTemplate(base, templateId, timeoutMs = 10000) {
   throw new Error(`当前模板未在超时内变为 ${templateId}（当前 ${last}）`);
 }
 
+/** 切换当前模板（管理类接口，脚本与服务同机）。 */
+async function setCurrentTemplate(base, templateId) {
+  const resp = await fetch(`${base}/api/settings/template`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ template: templateId }),
+  });
+  if (!resp.ok) {
+    throw new Error(`切换当前模板到 ${templateId} 失败：HTTP ${resp.status} ${await resp.text()}`);
+  }
+  await waitForTemplate(base, templateId);
+}
+
 /** 按 ID 读取一张粘贴单的 API 表示（建单响应与列表里是同一形状）。 */
 async function fetchSlip(base, slipId) {
   const resp = await fetch(`${base}/api/slips/${encodeURIComponent(slipId)}`);
@@ -259,6 +276,7 @@ async function main() {
   let mainVideo = null;
   let mobileContext = null;
   let mobileVideo = null;
+  let mobilePage = null;
   let mainClockStart = 0;
   let mobileClockStart = 0;
   let browserLabel = options.browser;
@@ -658,7 +676,7 @@ async function main() {
           viewport: { width: 420, height: 900 },
           recordVideo: { dir: videoDirMobile, size: { width: 420, height: 900 } },
         });
-        const mobilePage = await mobileContext.newPage();
+        mobilePage = await mobileContext.newPage();
         mobileVideo = mobilePage.video();
         mobilePage.on("pageerror", (err) => pageErrors.mobile.push(String(err)));
         await mobilePage.goto(`${base}/m/`, { waitUntil: "domcontentloaded" });
@@ -738,7 +756,174 @@ async function main() {
       },
     );
 
-    // 8 保存示例 PDF。
+    // 8 手机页跟随模板变更（O-1 回归：再填一张 / 提交失败自动重载 / 未声明 extra 丢弃）。
+    await runStep(
+      {
+        action: "/m 手机页跟随模板变更",
+        expected:
+          "桌面切到 scan1601-a4 后，「再填一张」按新模板重建表单（无「证明人」）并能按新模板建单；桌面切回 photo-a4 而手机页未刷新时，提交被拒（400 field_required）后自动重载模板、保留已填公共字段、出现「证明人」与提示，补填后可建单；建单请求里模板未声明的 extra key 被丢弃、不落库",
+        player: "mobile",
+        failurePage: () => mobilePage,
+      },
+      async (step) => {
+        if (!mobilePage) {
+          throw new Error("上一步未打开手机页，无法验证模板变更");
+        }
+        // O-1 回归 ①：桌面把当前模板切到 scan1601-a4，「再填一张」必须按新模板
+        // 重建表单（不再出现「证明人」），并能按新模板正常建单。
+        const restartButton = mobilePage.getByRole("button", { name: "再填一张" });
+        await setCurrentTemplate(base, "scan1601-a4");
+        await restartButton.click();
+        await mobilePage.locator(".slip-form").waitFor({ state: "visible", timeout: 20000 });
+        const headerScan = (await mobilePage.locator(".app-header").innerText()).replace(/\s+/g, " ").trim();
+        if (!headerScan.includes("1601 版粘贴单")) {
+          throw new Error(`「再填一张」后页头未跟随新模板：${headerScan}`);
+        }
+        if ((await mobilePage.locator(mobileExtraFieldId("witness")).count()) !== 0) {
+          throw new Error("「再填一张」后仍出现旧模板的「证明人」输入框");
+        }
+        await fillMobileForm(mobilePage, {
+          summary: "购买文件夹与签字笔",
+          amount: "36.80",
+          handler: "赵六",
+          attachments: "1",
+        });
+        step.screenshots.push(
+          await capture(mobilePage, "桌面切到 1601 版后「再填一张」：表单按新模板渲染，没有「证明人」", { selector: ".slip-form" }),
+        );
+        const [scanResp] = await Promise.all([
+          mobilePage.waitForResponse(
+            (resp) => resp.request().method() === "POST" && resp.url().endsWith("/api/slips"),
+          ),
+          mobilePage.getByRole("button", { name: "提交并生成 PDF" }).click(),
+        ]);
+        if (scanResp.status() !== 201) {
+          throw new Error(`「再填一张」后按新模板建单失败：HTTP ${scanResp.status()}`);
+        }
+        const scanCreated = await scanResp.json();
+        if (scanCreated.template_id !== "scan1601-a4") {
+          throw new Error(`「再填一张」后的单应绑定 scan1601-a4，实际 ${scanCreated.template_id}`);
+        }
+        await mobilePage.locator(".slip-result").waitFor({ state: "visible", timeout: 20000 });
+
+        // O-1 回归 ②：先让手机页停在 scan1601-a4 的表单上（此时桌面仍是
+        // scan1601-a4，「再填一张」重载到的也是它），再把桌面切回 photo-a4——
+        // 手机页不刷新，提交的就是过期模板的表单。服务端按 photo-a4 拒绝
+        // （缺 witness），页面应自动重载模板、保留已填公共字段、出现「证明人」
+        // 输入框与一行提示，而不是只显示无从修正的错误。
+        await restartButton.click();
+        await mobilePage.locator(".slip-form").waitFor({ state: "visible", timeout: 20000 });
+        const staleHeader = (await mobilePage.locator(".app-header").innerText()).replace(/\s+/g, " ").trim();
+        if (!staleHeader.includes("1601 版粘贴单") || (await mobilePage.locator(mobileExtraFieldId("witness")).count()) !== 0) {
+          throw new Error(`切换前手机页应为 scan1601-a4 的表单（无「证明人」）：${staleHeader}`);
+        }
+        await setCurrentTemplate(base, "photo-a4");
+        await fillMobileForm(mobilePage, {
+          summary: "购买硒鼓与打印纸",
+          amount: "128.00",
+          handler: "孙七",
+        });
+        // fillMobileForm 只在附件数为空时补填（默认 1），这里显式改成 3。
+        await mobilePage.fill(MOBILE_FIELD_IDS.attachments, "3");
+        const [rejectedResp] = await Promise.all([
+          mobilePage.waitForResponse(
+            (resp) => resp.request().method() === "POST" && resp.url().endsWith("/api/slips"),
+          ),
+          mobilePage.getByRole("button", { name: "提交并生成 PDF" }).click(),
+        ]);
+        if (rejectedResp.status() !== 400) {
+          throw new Error(`按过期模板提交应被拒绝（400），实际 HTTP ${rejectedResp.status()}`);
+        }
+        const rejected = await rejectedResp.json();
+        if (rejected.error !== "field_required") {
+          throw new Error(`按过期模板提交的错误码应为 field_required，实际 ${rejected.error}`);
+        }
+        await mobilePage.locator(".form-notice").waitFor({ state: "visible", timeout: 10000 });
+        const noticeText = (await mobilePage.locator(".form-notice").innerText()).replace(/\s+/g, " ").trim();
+        if (noticeText !== "当前模板已变更，已按新模板更新表单") {
+          throw new Error(`模板变更提示不符：${noticeText}`);
+        }
+        const witnessInput = mobilePage.locator(mobileExtraFieldId("witness"));
+        await witnessInput.waitFor({ state: "visible", timeout: 10000 });
+        const preserved = {
+          summary: await mobilePage.inputValue(MOBILE_FIELD_IDS.summary),
+          amount: await mobilePage.inputValue(MOBILE_FIELD_IDS.amount),
+          date: await mobilePage.inputValue(MOBILE_FIELD_IDS.date),
+          handler: await mobilePage.inputValue(MOBILE_FIELD_IDS.handler),
+          attachments: await mobilePage.inputValue(MOBILE_FIELD_IDS.attachments),
+        };
+        for (const [key, want] of Object.entries({
+          summary: "购买硒鼓与打印纸",
+          amount: "128.00",
+          handler: "孙七",
+          attachments: "3",
+        })) {
+          if (preserved[key] !== want) {
+            throw new Error(`重载模板后公共字段 ${key} 未保留：${preserved[key]}（期望 ${want}）`);
+          }
+        }
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(preserved.date)) {
+          throw new Error(`重载模板后日期未保留：${preserved.date}`);
+        }
+        if ((await mobilePage.locator(".form-error").count()) !== 0) {
+          throw new Error("重载模板后不应再显示无从修正的提交错误");
+        }
+        step.screenshots.push(
+          await capture(mobilePage, "提交失败后自动重载模板：已填公共字段保留，出现「证明人」与提示", { selector: ".slip-form" }),
+        );
+        await witnessInput.fill("周八");
+        const [retryResp] = await Promise.all([
+          mobilePage.waitForResponse(
+            (resp) => resp.request().method() === "POST" && resp.url().endsWith("/api/slips"),
+          ),
+          mobilePage.getByRole("button", { name: "提交并生成 PDF" }).click(),
+        ]);
+        if (retryResp.status() !== 201) {
+          throw new Error(`重载模板后补填证明人再提交失败：HTTP ${retryResp.status()}`);
+        }
+        const retried = await retryResp.json();
+        if (retried.template_id !== "photo-a4" || retried.extra?.witness !== "周八") {
+          throw new Error(`重载模板后建单结果不符：${JSON.stringify(retried)}`);
+        }
+        await mobilePage.locator(".slip-result").waitFor({ state: "visible", timeout: 20000 });
+
+        // O-1 回归 ③：建单请求里模板未声明的 extra key 被丢弃，不落库。
+        const undeclaredResp = await fetch(`${base}/api/slips`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            summary: "按旧模板提交的多余字段",
+            handler: "吴九",
+            source: "mobile",
+            amount_cents: 5000,
+            attachments: 1,
+            extra: { witness: "郑十", future_field: "x" },
+          }),
+        });
+        // 原生 fetch 的 Response.status 是数字属性（Playwright 的 Response 才是方法）。
+        if (undeclaredResp.status !== 201) {
+          throw new Error(`携带多余 extra key 的建单应成功：HTTP ${undeclaredResp.status}`);
+        }
+        const undeclared = await undeclaredResp.json();
+        if (undeclared.template_id !== "photo-a4") {
+          throw new Error(`手机建单应跟随当前模板 photo-a4，实际 ${undeclared.template_id}`);
+        }
+        if (JSON.stringify(undeclared.extra) !== JSON.stringify({ witness: "郑十" })) {
+          throw new Error(`未声明的 extra key 应被丢弃，响应 extra = ${JSON.stringify(undeclared.extra)}`);
+        }
+        const undeclaredStored = await fetchSlip(base, undeclared.id);
+        if (JSON.stringify(undeclaredStored.extra) !== JSON.stringify({ witness: "郑十" })) {
+          throw new Error(`未声明的 extra key 不应落库，库内 extra = ${JSON.stringify(undeclaredStored.extra)}`);
+        }
+
+        if (pageErrors.mobile.length > 0) {
+          throw new Error(`手机页出现页面异常：${pageErrors.mobile.join(" | ")}`);
+        }
+        return `切到 scan1601-a4 后「再填一张」按新模板重建并建单 ${scanCreated.id}；切回 photo-a4 后提交被拒（400 field_required）→ 自动重载并保留公共字段，补填证明人后建单 ${retried.id}；未声明的 extra key（future_field）未落库；无页面异常`;
+      },
+    );
+
+    // 9 保存示例 PDF。
     await runStep(
       {
         action: "保存示例粘贴单 PDF",

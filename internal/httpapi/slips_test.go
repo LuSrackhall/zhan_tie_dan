@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -240,6 +241,61 @@ func TestCreateSlipMobileIgnoresTemplateID(t *testing.T) {
 	}
 	if got.TemplateID != template.Scan1601A4 || len(got.Fields) != 5 {
 		t.Fatalf("手机端未跟随当前模板：%+v", got)
+	}
+}
+
+// TestCreateSlipDropsUndeclaredExtraKeys 建单只保留该模板声明的专有字段：
+// 手机页按旧模板（photo-a4）提交而桌面已切到 scan1601-a4 时，多余的 witness
+// 被丢弃、不写入 extra；桌面端携带的未知 key 同样不落库。响应与库内一致。
+func TestCreateSlipDropsUndeclaredExtraKeys(t *testing.T) {
+	env := newTestEnv(t)
+
+	// 当前模板切到 scan1601-a4；手机端按旧模板提交 witness。
+	if rec := env.do(newJSONPut("/api/settings/template", `{"template":"scan1601-a4"}`, loopbackAddr)); rec.Code != http.StatusOK {
+		t.Fatalf("PUT template status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	stale := `{"summary":"购买办公用品","handler":"张三","source":"mobile","amount_cents":100,` +
+		`"attachments":1,"extra":{"witness":"李四","future_field":"x"}}`
+	rec := env.postSlip(stale, lanAddr)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var got slipJSON
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.TemplateID != template.Scan1601A4 || len(got.Extra) != 0 {
+		t.Fatalf("手机端按旧模板提交：template=%s extra=%v，期望 scan1601-a4 且 extra 为空", got.TemplateID, got.Extra)
+	}
+	stored, err := env.store.GetSlip(context.Background(), got.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stored.Extra) != 0 {
+		t.Fatalf("库内 extra = %v，期望未声明的 key 不落库", stored.Extra)
+	}
+
+	// 桌面端显式 photo-a4：保留 witness，丢弃未知 key。
+	desktop := `{"summary":"购买办公用品","handler":"张三","source":"desktop","amount_cents":100,` +
+		`"attachments":1,"template_id":"photo-a4","extra":{"witness":"李四","future_field":"x"}}`
+	rec = env.postSlip(desktop, loopbackAddr)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var explicit slipJSON
+	if err := json.Unmarshal(rec.Body.Bytes(), &explicit); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{template.FieldWitness: "李四"}
+	if !reflect.DeepEqual(explicit.Extra, want) {
+		t.Fatalf("响应 extra = %v，期望 %v", explicit.Extra, want)
+	}
+	stored, err = env.store.GetSlip(context.Background(), explicit.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(stored.Extra, want) {
+		t.Fatalf("库内 extra = %v，期望 %v", stored.Extra, want)
 	}
 }
 

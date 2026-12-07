@@ -87,6 +87,7 @@ type Slip struct {
 
 // Draft 是新建粘贴单的输入；ID 与时间戳由 store 分配。
 // TemplateID 必须是已注册模板；SlipDate 为 nil 时 store 缺省取服务器当天。
+// Extra 只保留 TemplateID 声明的专有字段（Normalize 时丢弃其余 key）。
 type Draft struct {
 	TemplateID  string
 	Summary     string
@@ -98,25 +99,36 @@ type Draft struct {
 	Extra       map[string]string
 }
 
-// Normalize 去除必填文本的首尾空白，并把来源规范为小写。
+// Normalize 去除必填文本的首尾空白，并把来源规范为小写；
+// 同时按草稿绑定的模板丢弃 extra 里该模板未声明的 key。
 func (d Draft) Normalize() Draft {
 	out := d
 	out.TemplateID = strings.TrimSpace(d.TemplateID)
 	out.Summary = strings.TrimSpace(d.Summary)
 	out.Handler = strings.TrimSpace(d.Handler)
 	out.Source = Source(strings.ToLower(strings.TrimSpace(string(d.Source))))
-	out.Extra = normalizeExtra(d.Extra)
+	out.Extra = normalizeExtra(d.Extra, out.TemplateID)
 	return out
 }
 
 // normalizeExtra 修剪专有字段值的首尾空白并复制一份，调用方后续修改原 map
-// 不会影响已规范化的草稿；空值条目直接丢弃。
-func normalizeExtra(extra map[string]string) map[string]string {
+// 不会影响已规范化的草稿；空值条目直接丢弃。模板未声明的 key 一并丢弃：
+// 客户端可能按旧模板提交（桌面切了模板而手机页没刷新），把别的模板的专有
+// 字段写进本单既污染数据，也不会印在纸上。模板未知时（非法 template_id，
+// 交由 Validate 报错）原样保留，不做猜测。读路径不经过这里，库里已有的
+// 未知 key 仍原样读出。
+func normalizeExtra(extra map[string]string, templateID string) map[string]string {
 	if len(extra) == 0 {
 		return nil
 	}
+	tmpl, known := template.Get(templateID)
 	out := make(map[string]string, len(extra))
 	for k, v := range extra {
+		if known {
+			if _, ok := template.Field(tmpl, k); !ok {
+				continue
+			}
+		}
 		if v = strings.TrimSpace(v); v != "" {
 			out[k] = v
 		}
@@ -128,8 +140,9 @@ func normalizeExtra(extra map[string]string) map[string]string {
 }
 
 // Validate 校验模板、必填项、来源取值与金额/日期/附件数范围。先用 Normalize
-// 处理输入。校验规则来自模板定义：公共字段对所有模板一致，模板专有字段按
-// 模板的 Required 判定。只在建单时调用——旧数据不满足新规则时原样保留。
+// 处理输入（Normalize 已按模板丢弃未声明的专有字段 key）。校验规则来自模板定义：
+// 公共字段对所有模板一致，模板专有字段按模板的 Required 判定。只在建单时调用——
+// 旧数据不满足新规则时原样保留。
 func (d Draft) Validate() error {
 	tmpl, ok := template.Get(d.TemplateID)
 	if !ok {

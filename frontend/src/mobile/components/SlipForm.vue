@@ -20,6 +20,8 @@ const props = defineProps<{
   template: CurrentTemplate;
   submitting: boolean;
   error: string;
+  /** 重建表单时保留的已填值（按字段 key 的原始输入）；缺省表示全新表单。 */
+  initialValues?: Record<string, string> | null;
 }>();
 
 const emit = defineEmits<{
@@ -43,6 +45,12 @@ const values = reactive<Record<string, string>>({});
 for (const f of props.template.fields) {
   // 附件数默认 1：粘贴单总要贴单据，步进器让「改一下」比「从零输入」快。
   values[f.key] = f.kind === "date" ? todayISO() : f.kind === "count" ? "1" : "";
+  // 模板变更后重建表单：保留用户已填的值。公共字段在两模板下 key 相同，
+  // 专有字段只有新模板声明了才有输入框，别的模板留下的值不会进表单。
+  const kept = props.initialValues?.[f.key];
+  if (typeof kept === "string" && kept !== "") {
+    values[f.key] = kept;
+  }
 }
 
 function raw(f: FieldDef): string {

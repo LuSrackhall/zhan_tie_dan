@@ -23,6 +23,8 @@ const dateLayout = "2006-01-02"
 // CreateSlip 校验草稿、在同一事务内分配当日序号 ID 并落库。
 // 校验失败返回 slip 包的哨兵错误，不触碰数据库。
 // 草稿未填日期时缺省取服务器当天；模板在草稿里给出并随单落库，之后不变。
+// 专有字段只落库该模板声明的 key：Draft.Normalize 已丢弃其余 key，
+// 这里不做第二次过滤。
 func (s *Store) CreateSlip(ctx context.Context, d slip.Draft) (slip.Slip, error) {
 	now := s.now()
 	d = d.Normalize()
@@ -239,7 +241,9 @@ func marshalExtra(extra map[string]string) (string, error) {
 	return string(data), nil
 }
 
-// unmarshalExtra 解码专有字段列；未知 key 原样保留（向前兼容）。
+// unmarshalExtra 解码专有字段列；未知 key 原样保留（向前兼容：旧版本写入的、
+// 或将来模板新增字段后才被认出的 key 都要能读出来）。建单路径不保留未知 key
+// （见 slip.Draft.Normalize），保留只发生在读路径。
 // 空串与 "{}" 都读成空 map，slip.Slip.Extra 因此永不为 nil。
 func unmarshalExtra(text string) (map[string]string, error) {
 	out := map[string]string{}
