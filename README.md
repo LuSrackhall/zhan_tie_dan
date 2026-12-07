@@ -44,6 +44,10 @@ Line Tools（macOS）、wails3 CLI（与 go.mod 中 wails 版本一致，当前 
   6.5.438，Apache License 2.0）：桌面预览（/app）与手机预览（/m）共用同一
   依赖版本，由 Vite 打包进单二进制，不引入 CDN、保持离线可用。升级时改
   `frontend/package.json` 并跑一遍两端 PDF 预览回归。
+- 界面使用 [Vue](https://vuejs.org/)（npm 包 `vue` 3.5.46，MIT）。
+- 随二进制分发的全部第三方组件（前端与 Go 依赖）的许可汇总见仓库根目录的
+  [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md)；升级依赖后按该文件
+  顶部的「生成方式」重新生成。
 
 ## 文档
 
@@ -77,7 +81,7 @@ Release 创建后，在 macOS 开发机执行发版核验（下载全部 6 个�
 的 `SHA256SUMS` 逐个重算），输出可直接粘贴进验收记录的结论：
 
 ```bash
-scripts/verify-release.sh v0.3.1   # 换成当前发版 tag
+scripts/verify-release.sh v0.5.0   # 换成当前发版 tag
 ```
 
 PR 与 main 的持续集成由 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 负责：

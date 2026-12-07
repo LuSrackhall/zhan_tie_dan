@@ -1,25 +1,25 @@
 #!/usr/bin/env node
 /**
- * 发布前 headless 冒烟（评审 O-2）：在无头 Chromium 里对真实服务与打包产物做
+ * 发布前 headless 冒烟：在无头 Chromium 里对真实服务与打包产物做
  * 一轮回归，覆盖：
  *
  *  1. 产物静态检查：internal/webassets/dist 下全部 JS 的 `static{` 计数为 0
  *     （旧 WebKit 不认 ES2022 class static block，构建目标必须完成降级）；
  *  2. 桌面 /app 预览：打开一张粘贴单的全屏预览，canvas 实际渲染出内容（非纯白）；
- *  3. resize 复渲染（F-2 回归）：resize → 连续两次 resize → 返回列表再进入，
+ *  3. resize 复渲染：resize → 连续两次 resize → 返回列表再进入，
  *     canvas 均正常且不出现错误态；
- *  4. 旧 API 删除模拟（F-1 回归）：page realm 与 worker realm 前置删除
+ *  4. 旧 API 删除模拟：page realm 与 worker realm 前置删除
  *     Safari 15 缺失 API 全集合（Promise.try / Promise.withResolvers /
  *     structuredClone / Object.hasOwn / Array.at / Array.findLast /
  *     DecompressionStream / OffscreenCanvas），/app 与 /m 预览仍须渲染。
  *     worker realm 的删除由脚本内置反向代理在 worker 产物响应前注入，
  *     页面用 Playwright init script 删除。
- *  5. 摘要空白口径（F-1 回归）：「甲 乙 丙 丁 戊」在桌面与手机端都显示
+ *  5. 摘要空白口径：「甲 乙 丙 丁 戊」在桌面与手机端都显示
  *     「有效 5 字」并禁用提交，6 个有效字放行；服务端对同一摘要返回
  *     400 summary_too_short。
- *  6. 摘要长度上限（R-3 回归）：上限由服务端接口下发，桌面端 121 个字被拦截、
- *     手机端截到上限，恰好 120 个字两端提示已达上限并可提交；服务端对 121 个字
- *     返回 400 field_too_long。
+ *  6. 摘要长度上限同源：上限由服务端接口下发，桌面端 121 个字被拦截，手机端
+ *     按码点计数（121 个字计数显示 121/120、提交禁用），恰好 120 个字两端提示
+ *     已达上限并可提交；服务端对 121 个字返回 400 field_too_long。
  *
  * 播种的粘贴单与手机表单都按「当前模板」（默认 photo-a4）填齐必填项：金额、
  * 附件数与模板专有字段「证明人」缺一不可，摘要至少 6 个有效字。
@@ -116,7 +116,7 @@ async function checkDesktopFlow(browser, baseUrl, slipId, { simulateOldApis, lab
 
     record(`${label} 预览渲染`, true, `非白像素占比 ${ratio.toFixed(4)}`);
 
-    // F-2 回归：resize 后重新渲染（先给现有 canvas 打标记，等待新 canvas）。
+    // resize 复渲染：resize 后重新渲染（先给现有 canvas 打标记，等待新 canvas）。
     for (const [index, size] of [
       { width: 1180, height: 760 },
       { width: 1020, height: 640 },
@@ -189,7 +189,7 @@ async function checkMobileFlow(browser, baseUrl, { simulateOldApis, label }) {
 }
 
 /**
- * F-1 回归：摘要「甲 乙 丙 丁 戊」在桌面与手机端都必须是「有效 5 字」并禁用
+ * 摘要空白口径：摘要「甲 乙 丙 丁 戊」在桌面与手机端都必须是「有效 5 字」并禁用
  * 提交，6 个有效字放行；服务端对同一摘要返回 400 summary_too_short。
  */
 async function checkSummaryWhitespace(browser, baseUrl) {
@@ -222,8 +222,9 @@ async function checkSummaryWhitespace(browser, baseUrl) {
 }
 
 /**
- * R-3 回归：摘要长度上限来自服务端接口；桌面端 121 个字被拦截，手机端截到上限，
- * 恰好 120 个字两端提示已达上限并可提交；服务端 120 通过、121 拒绝。
+ * 摘要长度上限同源：摘要长度上限来自服务端接口；桌面端 121 个字被拦截，手机端
+ * 按码点计数（121 个字禁用提交），恰好 120 个字两端提示已达上限并可提交；
+ * 服务端 120 通过、121 拒绝。
  */
 async function checkSummaryMaxLength(browser, baseUrl) {
   const context = await browser.newContext({ viewport: { width: 1000, height: 700 } });
@@ -280,7 +281,7 @@ async function checkExpectedFailure(browser, baseUrl) {
       record("旧 API 模拟应导致预览失败", false, "预览仍然渲染成功——模拟未生效或该构建自带降级");
       return false;
     }
-    // 给出「应失败」结论前，先确认模拟确实注入到了 worker realm（评审 O-4）。
+    // 给出「应失败」结论前，先确认模拟确实注入到了 worker realm。
     if (proxy.workerChunkServed === 0) {
       record("worker realm 注入生效", false, "worker 产物未经过注入代理：旧 API 模拟未生效，不能据此断定「应失败」成立");
       return false;
@@ -305,7 +306,7 @@ async function main() {
   let server = null;
   let browser = null;
   try {
-    // 构建先于静态检查（评审 O-4）：干净 clone 首跑要先构建出 dist 才能检查，
+    // 构建先于静态检查：干净 clone 首跑要先构建出 dist 才能检查，
     // 且只有构建后才能保证校验的是本次产物而非旧 dist。对照模式两者都跳过
     // ——对照树可能不是本仓库构建，使用其既有 dist。
     if (!EXPECT_FAILURE) {
@@ -380,9 +381,9 @@ async function main() {
       await proxy.close();
     }
 
-    // 5：摘要空白口径（F-1 回归）——桌面/手机/服务端三方一致。
+    // 5：摘要空白口径——桌面/手机/服务端三方一致。
     await checkSummaryWhitespace(browser, baseUrl);
-    // 6：摘要长度上限（R-3 回归）——桌面/手机/服务端同源。
+    // 6：摘要长度上限同源——桌面/手机/服务端读同一个接口值。
     await checkSummaryMaxLength(browser, baseUrl);
 
     finish(results.every((item) => item.ok));
