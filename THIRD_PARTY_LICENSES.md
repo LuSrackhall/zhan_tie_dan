@@ -14,8 +14,10 @@
   3. 逐个模块复制其目录下的 `LICENSE*` / `COPYING*` / `NOTICE*` / `AUTHORS` / `PATENTS` 文件原文（不做改写）；
   4. 执行 `cd frontend && npm ci`，从 `node_modules/pdfjs-dist/LICENSE`、`node_modules/vue/LICENSE` 复制前端许可原文；
   5. Go 标准库许可取自 `$(go env GOROOT)/LICENSE`；
-  6. 本文件内的许可文本全部逐字复制自本机 `node_modules`、`$(go env GOMODCACHE)` 与 `$(go env GOROOT)`，未联网获取、未手写、未凭记忆改写；本机找不到许可文本的组件（见 1.3、1.4）只列出名称、版本、许可类型与来源说明，不收录正文。
-- 核验方式：对发布构建产物执行 `go version -m bin/zhan-tie-dan`，其 `dep` 列表即实际链接的 Go 模块集合，应与本文件第 3 节的并集一致（macOS 发布构建已核对：38 个模块，与 `go list -tags production` 结果完全一致）。
+  6. 本文件内的许可文本按字节复制自本机 `node_modules`、`$(go env GOMODCACHE)` 与 `$(go env GOROOT)`，未联网获取、未手写、未凭记忆改写，行尾与非 UTF-8 字节都保持源文件原样；唯一的例外是源文件末尾没有换行时，嵌入文本在末尾补一个换行（闭栏行必须独占一行），这类正文块的标题旁已注明，声明的 sha256 是嵌入文本的摘要；本机找不到许可文本的组件（见 1.3、1.4）只列出名称、版本、许可类型与来源说明，不收录正文。
+  7. 每次改动本文件后运行 `python3 -I scripts/verify-third-party-licenses.py`：脚本逐块重算嵌入文本的 sha256 并与声明值比对，全部一致时退出码为 0；加 `--check-sources` 另外把声明值与本机源文件比对，加 `--fix` 从本机源文件按字节重写不一致的正文块。
+- 核验方式（许可正文）：`python3 -I scripts/verify-third-party-licenses.py`，本文件全部 `text` 正文块的嵌入文本 sha256 都等于声明值（71 个，退出码 0）；其中 66 个的声明值等于本机源文件的 sha256，另 5 个源文件末尾无换行，声明值为嵌入文本的 sha256（见各块标题旁的注明）。
+- 核验方式（组件范围）：对发布构建产物执行 `go version -m bin/zhan-tie-dan`，其 `dep` 列表即实际链接的 Go 模块集合，应与本文件第 3 节的并集一致（macOS 发布构建已核对：38 个模块，与 `go list -tags production` 结果完全一致）。
 
 ## 目录
 
@@ -338,7 +340,7 @@ SOFTWARE.
 - 许可：MIT
 - 版权：Copyright (c) 2015 Taco de Wolff
 
-#### `LICENSE.md`（原文，sha256 `0ebcdb0e336d600038ecdb7b8d339d937a66b62cb6d1128896fdc20cfe01c188`）
+#### `LICENSE.md`（原文，sha256 `4d3d336695a70e1725684177cba16e7c5010a30eba4e8524c62cea540cbd5138`）（源文件末尾无换行，嵌入文本在末尾补了一个换行；声明值为嵌入文本的 sha256，源文件 sha256 为 `0ebcdb0e336d600038ecdb7b8d339d937a66b62cb6d1128896fdc20cfe01c188`）
 
 ```text
 Copyright (c) 2015 Taco de Wolff
@@ -744,7 +746,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 - 许可：MIT
 - 版权 / 声明：Copyright (c) 2021 Benoit Kugler
 
-#### `LICENSE`（原文，sha256 `dec6a32c1421f5f31234e6e0bcb9e148c44a75f929fe18c49f84b0e028798a5d`）
+#### `LICENSE`（原文，sha256 `1d53aeab9835c26b59a05c57a19180a29f3ec47f23bd001fa9c4d08783de4986`）（源文件末尾无换行，嵌入文本在末尾补了一个换行；声明值为嵌入文本的 sha256，源文件 sha256 为 `dec6a32c1421f5f31234e6e0bcb9e148c44a75f929fe18c49f84b0e028798a5d`）
 
 ```text
 MIT License
@@ -1789,6 +1791,7 @@ necessary.  Here is a sample; alter the names:
   Ty Coon, President of Vice
 
 That's all there is to it!
+
 ```
 
 ### 3.6 github.com/BurntSushi/freetype-go v0.0.0-20160129220410-b763ddbfe298
@@ -1811,6 +1814,7 @@ http://freetype.sourceforge.net/license.html
 
 The files in the luxi-fonts directory are licensed separately. See the
 luxi-fonts/COPYING file for details.
+
 ```
 
 #### `AUTHORS`（原文，sha256 `83656c3c0d777e2034cb26f008994c3fa7a4947b0fee2cc8341704ae03bd1c3e`）
@@ -1887,7 +1891,7 @@ Introduction
   encourage you to use the following text:
 
    """
-    Portions of this software are copyright © <year> The FreeType
+    Portions of this software are copyright � <year> The FreeType
     Project (www.freetype.org).  All rights reserved.
    """
 
@@ -2743,7 +2747,7 @@ For more information, please refer to <https://unlicense.org/>
 ---
 ```
 
-#### `LICENSE`（原文，sha256 `e45d96558ba3d406f95dffed6f22c3be07093475ef617bcfddf88444d6b66788`）
+#### `LICENSE`（原文，sha256 `3ca5bc33c8faf560acb73e925dd117585bc11e86ee60c742c4b2bb815d204578`）（源文件末尾无换行，嵌入文本在末尾补了一个换行；声明值为嵌入文本的 sha256，源文件 sha256 为 `e45d96558ba3d406f95dffed6f22c3be07093475ef617bcfddf88444d6b66788`）
 
 ```text
 MIT License
@@ -2882,7 +2886,7 @@ Introduction
   encourage you to use the following text:
 
    """
-    Portions of this software are copyright © <year> The FreeType
+    Portions of this software are copyright � <year> The FreeType
     Project (www.freetype.org).  All rights reserved.
    """
 
@@ -3548,7 +3552,7 @@ Copyright (c) 2024 Taco de Wolff
 - 许可：MIT
 - 版权 / 声明：Copyright (c) 2025 Taco de Wolff
 
-#### `LICENSE`（原文，sha256 `2af9fd60950a663c718cc1c9f298b4b1ca976ed54a54d1c4ab1f6c0efc4524eb`）
+#### `LICENSE`（原文，sha256 `aa60e3d1f2ad9c26162f78dc493ae6b336c4123ecf19c10eacae0ff3756a9868`）（源文件末尾无换行，嵌入文本在末尾补了一个换行；声明值为嵌入文本的 sha256，源文件 sha256 为 `2af9fd60950a663c718cc1c9f298b4b1ca976ed54a54d1c4ab1f6c0efc4524eb`）
 
 ```text
 Copyright (c) 2025 Taco de Wolff
@@ -3580,7 +3584,7 @@ Copyright (c) 2025 Taco de Wolff
 - 许可：MIT
 - 版权 / 声明：Copyright (c) 2015 Taco de Wolff
 
-#### `LICENSE.md`（原文，sha256 `0ebcdb0e336d600038ecdb7b8d339d937a66b62cb6d1128896fdc20cfe01c188`）
+#### `LICENSE.md`（原文，sha256 `4d3d336695a70e1725684177cba16e7c5010a30eba4e8524c62cea540cbd5138`）（源文件末尾无换行，嵌入文本在末尾补了一个换行；声明值为嵌入文本的 sha256，源文件 sha256 为 `0ebcdb0e336d600038ecdb7b8d339d937a66b62cb6d1128896fdc20cfe01c188`）
 
 ```text
 Copyright (c) 2015 Taco de Wolff
@@ -4548,6 +4552,7 @@ LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
 ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
 ```
 
 #### `LICENSE-LOGO`（原文，sha256 `5ae5bee3072a841376451b48d8cfcec7188e10543926d5870828d36c8a750dc5`）
