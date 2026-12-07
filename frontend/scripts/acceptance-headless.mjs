@@ -28,7 +28,9 @@
  *   12 保存示例 PDF（%PDF- 魔数 + 服务端金额大写核对）
  *
  * 页面异常（pageerror）并入判定：主流程 / 旧 API 模拟 / /m 三处都挂
- * page.on('pageerror')，任一处出现未捕获异常即验收失败。
+ * page.on('pageerror')，全部汇总进最后一步「全程无页面异常」——任何一个来源
+ * 出现未捕获异常，这一步即 FAIL、退出码非 0（各步自己的判定照旧保留）。
+ * 步骤 9–11 另开的 /m 页用 420×900 的独立手机视口（不录进手机侧录像）。
  *
  * 用法（在本文件上级 frontend 目录）：
  *   node scripts/acceptance-headless.mjs --browser=chromium --out-dir=acceptance-out
@@ -325,8 +327,10 @@ async function main() {
   let desktopSlipId = "";
   let switchedSlipId = "";
   let pdfInfo = { exists: false, sizeBytes: 0 };
-  // O-1：三处页面（主流程 / 旧 API 模拟 / /m）的未捕获异常，任一出现即验收失败。
+  // 三处页面（主流程 / 旧 API 模拟 / /m）的未捕获异常全部汇总到最后的
+  // 「全程无页面异常」一步判定；任一来源出现异常即验收失败、退出码非 0。
   const pageErrors = { main: [], sim: [], mobile: [] };
+  const MOBILE_VIEWPORT = { width: 420, height: 900 };
 
   /** 运行一步：记录判定、截图与开始时间；失败不中断后续步骤。 */
   async function runStep({ action, expected, player, failurePage }, fn) {
@@ -403,6 +407,38 @@ async function main() {
     const page = await mainContext.newPage();
     mainVideo = page.video();
     page.on("pageerror", (err) => pageErrors.main.push(String(err)));
+
+    /**
+     * 为步骤 9–11 打开一个手机视口（420×900）的 /m 页并挂上 pageerror 采集。
+     * 这三步的手机页原先借用桌面 context（1440×960），截图标着「手机页」却是
+     * 桌面尺寸；独立 context 不带 recordVideo，因此不进手机侧录像。
+     */
+    async function openMobilePage() {
+      const context = await browser.newContext({ viewport: MOBILE_VIEWPORT });
+      const mobilePage = await context.newPage();
+      mobilePage.on("pageerror", (err) => pageErrors.mobile.push(String(err)));
+      return {
+        page: mobilePage,
+        close: () => context.close().catch(() => undefined),
+      };
+    }
+
+    /** 回到列表页再进新建页，让桌面表单以空白状态开始（步骤之间互不残留）。 */
+    async function openBlankDesktopForm() {
+      await page.locator(".app-nav button", { hasText: "粘贴单列表" }).click();
+      await page.locator(".list-panel").waitFor({ state: "visible", timeout: 10000 });
+      await page.locator(".app-nav button", { hasText: "新建粘贴单" }).click();
+      await page.locator(".slip-form").waitFor({ state: "visible", timeout: 10000 });
+      // 直接点「新建粘贴单」时视图名不变，表单组件不会重建、上一轮的输入会残留；
+      // 经列表页绕一圈才会重新挂载，这里确认表单确实回到了空白。
+      const summary = page.getByPlaceholder("例如：购买财务室办公用品一批（打印纸、文件夹）");
+      if ((await summary.inputValue()) !== "") {
+        throw new Error("新建页的摘要未回到空白：上一步的输入残留");
+      }
+      if ((await page.locator(".slip-form .field-error").count()) !== 0) {
+        throw new Error("新建页仍显示上一步的字段错误");
+      }
+    }
     if (process.env.ACCEPTANCE_INJECT_PAGEERROR === "1") {
       // 自检用：人为注入一个未捕获异常，验证 pageerror 采集确实会让验收失败。
       await page.evaluate(() => {
@@ -717,8 +753,8 @@ async function main() {
       },
       async (step) => {
         mobileContext = await browser.newContext({
-          viewport: { width: 420, height: 900 },
-          recordVideo: { dir: videoDirMobile, size: { width: 420, height: 900 } },
+          viewport: MOBILE_VIEWPORT,
+          recordVideo: { dir: videoDirMobile, size: MOBILE_VIEWPORT },
         });
         mobilePage = await mobileContext.newPage();
         mobileVideo = mobilePage.video();
@@ -977,27 +1013,27 @@ async function main() {
         failurePage: () => page,
       },
       async (step) => {
-        await page.locator(".app-nav button", { hasText: "新建粘贴单" }).click();
-        await page.locator(".slip-form").waitFor({ state: "visible", timeout: 10000 });
+        await openBlankDesktopForm();
         await page.getByPlaceholder("例如：张三").fill(DEMO.handler);
 
-        const mobilePage = await mainContext.newPage();
-        mobilePage.on("pageerror", (err) => pageErrors.mobile.push(String(err)));
+        const mobile = await openMobilePage();
         try {
-          await mobilePage.goto(`${base}/m/`, { waitUntil: "domcontentloaded" });
+          await mobile.page.goto(`${base}/m/`, { waitUntil: "domcontentloaded" });
           const fillDesktop = async () => {};
-          const detail = await assertSummaryWhitespaceRule({ baseUrl: base, page, fillDesktop, mobilePage });
+          const detail = await assertSummaryWhitespaceRule({ baseUrl: base, page, fillDesktop, mobilePage: mobile.page });
           step.screenshots.push(
             await capture(page, "桌面新建页：摘要「甲 乙 丙 丁 戊」显示「有效 5 字」，提交按钮禁用", {
               selector: ".slip-form",
             }),
           );
           step.screenshots.push(
-            await capture(mobilePage, "手机页：同一摘要同样显示「有效 5 字」，提交按钮禁用", { selector: ".slip-form" }),
+            await capture(mobile.page, "手机页（420×900）：同一摘要同样显示「有效 5 字」，提交按钮禁用", {
+              selector: ".slip-form",
+            }),
           );
           return detail;
         } finally {
-          await mobilePage.close();
+          await mobile.close();
         }
       },
     );
@@ -1012,29 +1048,27 @@ async function main() {
         failurePage: () => page,
       },
       async (step) => {
-        await page.locator(".app-nav button", { hasText: "新建粘贴单" }).click();
-        await page.locator(".slip-form").waitFor({ state: "visible", timeout: 10000 });
+        await openBlankDesktopForm();
         await page.getByPlaceholder("例如：张三").fill(DEMO.handler);
 
-        const mobilePage = await mainContext.newPage();
-        mobilePage.on("pageerror", (err) => pageErrors.mobile.push(String(err)));
+        const mobile = await openMobilePage();
         try {
-          await mobilePage.goto(`${base}/m/`, { waitUntil: "domcontentloaded" });
+          await mobile.page.goto(`${base}/m/`, { waitUntil: "domcontentloaded" });
           const fillDesktop = async () => {};
-          const detail = await assertSummaryMaxLengthRule({ baseUrl: base, page, fillDesktop, mobilePage });
+          const detail = await assertSummaryMaxLengthRule({ baseUrl: base, page, fillDesktop, mobilePage: mobile.page });
           step.screenshots.push(
             await capture(page, "桌面新建页：摘要恰好达到接口下发的上限，计数显示「上限/上限」并提示已达上限，可提交", {
               selector: ".slip-form",
             }),
           );
           step.screenshots.push(
-            await capture(mobilePage, "手机页：摘要比上限多一个码点，计数显示「上限+1/上限」，提交按钮禁用并提示超出上限", {
+            await capture(mobile.page, "手机页（420×900）：摘要比上限多一个码点，计数显示「上限+1/上限」，提交按钮禁用并提示超出上限", {
               selector: ".slip-form",
             }),
           );
           return detail;
         } finally {
-          await mobilePage.close();
+          await mobile.close();
         }
       },
     );
@@ -1049,13 +1083,11 @@ async function main() {
         failurePage: () => page,
       },
       async (step) => {
-        await page.locator(".app-nav button", { hasText: "新建粘贴单" }).click();
-        await page.locator(".slip-form").waitFor({ state: "visible", timeout: 10000 });
+        await openBlankDesktopForm();
 
-        const mobilePage = await mainContext.newPage();
-        mobilePage.on("pageerror", (err) => pageErrors.mobile.push(String(err)));
+        const mobile = await openMobilePage();
         try {
-          await mobilePage.goto(`${base}/m/`, { waitUntil: "domcontentloaded" });
+          await mobile.page.goto(`${base}/m/`, { waitUntil: "domcontentloaded" });
           // 桌面表单填到「只差姓名」：摘要之外，金额与证明人都要填齐。
           const fillDesktop = async () => {
             await page.getByPlaceholder("例如：购买财务室办公用品一批（打印纸、文件夹）").fill("姓名长度口径-桌面");
@@ -1065,9 +1097,11 @@ async function main() {
               await witness.fill("李四");
             }
           };
-          const detail = await assertNameLengthRule({ baseUrl: base, page, fillDesktop, mobilePage });
+          const detail = await assertNameLengthRule({ baseUrl: base, page, fillDesktop, mobilePage: mobile.page });
           step.screenshots.push(
-            await capture(mobilePage, "手机页：「20 字无空格」的姓名可提交并建单（结果页）", { selector: ".slip-result" }),
+            await capture(mobile.page, "手机页（420×900）：「20 字无空格」的姓名可提交并建单（结果页）", {
+              selector: ".slip-result",
+            }),
           );
           step.screenshots.push(
             await capture(page, "桌面新建页：含内部空格的 21 码点姓名被本地拦截，提示「最多 20 字（当前 21 字）」", {
@@ -1076,7 +1110,7 @@ async function main() {
           );
           return detail;
         } finally {
-          await mobilePage.close();
+          await mobile.close();
         }
       },
     );
@@ -1294,12 +1328,23 @@ async function main() {
     ok: step.verdict === "通过",
     detail: step.actual,
   }));
-  // O-1：主流程的页面异常在最后统一并入判定（模拟页与手机页在各自步骤内已判）。
-  const mainPageErrors = pageErrors.main;
+  // 三处来源的页面异常并成一张合集：最后一步统一判定，退出码也只看这张合集
+  // （各步自己的判定照旧保留）。步骤 9–11 另开的 /m 页此前只采集不判定，
+  // 靠这里兜住，否则那三步手机页上的未捕获异常会被漏放。
+  const pageErrorSources = [
+    ["主流程", pageErrors.main],
+    ["旧 API 模拟", pageErrors.sim],
+    ["/m 手机页", pageErrors.mobile],
+  ];
+  const allPageErrors = pageErrorSources.flatMap(([label, errors]) => errors.map((text) => `${label}：${text}`));
+  const pageErrorCounts = pageErrorSources.map(([label, errors]) => `${label} ${errors.length} 条`).join(" / ");
   results.push({
     name: "全程无页面异常（pageerror）",
-    ok: mainPageErrors.length === 0,
-    detail: mainPageErrors.length === 0 ? "主流程 / 旧 API 模拟 / /m 均无 pageerror" : mainPageErrors.join(" | "),
+    ok: allPageErrors.length === 0,
+    detail:
+      allPageErrors.length === 0
+        ? `主流程 / 旧 API 模拟 / /m 均无 pageerror（${pageErrorCounts}）`
+        : `${pageErrorCounts}；${allPageErrors.join(" | ")}`,
   });
   printResults(results);
   console.log(`\n-- 报告：${path.join(outDir, REPORT_NAME)}`);
@@ -1317,7 +1362,7 @@ async function main() {
     videos.mobile.exists &&
     pdfInfo.exists &&
     !hasExternalRefs &&
-    mainPageErrors.length === 0;
+    allPageErrors.length === 0;
   if (ok) {
     console.log(`\n全部通过（${passedCount}/${steps.length} 步）。`);
   } else {
@@ -1325,8 +1370,8 @@ async function main() {
     if (failedCount > 0) {
       console.error(`\n有 ${failedCount} 个步骤未通过。`);
     }
-    if (mainPageErrors.length > 0) {
-      console.error(`主流程出现 ${mainPageErrors.length} 个页面异常（pageerror）。`);
+    if (allPageErrors.length > 0) {
+      console.error(`主流程 / 旧 API 模拟 / /m 共出现 ${allPageErrors.length} 个页面异常（pageerror）。`);
     }
     if (!videos.main.exists || !videos.mobile.exists || !pdfInfo.exists) {
       console.error("验收交付件缺失（录像或示例 PDF），详见上方报告自检。");
