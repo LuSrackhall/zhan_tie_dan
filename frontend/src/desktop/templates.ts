@@ -5,11 +5,15 @@ import { computed, ref } from "vue";
 import {
   ApiError,
   getTemplateSettings,
+  setPrintColor,
   setTemplate,
   setTemplateLabels,
   type TemplateInfo,
   type TemplateSettings,
 } from "./api";
+
+/** 预印色的默认值；与 internal/config.DefaultPrintColor 一致。 */
+export const DEFAULT_PRINT_COLOR = "#3F7F6E";
 
 const settings = ref<TemplateSettings | null>(null);
 const busy = ref(false);
@@ -49,6 +53,16 @@ async function saveLabels(id: string, labels: Record<string, string>): Promise<v
   }
 }
 
+/** 保存预印色；成功后用服务端返回的完整设置刷新共享状态。 */
+async function saveColor(color: string): Promise<void> {
+  busy.value = true;
+  try {
+    settings.value = await setPrintColor(color);
+  } finally {
+    busy.value = false;
+  }
+}
+
 const current = computed<TemplateInfo | null>(() => {
   const value = settings.value;
   if (!value) {
@@ -56,6 +70,9 @@ const current = computed<TemplateInfo | null>(() => {
   }
   return value.templates.find((item) => item.id === value.template) ?? null;
 });
+
+/** 当前预印色；设置未加载时用默认绿兜底，避免闪变色。 */
+const color = computed<string>(() => settings.value?.color ?? DEFAULT_PRINT_COLOR);
 
 // 摘要长度上下限与姓名类字段上限：服务端是唯一来源（slip.SummaryMinRunes /
 // slip.SummaryMaxRunes / slip.NameMaxRunes），由 GET /api/settings/template 下发。
@@ -69,6 +86,7 @@ export function useTemplateSettings() {
   return {
     settings,
     current,
+    color,
     summaryMinRunes,
     summaryMaxRunes,
     nameMaxRunes,
@@ -77,5 +95,6 @@ export function useTemplateSettings() {
     refresh,
     switchTemplate,
     saveLabels,
+    saveColor,
   };
 }

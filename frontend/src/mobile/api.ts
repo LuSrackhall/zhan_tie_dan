@@ -28,6 +28,8 @@ export interface FieldDef {
 export interface CurrentTemplate {
   template_id: string;
   template_name: string;
+  /** 预印色（#RRGGBB，服务端已大写规范化）；手机端预印元素跟随它。 */
+  color: string;
   /** 摘要去掉空白后的有效字符数下限。 */
   summary_min_runes: number;
   /** 摘要字符数上限（按码点计，空白也算字）。 */

@@ -6,7 +6,7 @@
 // 打进同一个二进制，两处必须同步修改。
 
 export const DEFAULT_LABELS: Record<string, Record<string, string>> = {
-  "photo-a4": {
+  "simple-a4-hw": {
     date: "日期",
     summary: "费用名称",
     amount: "金额",
@@ -14,7 +14,22 @@ export const DEFAULT_LABELS: Record<string, Record<string, string>> = {
     attachments: "附单据",
     witness: "证明人",
   },
-  "scan1601-a4": {
+  "simple-a4-rb": {
+    date: "日期",
+    summary: "费用名称",
+    amount: "金额",
+    handler: "报销人",
+    attachments: "附单据",
+  },
+  "standard-a4-hw": {
+    date: "日期",
+    summary: "事由",
+    amount: "合计金额",
+    handler: "经办人",
+    attachments: "单据及附件共",
+    witness: "证明人",
+  },
+  "standard-a4-rb": {
     date: "日期",
     summary: "事由",
     amount: "合计金额",

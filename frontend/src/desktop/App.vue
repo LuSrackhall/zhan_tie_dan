@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { onMounted, ref, watch } from "vue";
 import AppHeader from "./components/AppHeader.vue";
 import type { Slip } from "./api";
 import { useTemplateSettings } from "./templates";
@@ -19,7 +19,16 @@ type View =
 const view = ref<View>({ name: "list" });
 // 列表页用 key 强制重建，保证从预览/新建返回时拿到最新数据。
 const listVersion = ref(0);
-const { refresh } = useTemplateSettings();
+const { refresh, color } = useTemplateSettings();
+
+// 预印色是全局 CSS 变量：设置加载或保存后同步到根元素，桌面端预印元素即时变色。
+watch(
+  color,
+  (value) => {
+    document.documentElement.style.setProperty("--preprint", value);
+  },
+  { immediate: true },
+);
 
 function showList(): void {
   listVersion.value += 1;
