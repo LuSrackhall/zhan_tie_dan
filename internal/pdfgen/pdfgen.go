@@ -1,18 +1,20 @@
 // Package pdfgen 用 tdewolff/canvas 矢量绘制 A4 横版粘贴单 PDF，
 // 是本项目版式的唯一事实来源。每张粘贴单按它绑定的模板渲染：模板决定
 // 画哪些栏目、字段落在纸上的什么位置。本包提供字体解析、绘制原语、模板
-// 绘制器的注册表入口，以及内置模板的绘制器（photo.go、scan.go）。
+// 绘制器的注册表入口，以及内置模板的绘制器（simple.go、standard.go）。
 //
 // 墨色铁律：预印内容（框线、标题、栏名、单位字、签字线、占位提示、英文
-// 副标签）一律 InkPreprinted，动态录入内容（日期数字、摘要、金额小写、大写、
-// 姓名、附件数）一律 InkTyped。绘制器通过 pre / typed 两个 face 工厂取字体面，
-// 颜色在工厂里就定了。
+// 副标签）一律用 Generator 的预印墨色（默认 InkPreprinted，可由配置覆盖），
+// 动态录入内容（日期数字、摘要、金额小写、大写、附件数）一律 InkTyped，
+// 签名姓名一律固定的 InkSignatureName。绘制器通过 pre / typed / sig 三个
+// face 工厂取字体面，颜色在工厂里就定了。
 package pdfgen
 
 import (
 	"bytes"
 	"errors"
 	"fmt"
+	"image/color"
 	"io"
 	"log"
 	"sync"
@@ -51,7 +53,7 @@ type Slip struct {
 	Labels map[string]string
 }
 
-// Options 控制字体解析。
+// Options 控制字体解析与预印墨色。
 type Options struct {
 	// FontPath 是显式指定的字体文件；留空自动探测（也可用 ZTD_PDF_FONT 环境变量）。
 	FontPath string
@@ -59,6 +61,8 @@ type Options struct {
 	FontIndex int
 	// DataFontsDir 是用户字体目录，其中的字体优先于系统字体。
 	DataFontsDir string
+	// Ink 是预印墨色（#RRGGBB）；留空用 InkPreprinted，非法值让 New 返回错误。
+	Ink string
 }
 
 // drawerFunc 绘制一个模板的整页并返回画布（单位 mm，A4 横版）。
@@ -72,6 +76,10 @@ var drawers = map[string]drawerFunc{}
 type Generator struct {
 	family *canvas.FontFamily
 	spec   FontSpec
+	// ink 是预印墨色；零值 Generator 不可用于绘制，New 总会填入默认色。
+	// 运行时可通过 SetInk 更新，读写由 inkMu 保护（HTTP 设置接口与渲染并发）。
+	inkMu sync.RWMutex
+	ink   color.RGBA
 	// latinOnce 延迟解析英文标签用的拉丁字体族：只有首次需要绘制或探测
 	// 英文时才做系统字体查找，其余模板的启动/渲染不承担该开销。
 	latinOnce   sync.Once
@@ -85,11 +93,38 @@ func New(opts Options) (*Generator, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Generator{family: family, spec: spec}, nil
+	ink := InkPreprinted
+	if opts.Ink != "" {
+		ink, err = parseInk(opts.Ink)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return &Generator{family: family, spec: spec, ink: ink}, nil
 }
 
 // FontSpec 返回本次实例解析到的字体文件信息。
 func (g *Generator) FontSpec() FontSpec { return g.spec }
+
+// SetInk 更新预印墨色（#RRGGBB）。之后的渲染使用新墨色；非法值返回错误
+// 且保持原墨色不变。预印色是渲染设置，不改变已生成 PDF 或单据数据。
+func (g *Generator) SetInk(hexColor string) error {
+	ink, err := parseInk(hexColor)
+	if err != nil {
+		return err
+	}
+	g.inkMu.Lock()
+	g.ink = ink
+	g.inkMu.Unlock()
+	return nil
+}
+
+// inkColor 返回当前预印墨色（并发安全）。
+func (g *Generator) inkColor() color.RGBA {
+	g.inkMu.RLock()
+	defer g.inkMu.RUnlock()
+	return g.ink
+}
 
 // MissingGlyphs 返回 slip 的文本与版式固定文字中，当前字体缺字的字符。
 // 探测串覆盖：版式固定文字（cjkProbe）、摘要、经办人、专有字段值、标签覆盖值、

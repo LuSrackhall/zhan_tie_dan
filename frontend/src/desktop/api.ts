@@ -33,6 +33,8 @@ export interface TemplateInfo {
 export interface TemplateSettings {
   template: string;
   templates: TemplateInfo[];
+  /** 预印色（#RRGGBB，服务端已大写规范化）；只作用于预印层。 */
+  color: string;
   /** 摘要去掉空白后的有效字符数下限。 */
   summary_min_runes: number;
   /** 摘要字符数上限（按码点计，空白也算字）。 */
@@ -215,6 +217,15 @@ export function setTemplate(templateId: string): Promise<TemplateSettings> {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ template: templateId }),
+  });
+}
+
+/** 保存预印色（#RRGGBB）；返回与 GET /api/settings/template 相同的完整设置。 */
+export function setPrintColor(color: string): Promise<TemplateSettings> {
+  return requestJSON("/api/settings/print-color", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ color }),
   });
 }
 

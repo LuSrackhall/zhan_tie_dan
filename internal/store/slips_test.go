@@ -36,14 +36,14 @@ func setClock(s *Store, ts time.Time) func(time.Time) {
 
 var testClock = time.Date(2026, 12, 4, 10, 30, 0, 0, time.FixedZone("CST", 8*3600))
 
-// mustDraft 返回一张各字段都合法的草稿（photo-a4 模板，摘要至少 6 个
+// mustDraft 返回一张各字段都合法的草稿（simple-a4-hw 模板，摘要至少 6 个
 // 有效字符），测试只改关心的字段。
 func mustDraft(t *testing.T, summary string) slip.Draft {
 	t.Helper()
 	amount := int64(123456)
 	attachments := 2
 	return slip.Draft{
-		TemplateID:  template.PhotoA4,
+		TemplateID:  template.SimpleA4HW,
 		Summary:     summary,
 		Handler:     "张三",
 		Source:      slip.SourceDesktop,
@@ -61,7 +61,7 @@ func TestCreateAndGetSlipRoundTrip(t *testing.T) {
 	amount := int64(123456)
 	attachments := 3
 	sl, err := s.CreateSlip(ctx, slip.Draft{
-		TemplateID:  template.PhotoA4,
+		TemplateID:  template.SimpleA4HW,
 		Summary:     "  购买打印纸一批  ",
 		Handler:     " 李四 ",
 		Source:      "Desktop",
@@ -81,7 +81,7 @@ func TestCreateAndGetSlipRoundTrip(t *testing.T) {
 	if sl.Summary != "购买打印纸一批" || sl.Handler != "李四" {
 		t.Fatalf("Summary/Handler 未修剪空白：%q/%q", sl.Summary, sl.Handler)
 	}
-	if sl.TemplateID != template.PhotoA4 || sl.Attachments == nil || *sl.Attachments != attachments {
+	if sl.TemplateID != template.SimpleA4HW || sl.Attachments == nil || *sl.Attachments != attachments {
 		t.Fatalf("模板/附件数未落库：%+v", sl)
 	}
 	if sl.Extra[template.FieldWitness] != "王五" {
@@ -166,7 +166,7 @@ func TestCreateSlipWithAmountAndDate(t *testing.T) {
 	attachments := 4
 	slipDate := time.Date(2026, 12, 3, 15, 4, 5, 0, time.Local)
 	sl, err := s.CreateSlip(ctx, slip.Draft{
-		TemplateID:  template.PhotoA4,
+		TemplateID:  template.SimpleA4HW,
 		Summary:     "购买办公用品",
 		Handler:     "张三",
 		Source:      slip.SourceDesktop,
@@ -228,8 +228,8 @@ func TestCreateSlipDefaults(t *testing.T) {
 	if sl.Attachments == nil || *sl.Attachments != 2 {
 		t.Fatalf("Attachments = %v，期望 2", sl.Attachments)
 	}
-	if sl.TemplateID != template.PhotoA4 {
-		t.Fatalf("TemplateID = %q，期望 %q", sl.TemplateID, template.PhotoA4)
+	if sl.TemplateID != template.SimpleA4HW {
+		t.Fatalf("TemplateID = %q，期望 %q", sl.TemplateID, template.SimpleA4HW)
 	}
 	if got := sl.Extra[template.FieldWitness]; got != "李四" {
 		t.Fatalf("Extra = %v，期望 witness=李四", sl.Extra)
@@ -248,8 +248,8 @@ func TestCreateSlipDefaults(t *testing.T) {
 	if got.Attachments == nil || *got.Attachments != 2 {
 		t.Fatalf("回读 Attachments = %v，期望 2", got.Attachments)
 	}
-	if got.TemplateID != template.PhotoA4 {
-		t.Fatalf("回读 TemplateID = %q，期望 %q", got.TemplateID, template.PhotoA4)
+	if got.TemplateID != template.SimpleA4HW {
+		t.Fatalf("回读 TemplateID = %q，期望 %q", got.TemplateID, template.SimpleA4HW)
 	}
 	if got.Extra[template.FieldWitness] != "李四" || len(got.Extra) != 1 {
 		t.Fatalf("回读 Extra = %v，期望仅 witness=李四", got.Extra)
@@ -314,9 +314,9 @@ func TestExtraJSONRoundTrip(t *testing.T) {
 		t.Fatalf("读路径应保留库内未知 key：%v vs %v", got.Extra, wantStored)
 	}
 
-	// 空 extra（scan1601-a4 没有专有字段）：列文本 "{}"，读回非 nil 空 map。
+	// 空 extra（standard-a4-rb 没有专有字段）：列文本 "{}"，读回非 nil 空 map。
 	empty := mustDraft(t, "往返测试第二张")
-	empty.TemplateID = template.Scan1601A4
+	empty.TemplateID = template.StandardA4RB
 	empty.Extra = nil
 	createdEmpty, err := s.CreateSlip(ctx, empty)
 	if err != nil {
@@ -345,56 +345,56 @@ func TestExtraJSONRoundTrip(t *testing.T) {
 	if !reflect.DeepEqual(byID[created.ID].Extra, wantStored) {
 		t.Fatalf("列表 extra 不一致：%v", byID[created.ID].Extra)
 	}
-	if byID[createdEmpty.ID].TemplateID != template.Scan1601A4 {
-		t.Fatalf("列表 TemplateID = %q，期望 %q", byID[createdEmpty.ID].TemplateID, template.Scan1601A4)
+	if byID[createdEmpty.ID].TemplateID != template.StandardA4RB {
+		t.Fatalf("列表 TemplateID = %q，期望 %q", byID[createdEmpty.ID].TemplateID, template.StandardA4RB)
 	}
 }
 
 // TestCreateSlipDropsExtraNotDeclaredByTemplate 建单只落库该模板声明的专有
-// 字段：手机页按旧模板提交（桌面已切到 scan1601-a4）时，多余的 witness
-// 不写入 extra；photo-a4 下的未知 key 同样被丢弃。
+// 字段：手机页按旧模板提交（桌面已切到 standard-a4-rb）时，多余的 witness
+// 不写入 extra；simple-a4-hw 下的未知 key 同样被丢弃。
 func TestCreateSlipDropsExtraNotDeclaredByTemplate(t *testing.T) {
 	s := newTestStore(t)
 	setClock(s, testClock)
 	ctx := context.Background()
 
 	scan := mustDraft(t, "切模板后提交的第一张")
-	scan.TemplateID = template.Scan1601A4
+	scan.TemplateID = template.StandardA4RB
 	scan.Extra = map[string]string{template.FieldWitness: "李四", "future_field": "x"}
 	createdScan, err := s.CreateSlip(ctx, scan)
 	if err != nil {
-		t.Fatalf("CreateSlip(scan1601-a4): %v", err)
+		t.Fatalf("CreateSlip(standard-a4-rb): %v", err)
 	}
 	if len(createdScan.Extra) != 0 {
-		t.Fatalf("scan1601-a4 的 Extra = %v，期望空", createdScan.Extra)
+		t.Fatalf("standard-a4-rb 的 Extra = %v，期望空", createdScan.Extra)
 	}
 	gotScan, err := s.GetSlip(ctx, createdScan.ID)
 	if err != nil {
-		t.Fatalf("GetSlip(scan1601-a4): %v", err)
+		t.Fatalf("GetSlip(standard-a4-rb): %v", err)
 	}
 	if gotScan.Extra == nil || len(gotScan.Extra) != 0 {
-		t.Fatalf("scan1601-a4 回读 Extra = %v，期望非 nil 空 map", gotScan.Extra)
+		t.Fatalf("standard-a4-rb 回读 Extra = %v，期望非 nil 空 map", gotScan.Extra)
 	}
 	var raw string
 	if err := s.db.QueryRow(`SELECT extra FROM slips WHERE id = ?`, createdScan.ID).Scan(&raw); err != nil {
 		t.Fatalf("读取 extra 列: %v", err)
 	}
 	if raw != "{}" {
-		t.Fatalf("scan1601-a4 的 extra 列 = %q，期望 {}", raw)
+		t.Fatalf("standard-a4-rb 的 extra 列 = %q，期望 {}", raw)
 	}
 
 	photo := mustDraft(t, "带未知 key 的第二张")
 	photo.Extra = map[string]string{template.FieldWitness: "李四", "future_field": "x"}
 	createdPhoto, err := s.CreateSlip(ctx, photo)
 	if err != nil {
-		t.Fatalf("CreateSlip(photo-a4): %v", err)
+		t.Fatalf("CreateSlip(simple-a4-hw): %v", err)
 	}
 	gotPhoto, err := s.GetSlip(ctx, createdPhoto.ID)
 	if err != nil {
-		t.Fatalf("GetSlip(photo-a4): %v", err)
+		t.Fatalf("GetSlip(simple-a4-hw): %v", err)
 	}
 	if !reflect.DeepEqual(gotPhoto.Extra, map[string]string{template.FieldWitness: "李四"}) {
-		t.Fatalf("photo-a4 回读 Extra = %v，期望仅 witness=李四", gotPhoto.Extra)
+		t.Fatalf("simple-a4-hw 回读 Extra = %v，期望仅 witness=李四", gotPhoto.Extra)
 	}
 }
 

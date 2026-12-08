@@ -891,6 +891,52 @@
   gap: 28px;
 }
 
+/* 预印颜色控件（模板设置页） */
+.ink-color-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+
+.ink-color-input {
+  width: 46px;
+  height: 36px;
+  padding: 2px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-btn);
+  background: #ffffff;
+  cursor: pointer;
+}
+
+.ink-color-hex {
+  width: 130px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-btn);
+  padding: 8px 10px;
+  font: inherit;
+  font-family: var(--font-mono);
+  text-transform: uppercase;
+  color: var(--ink);
+  background: #ffffff;
+}
+
+.ink-color-hex:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgb(31 92 74 / 14%);
+}
+
+.ink-color .panel-sub {
+  margin: 6px 0 0;
+}
+
+.ink-color .list-notice,
+.ink-color .form-error {
+  margin-top: 10px;
+}
+
 .template-picker {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));

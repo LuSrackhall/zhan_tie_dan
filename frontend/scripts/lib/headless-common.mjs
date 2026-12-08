@@ -439,7 +439,7 @@ export function mobileExtraFieldId(key) {
  *
  * - 日期：字段带默认值（今天），只在为空时补填；
  * - 附件数：默认 1（步进器），只在为空时补填；
- * - 模板专有字段：当前模板有就填（如 photo-a4 的 witness「证明人」）；
+ * - 模板专有字段：当前模板有就填（如 simple-a4-hw 的 witness「证明人」）；
  * - 提交按钮在摘要有效字数不足 6 个字时禁用，等它可用即表示表单已填完整。
  */
 export async function fillMobileForm(page, { summary, amount, handler, attachments = "1", witness = "李四" }) {

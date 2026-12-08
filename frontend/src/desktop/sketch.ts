@@ -1,9 +1,9 @@
 // 粘贴单版式示意（SVG）：新建页右侧「所见即所得」缩略图与模板设置里的版式预览。
 //
 // 服务端没有「渲染未保存草稿」的接口（也不该为预览草稿开一个写入面），这里
-// 用与 internal/pdfgen/photo.go、scan.go 相同的毫米几何在前端画一张纸：预印
-// 层（框线、栏名、单位字、签字线、提示）用预印绿，录入内容用墨色，值随表单
-// 实时变化。几何常量与 Go 侧一一对应，Go 侧版式调整时这里必须同步。
+// 用与 internal/pdfgen/simple.go、standard.go 相同的毫米几何在前端画一张纸：
+// 预印层（框线、栏名、单位字、签字线、提示）用配置的预印色，录入内容用墨色，
+// 值随表单实时变化。几何常量与 Go 侧一一对应，Go 侧版式调整时这里必须同步。
 //
 // 坐标系：与 Go 侧一致，毫米、原点在纸张左下角、y 轴向上；SVG 的 y 轴向下，
 // 这里统一用 yUp() 把 Go 的 y 换算成 SVG 的 y。
@@ -18,13 +18,13 @@ import type { FieldDef } from "./api";
 export const PAGE_W = 297;
 export const PAGE_H = 210;
 
-/**
- * 预印绿与 pdfgen.InkPreprinted 是同一个值（#3F7F6E）。动态内容墨色取设计
- * token --ink（#1C2420），与 PDF 的 InkTyped（纯黑 #000000）不同：示意偏柔和，
- * 纸面以 PDF 为准。
- */
-const PRE = "#3F7F6E";
+/** 预印色默认值，与 config.DefaultPrintColor / pdfgen.InkPreprinted 一致。 */
+const DEFAULT_PRE = "#3F7F6E";
+/** 动态内容墨色取设计 token --ink（#1C2420），与 PDF 的 InkTyped（纯黑 #000000）不同：
+ * 示意偏柔和，纸面以 PDF 为准。 */
 const TYPED = "#1C2420";
+/** 签名姓名固定浅灰，与 pdfgen.InkSignatureName 一致，不随预印色变化。 */
+const SIG_NAME = "#A6A6A6";
 
 const MM_PER_PT = 25.4 / 72;
 /** 栏名与签字标签字号（pt），对应 pdfgen 的 labelPt。 */
@@ -49,9 +49,19 @@ const STACK_GAP = 1.4;
 const SIG_GAP = 1.5;
 const SIG_HAND_AREA = 25;
 const SIG_LINE_DROP = 1;
+/** 签名姓名基线在签字线上方的高度（mm）。 */
+const SIG_NAME_LIFT = 0.9;
+/** 签名姓名左对齐相对签字线起点的缩进（mm）。 */
+const SIG_NAME_INDENT = 2;
+/** 签名姓名可用宽度 = 线宽 − 手写区 − 4mm（两侧留白）。 */
+const SIG_NAME_PAD = 4;
+/** 标准版大写格：单位字距格右缘的边距（mm）。 */
+const AMOUNT_UNIT_RIGHT = 0.8;
+/** 标准版大写格：数字与单位之间的间距（mm）。 */
+const AMOUNT_UNIT_GAP = 0.6;
 const DATE_SLOT_GAP = 1;
 const COUNT_SLOT = 9;
-/** 日期标签位宽度（mm），对应 photoDateLabelMaxW / scanDateLabelMaxW。 */
+/** 日期标签位宽度（mm），对应 simpleDateLabelMaxW / standardDateLabelMaxW。 */
 const DATE_LABEL_MAX_W = 36;
 
 const HEAVY = 0.35;
@@ -115,6 +125,8 @@ function renderAttrs(attrs: Attrs): string {
 class Svg {
   private readonly parts: string[] = [];
 
+  constructor(private readonly ink: string) {}
+
   private add(tag: string, attrs: Attrs): void {
     this.parts.push(`<${tag} ${renderAttrs(attrs)}/>`);
   }
@@ -124,7 +136,7 @@ class Svg {
   }
 
   line(x1: number, y1: number, x2: number, y2: number, width: number): void {
-    this.add("line", { x1, y1: yUp(y1), x2, y2: yUp(y2), stroke: PRE, "stroke-width": width });
+    this.add("line", { x1, y1: yUp(y1), x2, y2: yUp(y2), stroke: this.ink, "stroke-width": width });
   }
 
   frame(r: Rect, width: number): void {
@@ -134,7 +146,7 @@ class Svg {
       width: r.w,
       height: r.h,
       fill: "none",
-      stroke: PRE,
+      stroke: this.ink,
       "stroke-width": width,
     });
   }
@@ -146,7 +158,7 @@ class Svg {
     baseline: number,
     opts: { center?: boolean; end?: boolean; size?: number; spacing?: number } = {},
   ): void {
-    const attrs: Attrs = { x, y: yUp(baseline), "font-size": opts.size ?? LABEL_MM, fill: PRE };
+    const attrs: Attrs = { x, y: yUp(baseline), "font-size": opts.size ?? LABEL_MM, fill: this.ink };
     if (opts.center) {
       attrs["text-anchor"] = "middle";
     } else if (opts.end) {
@@ -171,6 +183,12 @@ class Svg {
     } else if (opts.end) {
       attrs["text-anchor"] = "end";
     }
+    this.text(text, attrs);
+  }
+
+  /** 签名姓名（固定浅灰，不随预印色变化）。 */
+  sig(text: string, x: number, baseline: number, opts: { size?: number } = {}): void {
+    const attrs: Attrs = { x, y: yUp(baseline), "font-size": opts.size ?? TYPED_MM, fill: SIG_NAME };
     this.text(text, attrs);
   }
 
@@ -292,18 +310,21 @@ function drawTypedBlock(svg: Svg, text: string, r: Rect): boolean {
   return clipped;
 }
 
-/** 签字栏：绿色「标签：」+ 墨色姓名 + 绿色签字线（对应 drawSignature）。 */
+/**
+ * 签字栏（对应 drawSignature）：预印色「标签：」→ 签字线紧跟标签延伸到栏位右缘；
+ * 姓名固定浅灰印在线上方、线起点 +2mm，右侧留 ≥25mm 手写区，超出截断省略号。
+ */
 function drawSignature(svg: Svg, x: number, baseline: number, w: number, label: string, name: string): void {
   const end = x + w;
   const labelText = `${label}：`;
   svg.pre(labelText, x, baseline);
-  x += textWidth(labelText, LABEL_MM) + SIG_GAP;
-  const fitted = fitLine(name, end - SIG_HAND_AREA - SIG_GAP - x, TYPED_MM);
+  const lineStart = x + textWidth(labelText, LABEL_MM) + SIG_GAP;
+  const lineY = baseline - SIG_LINE_DROP;
+  svg.line(lineStart, lineY, end, lineY, LIGHT);
+  const fitted = fitLine(name, end - lineStart - SIG_HAND_AREA - SIG_NAME_PAD, TYPED_MM);
   if (fitted !== "") {
-    svg.typed(fitted, x, baseline);
-    x += textWidth(fitted, TYPED_MM) + SIG_GAP;
+    svg.sig(fitted, lineStart + SIG_NAME_INDENT, lineY + SIG_NAME_LIFT);
   }
-  svg.line(x, baseline - SIG_LINE_DROP, end, baseline - SIG_LINE_DROP, LIGHT);
 }
 
 /** 右对齐「标签 N 单位」：标签与单位预印绿，数字墨色并居中于固定格位。 */
@@ -390,9 +411,9 @@ function drawTitle(svg: Svg, baseline: number): void {
   });
 }
 
-// ---------- 模板 A：photo-a4（与 photo.go 的常量一一对应） ----------
+// ---------- 简明版：simple-a4-hw / simple-a4-rb（与 simple.go 的常量一一对应） ----------
 
-const PHOTO = {
+const SIMPLE = {
   marginX: 12,
   formY: 26,
   formH: 154,
@@ -412,22 +433,27 @@ const PHOTO = {
   sigGapX: 10,
 };
 
-function drawPhoto(svg: Svg, labels: SketchLabels, v: SketchValues, unit: string): boolean {
-  const c = PHOTO;
+function drawSimple(
+  svg: Svg,
+  labels: SketchLabels,
+  v: SketchValues,
+  unit: string,
+  hasWitness: boolean,
+): boolean {
+  const c = SIMPLE;
   const form = rect(c.marginX, c.formY, PAGE_W - 2 * c.marginX, c.formH);
   const sideX = right(form) - c.sideW;
   const amountX = sideX + c.feeW;
   const headY = top(form) - c.headH;
   const dataY = headY - c.dataH;
-  const totalY = dataY - c.labelH;
-  const approvalY = totalY - c.labelH;
+  // 简明版没有「合计」行：领导审批紧贴数据格，腾出的高度由下方留白吸收。
+  const approvalY = dataY - c.labelH;
   const paste = rect(form.x, form.y + c.upperH, sideX - form.x, form.h - c.upperH);
   const upper = rect(form.x, form.y, sideX - form.x, c.upperH);
   const feeHead = rect(sideX, headY, c.feeW, c.headH);
   const amountHead = rect(amountX, headY, right(form) - amountX, c.headH);
   const fee = rect(sideX, dataY, c.feeW, c.dataH);
   const amount = rect(amountX, dataY, right(form) - amountX, c.dataH);
-  const total = rect(sideX, totalY, c.sideW, c.labelH);
   const approval = rect(sideX, approvalY, c.sideW, c.labelH);
 
   svg.frame(form, HEAVY);
@@ -435,12 +461,11 @@ function drawPhoto(svg: Svg, labels: SketchLabels, v: SketchValues, unit: string
   svg.line(form.x, paste.y, sideX, paste.y, HEAVY);
   svg.line(sideX, feeHead.y, right(form), feeHead.y, LIGHT);
   svg.line(sideX, fee.y, right(form), fee.y, LIGHT);
-  svg.line(sideX, total.y, right(form), total.y, LIGHT);
   svg.line(sideX, approval.y, right(form), approval.y, LIGHT);
   svg.line(amount.x, fee.y, amount.x, top(form), LIGHT);
 
   drawTitle(svg, c.titleBaseline);
-  // 日期空位右对齐于表格右缘；标签右对齐印在空位左侧（对应 photoHeader）。
+  // 日期空位右对齐于表格右缘；标签右对齐印在空位左侧（对应 simpleHeader）。
   const dateBaseline = top(form) + c.dateGap;
   const slotsX = right(form) - dateSlotsWidth();
   drawDateLabel(svg, labels.date, slotsX - SIG_GAP, dateBaseline, DATE_LABEL_MAX_W, true);
@@ -469,7 +494,6 @@ function drawPhoto(svg: Svg, labels: SketchLabels, v: SketchValues, unit: string
     const text = fitLine(formatAmount(v.amountCents), amount.w - 2 * CELL_PAD_X, TYPED_MM);
     svg.typed(text, centerX(amount), centerBaseline(amount, TYPED_MM), { center: true });
   }
-  drawCellLabel(svg, "合计", total, 1.5);
   drawCellLabel(svg, "领导审批", approval, 1.0);
 
   const upperBaseline = centerBaseline(upper);
@@ -483,14 +507,16 @@ function drawPhoto(svg: Svg, labels: SketchLabels, v: SketchValues, unit: string
 
   const signBaseline = form.y - c.signGapY;
   drawSignature(svg, form.x, signBaseline, c.sigW, labels.handler, v.handler ?? "");
-  drawSignature(svg, form.x + c.sigW + c.sigGapX, signBaseline, c.sigW, labels.witness, v.witness ?? "");
+  if (hasWitness) {
+    drawSignature(svg, form.x + c.sigW + c.sigGapX, signBaseline, c.sigW, labels.witness, v.witness ?? "");
+  }
   drawAttachmentCount(svg, right(form), signBaseline, labels.attachments, unit, v.attachments);
   return truncated;
 }
 
-// ---------- 模板 B：scan1601-a4（与 scan.go 的常量一一对应） ----------
+// ---------- 标准版：standard-a4-hw / standard-a4-rb（与 standard.go 的常量一一对应） ----------
 
-const SCAN = {
+const STANDARD = {
   marginX: 12,
   formY: 26,
   formH: 148,
@@ -498,7 +524,7 @@ const SCAN = {
   totalW: 62,
   reasonH: 16,
   amountH: 20,
-  unitPt: 9,
+  unitPt: 8.5,
   titleBaseline: 194.5,
   subBaseline: 187.5,
   subPt: 8,
@@ -556,8 +582,14 @@ function amountCells(cents: number): string[] {
   return cells;
 }
 
-function drawScan(svg: Svg, labels: SketchLabels, v: SketchValues, unit: string): boolean {
-  const c = SCAN;
+function drawStandard(
+  svg: Svg,
+  labels: SketchLabels,
+  v: SketchValues,
+  unit: string,
+  hasWitness: boolean,
+): boolean {
+  const c = STANDARD;
   const form = rect(c.marginX, c.formY, PAGE_W - 2 * c.marginX, c.formH);
   const reasonY = form.y + c.amountH;
   const pasteY = reasonY + c.reasonH;
@@ -605,14 +637,14 @@ function drawScan(svg: Svg, labels: SketchLabels, v: SketchValues, unit: string)
       : amountCells(v.amountCents);
   CELL_UNITS.forEach((u, i) => {
     const cell = rect(cellsX + i * cellW, form.y, cellW, c.amountH);
-    // 动态大写字符在上、预印单位字在下，整体在格内居中（对应 stackBaselines）。
-    const [typedBaseline = centerY(cell), unitBaseline = centerY(cell)] = stackBaselines(
-      cell,
-      TYPED_MM,
-      unitSize,
-    );
-    svg.typed(chars[i] ?? "", centerX(cell), typedBaseline, { center: true });
-    svg.pre(u, centerX(cell), unitBaseline, { center: true, size: unitSize });
+    // 横向：预印单位字贴格右部，黑色数字紧邻其左、同一基线（对应 standard.go）。
+    const baseline = centerBaseline(cell, Math.max(TYPED_MM, unitSize));
+    const unitX = right(cell) - AMOUNT_UNIT_RIGHT - textWidth(u, unitSize);
+    svg.pre(u, unitX, baseline, { size: unitSize });
+    const char = chars[i] ?? "";
+    if (char !== "") {
+      svg.typed(char, unitX - AMOUNT_UNIT_GAP - textWidth(char, TYPED_MM), baseline, { size: TYPED_MM });
+    }
   });
 
   const [totalLabelBaseline = centerY(total), totalAmountBaseline = centerY(total)] = stackBaselines(
@@ -620,7 +652,7 @@ function drawScan(svg: Svg, labels: SketchLabels, v: SketchValues, unit: string)
     LABEL_MM,
     LABEL_MM,
   );
-  // 栏名在上、金额行在下，两行整体在格内居中（对应 scan.go 的 stackBaselines）。
+  // 栏名在上、金额行在下，两行整体在格内居中（对应 standard.go 的 stackBaselines）。
   drawCellLabel(svg, labels.amount, total, 0.6, totalLabelBaseline);
   const text = v.amountCents === null || v.amountCents === undefined ? "" : formatAmount(v.amountCents);
   const slot = Math.max(COUNT_SLOT, textWidth(text, LABEL_MM));
@@ -633,10 +665,17 @@ function drawScan(svg: Svg, labels: SketchLabels, v: SketchValues, unit: string)
   }
   svg.pre("元", numX + slot + SIG_GAP, totalAmountBaseline);
 
-  const colW = form.w / 3;
+  // 签字区：rb = 报销人、复核、批准（3 栏）；hw = 经办人、证明人、复核、批准（4 栏等宽）。
+  const cols = hasWitness ? 4 : 3;
+  const colW = form.w / cols;
   drawSignature(svg, form.x, signBaseline, colW, labels.handler, v.handler ?? "");
-  drawSignature(svg, form.x + colW, signBaseline, colW, "复核", "");
-  drawSignature(svg, form.x + 2 * colW, signBaseline, colW, "批准", "");
+  let col = 1;
+  if (hasWitness) {
+    drawSignature(svg, form.x + col * colW, signBaseline, colW, labels.witness, v.witness ?? "");
+    col += 1;
+  }
+  drawSignature(svg, form.x + col * colW, signBaseline, colW, "复核", "");
+  drawSignature(svg, form.x + (col + 1) * colW, signBaseline, colW, "批准", "");
   return truncated;
 }
 
@@ -649,12 +688,14 @@ export interface SketchResult {
 
 /**
  * 画出某模板的整页示意。fields 是该模板的字段定义（标签已应用覆盖）；
- * 值为空时对应位置留白，与服务端「缺值留空」一致。
+ * values 为空时对应位置留白，与服务端「缺值留空」一致。color 是预印色
+ * （#RRGGBB），缺省用默认绿兜底。
  */
 export function renderSlipSketch(
   templateId: string,
   fields: FieldDef[],
   values: SketchValues,
+  color: string = DEFAULT_PRE,
 ): SketchResult {
   const labelOf = (key: string, fallback: string): string =>
     fields.find((f) => f.key === key)?.label ?? fallback;
@@ -667,11 +708,12 @@ export function renderSlipSketch(
     witness: labelOf("witness", "证明人"),
   };
   const unit = fields.find((f) => f.key === "attachments")?.unit ?? "张";
+  // hw / rb 变体由模板字段决定：有 witness 字段即「经办人+证明人」。
+  const hasWitness = fields.some((f) => f.key === "witness");
 
-  const svg = new Svg();
-  const truncated =
-    templateId === "scan1601-a4"
-      ? drawScan(svg, labels, values, unit)
-      : drawPhoto(svg, labels, values, unit);
+  const svg = new Svg(color);
+  const truncated = templateId.startsWith("standard-a4-")
+    ? drawStandard(svg, labels, values, unit, hasWitness)
+    : drawSimple(svg, labels, values, unit, hasWitness);
   return { svg: svg.toString(), truncated };
 }

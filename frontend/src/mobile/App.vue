@@ -29,11 +29,19 @@ const template = ref<CurrentTemplate | null>(null);
 const loading = ref(true);
 const loadError = ref("");
 
+/** 预印色是全局 CSS 变量：拿到当前模板后同步到根元素，手机端预印元素跟随配置。 */
+function applyPreprintedColor(color: string | undefined): void {
+  if (color) {
+    document.documentElement.style.setProperty("--preprinted", color);
+  }
+}
+
 async function loadTemplate(): Promise<void> {
   loading.value = true;
   loadError.value = "";
   try {
     template.value = await fetchCurrentTemplate();
+    applyPreprintedColor(template.value.color);
   } catch (err) {
     loadError.value =
       err instanceof SlipApiError ? err.message : "加载表单失败，请刷新重试";
@@ -74,6 +82,7 @@ async function reloadAfterTemplateChange(payload: CreateSlipInput): Promise<bool
     return false;
   }
   template.value = latest;
+  applyPreprintedColor(latest.color);
   preservedValues.value = preservedFrom(payload);
   formError.value = "";
   formNotice.value = "当前模板已变更，已按新模板更新表单";

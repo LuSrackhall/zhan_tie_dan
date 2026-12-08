@@ -21,10 +21,11 @@ import (
 	"github.com/LuSrackhall/zhan_tie_dan/internal/webassets"
 )
 
-// PDFRenderer 按粘贴单绑定的模板渲染 PDF。生产装配注入 *pdfgen.Generator，
-// 测试可替换。
+// PDFRenderer 按粘贴单绑定的模板渲染 PDF，并支持运行时更新预印墨色。
+// 生产装配注入 *pdfgen.Generator，测试可替换。
 type PDFRenderer interface {
 	RenderPDF(pdfgen.Slip) ([]byte, error)
+	SetInk(string) error
 }
 
 // LANIPFunc 返回手机入口使用的局域网 IPv4。
@@ -119,6 +120,7 @@ func New(opts Options) *Server {
 	mux.Handle("GET /api/settings/template", s.adminOnly(http.HandlerFunc(s.handleGetTemplateSetting)))
 	mux.Handle("PUT /api/settings/template", s.adminOnly(http.HandlerFunc(s.handleSetTemplateSetting)))
 	mux.Handle("PUT /api/settings/template-labels", s.adminOnly(http.HandlerFunc(s.handleSetTemplateLabels)))
+	mux.Handle("PUT /api/settings/print-color", s.adminOnly(http.HandlerFunc(s.handleSetPrintColor)))
 	mux.Handle("GET /api/qrcode.png", s.adminOnly(http.HandlerFunc(s.handleQRCode)))
 	mux.Handle("GET /api/mobile-status", s.adminOnly(http.HandlerFunc(s.handleMobileStatus)))
 	// 其余 /api/ 路径统一返回 JSON 404，便于前端统一处理。

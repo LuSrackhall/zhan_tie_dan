@@ -6,15 +6,16 @@ import (
 	"testing"
 )
 
-func TestRegistryContainsBothTemplates(t *testing.T) {
+func TestRegistryContainsFourTemplates(t *testing.T) {
 	all := All()
-	if len(all) != 2 {
-		t.Fatalf("All() 返回 %d 个模板，期望 2 个", len(all))
+	want := []string{SimpleA4HW, SimpleA4RB, StandardA4HW, StandardA4RB}
+	if len(all) != len(want) {
+		t.Fatalf("All() 返回 %d 个模板，期望 %d 个", len(all), len(want))
 	}
-	if all[0].ID != PhotoA4 || all[1].ID != Scan1601A4 {
-		t.Fatalf("All() 顺序 = %s,%s，期望 %s,%s", all[0].ID, all[1].ID, PhotoA4, Scan1601A4)
-	}
-	for _, id := range []string{PhotoA4, Scan1601A4} {
+	for i, id := range want {
+		if all[i].ID != id {
+			t.Fatalf("All() 第 %d 个 = %s，期望 %s", i, all[i].ID, id)
+		}
 		if !Valid(id) {
 			t.Errorf("Valid(%q) = false，期望 true", id)
 		}
@@ -23,7 +24,7 @@ func TestRegistryContainsBothTemplates(t *testing.T) {
 			t.Errorf("Get(%q) = %+v, %v", id, got, ok)
 		}
 	}
-	for _, id := range []string{"", "green-a4", "classic-a4", "PHOTO-A4"} {
+	for _, id := range []string{"", "photo-a4", "scan1601-a4", "green-a4", "classic-a4", "PHOTO-A4", "simple-a4"} {
 		if Valid(id) {
 			t.Errorf("Valid(%q) = true，期望 false", id)
 		}
@@ -31,18 +32,18 @@ func TestRegistryContainsBothTemplates(t *testing.T) {
 			t.Errorf("Get(%q) 应未注册", id)
 		}
 	}
-	if got := Default(); got.ID != PhotoA4 {
-		t.Fatalf("Default() = %q，期望 %q", got.ID, PhotoA4)
+	if got := Default(); got.ID != SimpleA4HW {
+		t.Fatalf("Default() = %q，期望 %q", got.ID, SimpleA4HW)
 	}
 }
 
 // TestRegistryIsImmutable 确认注册表返回的是副本：调用方改字段不会污染
 // 其他调用方看到的模板。
 func TestRegistryIsImmutable(t *testing.T) {
-	got, _ := Get(PhotoA4)
+	got, _ := Get(SimpleA4HW)
 	got.Fields[0].Label = "被篡改"
 	got.Fields = append(got.Fields, FieldDef{Key: "x"})
-	again, _ := Get(PhotoA4)
+	again, _ := Get(SimpleA4HW)
 	if again.Fields[0].Label == "被篡改" || len(again.Fields) != 6 {
 		t.Fatalf("注册表被调用方改动：%+v", again.Fields)
 	}
@@ -54,18 +55,27 @@ func TestRegistryIsImmutable(t *testing.T) {
 }
 
 func TestTemplateFields(t *testing.T) {
-	photo, _ := Get(PhotoA4)
-	if photo.Name != "绿印粘贴单（照片版）" {
-		t.Errorf("photo-a4 显示名 = %q", photo.Name)
+	simpleHW, _ := Get(SimpleA4HW)
+	simpleRB, _ := Get(SimpleA4RB)
+	standardHW, _ := Get(StandardA4HW)
+	standardRB, _ := Get(StandardA4RB)
+
+	names := map[string]string{
+		SimpleA4HW:   "简明粘贴单（经办人+证明人）",
+		SimpleA4RB:   "简明粘贴单（报销人）",
+		StandardA4HW: "标准粘贴单（经办人+证明人）",
+		StandardA4RB: "标准粘贴单（报销人）",
 	}
-	scan, _ := Get(Scan1601A4)
-	if scan.Name != "1601 版粘贴单（扫描版）" {
-		t.Errorf("scan1601-a4 显示名 = %q", scan.Name)
+	for id, want := range names {
+		tmpl, _ := Get(id)
+		if tmpl.Name != want {
+			t.Errorf("%s 显示名 = %q，期望 %q", id, tmpl.Name, want)
+		}
 	}
 
-	// 公共字段：两模板都有、都是 Core、全部必填。
+	// 公共字段：四模板都有、都是 Core、全部必填。
 	coreKeys := []string{FieldDate, FieldSummary, FieldAmount, FieldHandler, FieldAttachments}
-	for _, tmpl := range []Template{photo, scan} {
+	for _, tmpl := range []Template{simpleHW, simpleRB, standardHW, standardRB} {
 		for _, key := range coreKeys {
 			f, ok := Field(tmpl, key)
 			if !ok {
@@ -81,11 +91,15 @@ func TestTemplateFields(t *testing.T) {
 				extras = append(extras, f.Key)
 			}
 		}
-		if tmpl.ID == PhotoA4 && !reflect.DeepEqual(extras, []string{FieldWitness}) {
-			t.Errorf("photo-a4 专有字段 = %v，期望 [witness]", extras)
-		}
-		if tmpl.ID == Scan1601A4 && len(extras) != 0 {
-			t.Errorf("scan1601-a4 不应有专有字段，实际 %v", extras)
+		switch tmpl.ID {
+		case SimpleA4HW, StandardA4HW:
+			if !reflect.DeepEqual(extras, []string{FieldWitness}) {
+				t.Errorf("%s 专有字段 = %v，期望 [witness]", tmpl.ID, extras)
+			}
+		default:
+			if len(extras) != 0 {
+				t.Errorf("%s 不应有专有字段，实际 %v", tmpl.ID, extras)
+			}
 		}
 	}
 
@@ -94,63 +108,81 @@ func TestTemplateFields(t *testing.T) {
 		FieldDate: KindDate, FieldSummary: KindSummary, FieldAmount: KindAmount,
 		FieldHandler: KindText, FieldAttachments: KindCount, FieldWitness: KindText,
 	}
-	for _, f := range append(append([]FieldDef(nil), photo.Fields...), scan.Fields...) {
-		if wantKinds[f.Key] != f.Kind {
-			t.Errorf("%s 的类型 = %q，期望 %q", f.Key, f.Kind, wantKinds[f.Key])
+	for _, tmpl := range []Template{simpleHW, simpleRB, standardHW, standardRB} {
+		for _, f := range tmpl.Fields {
+			if wantKinds[f.Key] != f.Kind {
+				t.Errorf("%s.%s 的类型 = %q，期望 %q", tmpl.ID, f.Key, f.Kind, wantKinds[f.Key])
+			}
 		}
 	}
 
-	// attachments 的标签与单位随模板。
-	photoAttach, _ := Field(photo, FieldAttachments)
-	scanAttach, _ := Field(scan, FieldAttachments)
-	if photoAttach.Label != "附单据" || photoAttach.Unit != "张" {
-		t.Errorf("photo-a4 attachments = %q/%q，期望 附单据/张", photoAttach.Label, photoAttach.Unit)
-	}
-	if scanAttach.Label != "单据及附件共" || scanAttach.Unit != "页" {
-		t.Errorf("scan1601-a4 attachments = %q/%q，期望 单据及附件共/页", scanAttach.Label, scanAttach.Unit)
-	}
-
-	// witness 只属于 photo-a4，且必填。
-	witness, ok := Field(photo, FieldWitness)
-	if !ok || !witness.Required || witness.Core || witness.Label != "证明人" {
-		t.Errorf("photo-a4 witness = %+v, %v", witness, ok)
-	}
-	if _, ok := Field(scan, FieldWitness); ok {
-		t.Error("scan1601-a4 不应声明 witness")
+	// 摘要标签与 handler 默认标签随版式/变体。
+	for _, c := range []struct {
+		id         string
+		summary    string
+		handler    string
+		attLabel   string
+		attUnit    string
+		hasWitness bool
+	}{
+		{SimpleA4HW, "费用名称", "经办人", "附单据", "张", true},
+		{SimpleA4RB, "费用名称", "报销人", "附单据", "张", false},
+		{StandardA4HW, "事由", "经办人", "单据及附件共", "页", true},
+		{StandardA4RB, "事由", "报销人", "单据及附件共", "页", false},
+	} {
+		tmpl, _ := Get(c.id)
+		if f, _ := Field(tmpl, FieldSummary); f.Label != c.summary {
+			t.Errorf("%s summary 标签 = %q，期望 %q", c.id, f.Label, c.summary)
+		}
+		if f, _ := Field(tmpl, FieldHandler); f.Label != c.handler {
+			t.Errorf("%s handler 标签 = %q，期望 %q", c.id, f.Label, c.handler)
+		}
+		att, _ := Field(tmpl, FieldAttachments)
+		if att.Label != c.attLabel || att.Unit != c.attUnit {
+			t.Errorf("%s attachments = %q/%q，期望 %q/%q", c.id, att.Label, att.Unit, c.attLabel, c.attUnit)
+		}
+		witness, ok := Field(tmpl, FieldWitness)
+		if c.hasWitness {
+			if !ok || !witness.Required || witness.Core || witness.Label != "证明人" {
+				t.Errorf("%s witness = %+v, %v", c.id, witness, ok)
+			}
+		} else if ok {
+			t.Errorf("%s 不应声明 witness", c.id)
+		}
 	}
 }
 
 func TestLabelUsesOverrideOrDefault(t *testing.T) {
-	photo := Default()
-	if got := Label(photo, nil, FieldHandler); got != "经办人" {
+	simple := Default()
+	if got := Label(simple, nil, FieldHandler); got != "经办人" {
 		t.Errorf("无覆盖时标签 = %q，期望 经办人", got)
 	}
-	if got := Label(photo, map[string]string{FieldHandler: "报销人"}, FieldHandler); got != "报销人" {
+	if got := Label(simple, map[string]string{FieldHandler: "报销人"}, FieldHandler); got != "报销人" {
 		t.Errorf("覆盖标签 = %q，期望 报销人", got)
 	}
 	// 覆盖只影响被覆盖的字段。
-	if got := Label(photo, map[string]string{FieldHandler: "报销人"}, FieldWitness); got != "证明人" {
+	if got := Label(simple, map[string]string{FieldHandler: "报销人"}, FieldWitness); got != "证明人" {
 		t.Errorf("未覆盖字段标签 = %q，期望 证明人", got)
 	}
 	// 覆盖值去除首尾空白。
-	if got := Label(photo, map[string]string{FieldHandler: "  经办  "}, FieldHandler); got != "经办" {
+	if got := Label(simple, map[string]string{FieldHandler: "  经办  "}, FieldHandler); got != "经办" {
 		t.Errorf("覆盖值未修剪：%q", got)
 	}
 	// 未知字段返回空串。
-	if got := Label(photo, nil, "nope"); got != "" {
+	if got := Label(simple, nil, "nope"); got != "" {
 		t.Errorf("未知字段标签 = %q，期望空串", got)
 	}
 	// 不合法覆盖（空、超长、含换行）回退默认标签。
 	for _, bad := range []string{"", "   ", "一二三四五六七八九", "经\n办人", "经办\x00人"} {
-		if got := Label(photo, map[string]string{FieldHandler: bad}, FieldHandler); got != "经办人" {
+		if got := Label(simple, map[string]string{FieldHandler: bad}, FieldHandler); got != "经办人" {
 			t.Errorf("不合法覆盖 %q 未回退默认标签：%q", bad, got)
 		}
 	}
 }
 
 func TestResolvedLabels(t *testing.T) {
-	scan, _ := Get(Scan1601A4)
-	got := ResolvedLabels(scan, map[string]string{FieldSummary: "事项", "unknown": "忽略"})
+	standard, _ := Get(StandardA4RB)
+	got := ResolvedLabels(standard, map[string]string{FieldSummary: "事项", "unknown": "忽略"})
 	want := map[string]string{
 		FieldDate: "日期", FieldSummary: "事项", FieldAmount: "合计金额",
 		FieldHandler: "报销人", FieldAttachments: "单据及附件共",

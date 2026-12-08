@@ -19,6 +19,7 @@ const emit = defineEmits<{
 
 const {
   current,
+  color,
   summaryMinRunes,
   summaryMaxRunes,
   nameMaxRunes,
@@ -79,14 +80,19 @@ const attachmentsCount = computed(() => {
 
 // 右侧所见即所得：与 PDF 绘制器同一套几何的 SVG 示意，值随表单实时变化。
 const sketch = computed(() =>
-  renderSlipSketch(templateId.value, fields.value, {
-    summary: values.summary,
-    handler: values.handler,
-    witness: extra.witness ?? "",
-    amountCents: amountCents.value,
-    date: values.slipDate,
-    attachments: attachmentsCount.value,
-  }),
+  renderSlipSketch(
+    templateId.value,
+    fields.value,
+    {
+      summary: values.summary,
+      handler: values.handler,
+      witness: extra.witness ?? "",
+      amountCents: amountCents.value,
+      date: values.slipDate,
+      attachments: attachmentsCount.value,
+    },
+    color.value,
+  ),
 );
 
 function validate(): boolean {

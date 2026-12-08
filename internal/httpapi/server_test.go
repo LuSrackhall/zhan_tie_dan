@@ -23,12 +23,14 @@ const (
 	lanAddr      = "192.168.1.20:40000"
 )
 
-// stubPDF 是 PDFRenderer 的测试替身，记录最近一次渲染输入。
+// stubPDF 是 PDFRenderer 的测试替身，记录最近一次渲染输入与最近设置的墨色。
 type stubPDF struct {
-	body  []byte
-	err   error
-	calls int
-	last  pdfgen.Slip
+	body      []byte
+	err       error
+	calls     int
+	last      pdfgen.Slip
+	ink       string
+	setInkErr error
 }
 
 func (p *stubPDF) RenderPDF(sl pdfgen.Slip) ([]byte, error) {
@@ -38,6 +40,14 @@ func (p *stubPDF) RenderPDF(sl pdfgen.Slip) ([]byte, error) {
 		return nil, p.err
 	}
 	return p.body, nil
+}
+
+func (p *stubPDF) SetInk(ink string) error {
+	if p.setInkErr != nil {
+		return p.setInkErr
+	}
+	p.ink = ink
+	return nil
 }
 
 // testEnv 汇总一个装配好的测试服务。
@@ -62,7 +72,7 @@ func newTestEnv(t *testing.T, mutate ...func(*Options)) *testEnv {
 	dir := t.TempDir()
 	cfg := config.Config{
 		HTTP:     config.HTTP{Port: 6680},
-		Print:    config.Print{Template: config.TemplatePhoto},
+		Print:    config.Print{Template: config.TemplateSimpleHW},
 		DataDir:  dir,
 		FilePath: filepath.Join(dir, config.FileName),
 	}
@@ -112,7 +122,7 @@ func newAdminPost(target, remote string) *http.Request {
 }
 
 // createSlip 调用 POST /api/slips 建一张各字段都合法的粘贴单并返回解析结果
-// （photo-a4 当前模板；摘要至少 6 个有效字符）。
+// （simple-a4-hw 当前模板；摘要至少 6 个有效字符）。
 func (e *testEnv) createSlip(summary, handler, source, remote string) slipJSON {
 	e.t.Helper()
 	body := fmt.Sprintf(

@@ -5,7 +5,7 @@ import { defaultLabel } from "../defaults";
 import { LABEL_MAX_RUNES, runeLength } from "../format";
 import { PAGE_H, PAGE_W, renderSlipSketch } from "../sketch";
 
-const props = defineProps<{ template: TemplateInfo; busy: boolean }>();
+const props = defineProps<{ template: TemplateInfo; busy: boolean; color: string }>();
 const emit = defineEmits<{ (e: "save", labels: Record<string, string>): void }>();
 
 // 草稿：每个字段当前生效的标签（已应用覆盖）。保存时只提交与默认不同的项，
@@ -68,7 +68,7 @@ const previewFields = computed<FieldDef[]>(() =>
   })),
 );
 const sketch = computed(
-  () => renderSlipSketch(props.template.id, previewFields.value, {}).svg,
+  () => renderSlipSketch(props.template.id, previewFields.value, {}, props.color).svg,
 );
 
 function isOverridden(field: FieldDef): boolean {

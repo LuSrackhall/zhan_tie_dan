@@ -37,7 +37,10 @@ func Open() (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	gen, err := pdfgen.New(pdfgen.Options{DataFontsDir: filepath.Join(cfg.DataDir, "fonts")})
+	gen, err := pdfgen.New(pdfgen.Options{
+		DataFontsDir: filepath.Join(cfg.DataDir, "fonts"),
+		Ink:          cfg.Print.Color,
+	})
 	if err != nil {
 		st.Close()
 		return nil, err

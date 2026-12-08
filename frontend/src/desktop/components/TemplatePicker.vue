@@ -8,6 +8,7 @@ const props = defineProps<{
   currentId: string;
   selectedId: string;
   busy: boolean;
+  color: string;
 }>();
 const emit = defineEmits<{
   (e: "select", id: string): void;
@@ -18,7 +19,7 @@ const emit = defineEmits<{
 const cards = computed(() =>
   props.templates.map((template) => ({
     template,
-    sketch: renderSlipSketch(template.id, template.fields, {}).svg,
+    sketch: renderSlipSketch(template.id, template.fields, {}, props.color).svg,
   })),
 );
 </script>

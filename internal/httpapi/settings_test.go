@@ -105,7 +105,7 @@ func TestSummaryLimitsPublished(t *testing.T) {
 	assertNameLimit(t, current.NameMaxRunes)
 
 	// 切换模板不改变上下限（它们来自 slip 包，与模板无关）；PUT 响应同样下发。
-	if rec := env.do(newJSONPut("/api/settings/template", `{"template":"scan1601-a4"}`, loopbackAddr)); rec.Code != http.StatusOK {
+	if rec := env.do(newJSONPut("/api/settings/template", `{"template":"standard-a4-rb"}`, loopbackAddr)); rec.Code != http.StatusOK {
 		t.Fatalf("PUT settings/template status = %d", rec.Code)
 	} else {
 		put := decodeTemplateSetting(t, rec.Body.Bytes())
@@ -180,55 +180,67 @@ func TestNameLimitPublished(t *testing.T) {
 }
 
 // TestTemplateSwitchAffectsNewSlips 覆盖当前模板的读取、切换与生效链路：
-// 默认 photo-a4；PUT 切换为 scan1601-a4 后，新建的单子立即使用新模板，
+// 默认 simple-a4-hw；PUT 切换为 standard-a4-rb 后，新建的单子立即使用新模板，
 // 且设置写回 config.json。
 func TestTemplateSwitchAffectsNewSlips(t *testing.T) {
 	env := newTestEnv(t)
 	const target = "/api/settings/template"
 
-	// 默认 photo-a4，templates 列出全部内置模板及字段。
+	// 默认 simple-a4-hw，templates 列出全部内置模板及字段。
 	rec := env.do(newRequest(http.MethodGet, target, "", loopbackAddr))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET status = %d, body = %s", rec.Code, rec.Body.String())
 	}
 	got := decodeTemplateSetting(t, rec.Body.Bytes())
-	if got.Template != config.TemplatePhoto {
-		t.Fatalf("default template = %q, want %q", got.Template, config.TemplatePhoto)
+	if got.Template != config.TemplateSimpleHW {
+		t.Fatalf("default template = %q, want %q", got.Template, config.TemplateSimpleHW)
 	}
-	if len(got.Templates) != 2 || got.Templates[0].ID != template.PhotoA4 || got.Templates[1].ID != template.Scan1601A4 {
-		t.Fatalf("templates = %+v，期望两个内置模板", got.Templates)
+	if got.Color != config.DefaultPrintColor {
+		t.Fatalf("default color = %q, want %q", got.Color, config.DefaultPrintColor)
 	}
-	if len(got.Templates[0].Fields) != 6 || len(got.Templates[1].Fields) != 5 {
-		t.Fatalf("字段数量不对：photo-a4=%d scan1601-a4=%d", len(got.Templates[0].Fields), len(got.Templates[1].Fields))
+	wantIDs := []string{template.SimpleA4HW, template.SimpleA4RB, template.StandardA4HW, template.StandardA4RB}
+	if len(got.Templates) != len(wantIDs) {
+		t.Fatalf("templates = %+v，期望 %d 个内置模板", got.Templates, len(wantIDs))
 	}
-	if f := fieldByKey(t, got.Templates[1].Fields, template.FieldAttachments); f.Unit != "页" || f.Label != "单据及附件共" {
-		t.Fatalf("scan1601-a4 attachments = %+v", f)
+	for i, id := range wantIDs {
+		if got.Templates[i].ID != id {
+			t.Fatalf("templates[%d] = %q，期望 %q", i, got.Templates[i].ID, id)
+		}
+	}
+	wantFieldCounts := []int{6, 5, 6, 5}
+	for i, want := range wantFieldCounts {
+		if len(got.Templates[i].Fields) != want {
+			t.Fatalf("%s 字段数量 = %d，期望 %d", wantIDs[i], len(got.Templates[i].Fields), want)
+		}
+	}
+	if f := fieldByKey(t, got.Templates[3].Fields, template.FieldAttachments); f.Unit != "页" || f.Label != "单据及附件共" {
+		t.Fatalf("standard-a4-rb attachments = %+v", f)
 	}
 
 	// 切换。
-	rec = env.do(newJSONPut(target, `{"template":"scan1601-a4"}`, loopbackAddr))
+	rec = env.do(newJSONPut(target, `{"template":"standard-a4-rb"}`, loopbackAddr))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("PUT status = %d, body = %s", rec.Code, rec.Body.String())
 	}
-	if got := decodeTemplateSetting(t, rec.Body.Bytes()).Template; got != config.TemplateScan1601 {
-		t.Fatalf("PUT template = %q, want %q", got, config.TemplateScan1601)
+	if got := decodeTemplateSetting(t, rec.Body.Bytes()).Template; got != config.TemplateStandardRB {
+		t.Fatalf("PUT template = %q, want %q", got, config.TemplateStandardRB)
 	}
 	rec = env.do(newRequest(http.MethodGet, target, "", loopbackAddr))
-	if got := decodeTemplateSetting(t, rec.Body.Bytes()).Template; got != config.TemplateScan1601 {
-		t.Fatalf("GET after PUT template = %q, want %q", got, config.TemplateScan1601)
+	if got := decodeTemplateSetting(t, rec.Body.Bytes()).Template; got != config.TemplateStandardRB {
+		t.Fatalf("GET after PUT template = %q, want %q", got, config.TemplateStandardRB)
 	}
 
-	// 之后新建的单子使用新模板（scan1601-a4 没有 witness）。
+	// 之后新建的单子使用新模板（standard-a4-rb 没有 witness）。
 	created := env.createSlip("购买办公用品", "张三", "desktop", loopbackAddr)
-	if created.TemplateID != template.Scan1601A4 {
-		t.Fatalf("新单模板 = %q，期望 %q", created.TemplateID, template.Scan1601A4)
+	if created.TemplateID != template.StandardA4RB {
+		t.Fatalf("新单模板 = %q，期望 %q", created.TemplateID, template.StandardA4RB)
 	}
 	rec = env.do(newRequest(http.MethodGet, "/api/slips/"+created.ID+"/pdf", "", loopbackAddr))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("pdf status = %d, body = %s", rec.Code, rec.Body.String())
 	}
-	if env.pdf.last.TemplateID != template.Scan1601A4 {
-		t.Fatalf("renderer template = %q, want %q", env.pdf.last.TemplateID, template.Scan1601A4)
+	if env.pdf.last.TemplateID != template.StandardA4RB {
+		t.Fatalf("renderer template = %q, want %q", env.pdf.last.TemplateID, template.StandardA4RB)
 	}
 
 	// 设置已写回 config.json。
@@ -245,8 +257,8 @@ func TestTemplateSwitchAffectsNewSlips(t *testing.T) {
 	if err := json.Unmarshal(data, &doc); err != nil {
 		t.Fatalf("config file is not valid JSON: %v\n%s", err, data)
 	}
-	if doc.Print.Template != config.TemplateScan1601 {
-		t.Fatalf("persisted template = %q, want %q", doc.Print.Template, config.TemplateScan1601)
+	if doc.Print.Template != config.TemplateStandardRB {
+		t.Fatalf("persisted template = %q, want %q", doc.Print.Template, config.TemplateStandardRB)
 	}
 }
 
@@ -254,7 +266,7 @@ func TestTemplateSwitchAffectsNewSlips(t *testing.T) {
 // （桌面端重启后设置保持）。
 func TestTemplateSettingSurvivesReload(t *testing.T) {
 	env := newTestEnv(t)
-	rec := env.do(newJSONPut("/api/settings/template", `{"template":"scan1601-a4"}`, loopbackAddr))
+	rec := env.do(newJSONPut("/api/settings/template", `{"template":"standard-a4-rb"}`, loopbackAddr))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("PUT status = %d, body = %s", rec.Code, rec.Body.String())
 	}
@@ -265,8 +277,8 @@ func TestTemplateSettingSurvivesReload(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reload config: %v", err)
 	}
-	if cfg.Print.Template != config.TemplateScan1601 {
-		t.Fatalf("reloaded template = %q, want %q", cfg.Print.Template, config.TemplateScan1601)
+	if cfg.Print.Template != config.TemplateStandardRB {
+		t.Fatalf("reloaded template = %q, want %q", cfg.Print.Template, config.TemplateStandardRB)
 	}
 }
 
@@ -283,14 +295,14 @@ func TestTemplateSettingRejectsInvalidInput(t *testing.T) {
 	wantError(t, env.do(newJSONPut(target, `{`, loopbackAddr)),
 		http.StatusBadRequest, "invalid_json")
 
-	req := newRequest(http.MethodPut, target, `{"template":"scan1601-a4"}`, loopbackAddr)
+	req := newRequest(http.MethodPut, target, `{"template":"standard-a4-rb"}`, loopbackAddr)
 	req.Header.Set("Content-Type", "text/plain")
 	wantError(t, env.do(req), http.StatusUnsupportedMediaType, "json_required")
 
 	// 非法尝试后当前模板保持不变。
 	rec := env.do(newRequest(http.MethodGet, target, "", loopbackAddr))
-	if got := decodeTemplateSetting(t, rec.Body.Bytes()).Template; got != config.TemplatePhoto {
-		t.Fatalf("template after invalid input = %q, want %q", got, config.TemplatePhoto)
+	if got := decodeTemplateSetting(t, rec.Body.Bytes()).Template; got != config.TemplateSimpleHW {
+		t.Fatalf("template after invalid input = %q, want %q", got, config.TemplateSimpleHW)
 	}
 }
 
@@ -301,12 +313,14 @@ func TestTemplateSettingsAdminOnly(t *testing.T) {
 	const (
 		templateTarget = "/api/settings/template"
 		labelsTarget   = "/api/settings/template-labels"
+		colorTarget    = "/api/settings/print-color"
 	)
 
 	for name, req := range map[string]*http.Request{
-		"GET template": newRequest(http.MethodGet, templateTarget, "", lanAddr),
-		"PUT template": newJSONPut(templateTarget, `{"template":"scan1601-a4"}`, lanAddr),
-		"PUT labels":   newJSONPut(labelsTarget, `{"template":"photo-a4","labels":{"handler":"报销人"}}`, lanAddr),
+		"GET template":    newRequest(http.MethodGet, templateTarget, "", lanAddr),
+		"PUT template":    newJSONPut(templateTarget, `{"template":"standard-a4-rb"}`, lanAddr),
+		"PUT labels":      newJSONPut(labelsTarget, `{"template":"simple-a4-hw","labels":{"handler":"报销人"}}`, lanAddr),
+		"PUT print-color": newJSONPut(colorTarget, `{"color":"#8A5A2B"}`, lanAddr),
 	} {
 		t.Run(name, func(t *testing.T) {
 			wantError(t, env.do(req), http.StatusForbidden, "loopback_required")
@@ -314,9 +328,10 @@ func TestTemplateSettingsAdminOnly(t *testing.T) {
 	}
 
 	for name, req := range map[string]*http.Request{
-		"GET template": newRequest(http.MethodGet, templateTarget, "", loopbackAddr),
-		"PUT template": newJSONPut(templateTarget, `{"template":"scan1601-a4"}`, loopbackAddr),
-		"PUT labels":   newJSONPut(labelsTarget, `{"template":"photo-a4","labels":{"handler":"报销人"}}`, loopbackAddr),
+		"GET template":    newRequest(http.MethodGet, templateTarget, "", loopbackAddr),
+		"PUT template":    newJSONPut(templateTarget, `{"template":"standard-a4-rb"}`, loopbackAddr),
+		"PUT labels":      newJSONPut(labelsTarget, `{"template":"simple-a4-hw","labels":{"handler":"报销人"}}`, loopbackAddr),
+		"PUT print-color": newJSONPut(colorTarget, `{"color":"#8A5A2B"}`, loopbackAddr),
 	} {
 		t.Run("恶意 Host "+name, func(t *testing.T) {
 			req.Host = "evil.example.com:6680"
@@ -327,7 +342,7 @@ func TestTemplateSettingsAdminOnly(t *testing.T) {
 	// 拒绝后设置不变。
 	rec := env.do(newRequest(http.MethodGet, templateTarget, "", loopbackAddr))
 	got := decodeTemplateSetting(t, rec.Body.Bytes())
-	if got.Template != config.TemplatePhoto {
+	if got.Template != config.TemplateSimpleHW {
 		t.Fatalf("template changed despite guard: %q", got.Template)
 	}
 	if f := fieldByKey(t, got.Templates[0].Fields, template.FieldHandler); f.Label != "经办人" {
@@ -340,11 +355,11 @@ func TestTemplateSettingsAdminOnly(t *testing.T) {
 func TestTemplateSettingPersistFailure(t *testing.T) {
 	env := newTestEnv(t, func(o *Options) {
 		// 未配置配置文件路径 → 写回必然失败。
-		o.Settings = config.NewSettings(config.Config{Print: config.Print{Template: config.TemplatePhoto}})
+		o.Settings = config.NewSettings(config.Config{Print: config.Print{Template: config.TemplateSimpleHW}})
 	})
-	wantError(t, env.do(newJSONPut("/api/settings/template", `{"template":"scan1601-a4"}`, loopbackAddr)),
+	wantError(t, env.do(newJSONPut("/api/settings/template", `{"template":"standard-a4-rb"}`, loopbackAddr)),
 		http.StatusInternalServerError, "settings_save_failed")
-	if got := env.srv.settings.Template(); got != config.TemplatePhoto {
+	if got := env.srv.settings.Template(); got != config.TemplateSimpleHW {
 		t.Fatalf("template changed despite persist failure: %q", got)
 	}
 }
@@ -355,12 +370,12 @@ func TestTemplateLabelsSetting(t *testing.T) {
 	env := newTestEnv(t)
 	const target = "/api/settings/template-labels"
 
-	rec := env.do(newJSONPut(target, `{"template":"photo-a4","labels":{"handler":"报销人","witness":"核证人"}}`, loopbackAddr))
+	rec := env.do(newJSONPut(target, `{"template":"simple-a4-hw","labels":{"handler":"报销人","witness":"核证人"}}`, loopbackAddr))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("PUT labels status = %d, body = %s", rec.Code, rec.Body.String())
 	}
 	got := decodeTemplate(t, rec.Body.Bytes())
-	if got.ID != template.PhotoA4 {
+	if got.ID != template.SimpleA4HW {
 		t.Fatalf("PUT labels 响应模板 = %q", got.ID)
 	}
 	if f := fieldByKey(t, got.Fields, template.FieldHandler); f.Label != "报销人" {
@@ -400,7 +415,7 @@ func TestTemplateLabelsSetting(t *testing.T) {
 	}
 
 	// 整体替换：第二次只给 witness，handler 的覆盖被清除。
-	rec = env.do(newJSONPut(target, `{"template":"photo-a4","labels":{"witness":"证明人"}}`, loopbackAddr))
+	rec = env.do(newJSONPut(target, `{"template":"simple-a4-hw","labels":{"witness":"证明人"}}`, loopbackAddr))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("PUT labels(替换) status = %d, body = %s", rec.Code, rec.Body.String())
 	}
@@ -410,7 +425,7 @@ func TestTemplateLabelsSetting(t *testing.T) {
 	}
 
 	// 空对象清除全部覆盖。
-	rec = env.do(newJSONPut(target, `{"template":"photo-a4","labels":{}}`, loopbackAddr))
+	rec = env.do(newJSONPut(target, `{"template":"simple-a4-hw","labels":{}}`, loopbackAddr))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("PUT labels(空) status = %d, body = %s", rec.Code, rec.Body.String())
 	}
@@ -444,7 +459,7 @@ func TestTemplateLabelsRejectsInvalidInput(t *testing.T) {
 	env := newTestEnv(t)
 	const target = "/api/settings/template-labels"
 
-	rec := env.do(newJSONPut(target, `{"template":"photo-a4","labels":{"handler":"报销人"}}`, loopbackAddr))
+	rec := env.do(newJSONPut(target, `{"template":"simple-a4-hw","labels":{"handler":"报销人"}}`, loopbackAddr))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("PUT labels status = %d, body = %s", rec.Code, rec.Body.String())
 	}
@@ -455,12 +470,12 @@ func TestTemplateLabelsRejectsInvalidInput(t *testing.T) {
 		code string
 	}{
 		{"未知模板", `{"template":"green-a4","labels":{"handler":"经办人"}}`, "invalid_template"},
-		{"未声明字段", `{"template":"photo-a4","labels":{"reviewer":"复核"}}`, "unknown_field"},
-		{"另一模板的专有字段", `{"template":"scan1601-a4","labels":{"witness":"证明人"}}`, "unknown_field"},
-		{"空标签", `{"template":"photo-a4","labels":{"handler":""}}`, "invalid_label"},
-		{"纯空白标签", `{"template":"photo-a4","labels":{"handler":"   "}}`, "invalid_label"},
-		{"超长标签", `{"template":"photo-a4","labels":{"handler":"一二三四五六七八九"}}`, "invalid_label"},
-		{"含换行", `{"template":"photo-a4","labels":{"handler":"经\n办人"}}`, "invalid_label"},
+		{"未声明字段", `{"template":"simple-a4-hw","labels":{"reviewer":"复核"}}`, "unknown_field"},
+		{"另一模板的专有字段", `{"template":"standard-a4-rb","labels":{"witness":"证明人"}}`, "unknown_field"},
+		{"空标签", `{"template":"simple-a4-hw","labels":{"handler":""}}`, "invalid_label"},
+		{"纯空白标签", `{"template":"simple-a4-hw","labels":{"handler":"   "}}`, "invalid_label"},
+		{"超长标签", `{"template":"simple-a4-hw","labels":{"handler":"一二三四五六七八九"}}`, "invalid_label"},
+		{"含换行", `{"template":"simple-a4-hw","labels":{"handler":"经\n办人"}}`, "invalid_label"},
 		{"坏 JSON", `{`, "invalid_json"},
 	}
 	for _, tc := range cases {
@@ -468,7 +483,7 @@ func TestTemplateLabelsRejectsInvalidInput(t *testing.T) {
 			wantError(t, env.do(newJSONPut(target, tc.body, loopbackAddr)), http.StatusBadRequest, tc.code)
 		})
 	}
-	req := newRequest(http.MethodPut, target, `{"template":"photo-a4","labels":{}}`, loopbackAddr)
+	req := newRequest(http.MethodPut, target, `{"template":"simple-a4-hw","labels":{}}`, loopbackAddr)
 	req.Header.Set("Content-Type", "text/plain")
 	wantError(t, env.do(req), http.StatusUnsupportedMediaType, "json_required")
 
@@ -483,11 +498,11 @@ func TestTemplateLabelsRejectsInvalidInput(t *testing.T) {
 // TestTemplateLabelsPersistFailure 写回失败返回 500，内存覆盖不变。
 func TestTemplateLabelsPersistFailure(t *testing.T) {
 	env := newTestEnv(t, func(o *Options) {
-		o.Settings = config.NewSettings(config.Config{Print: config.Print{Template: config.TemplatePhoto}})
+		o.Settings = config.NewSettings(config.Config{Print: config.Print{Template: config.TemplateSimpleHW}})
 	})
-	wantError(t, env.do(newJSONPut("/api/settings/template-labels", `{"template":"photo-a4","labels":{"handler":"报销人"}}`, loopbackAddr)),
+	wantError(t, env.do(newJSONPut("/api/settings/template-labels", `{"template":"simple-a4-hw","labels":{"handler":"报销人"}}`, loopbackAddr)),
 		http.StatusInternalServerError, "settings_save_failed")
-	if got := env.srv.settings.Labels(template.PhotoA4); len(got) != 0 {
+	if got := env.srv.settings.Labels(template.SimpleA4HW); len(got) != 0 {
 		t.Fatalf("labels changed despite persist failure: %v", got)
 	}
 }
@@ -502,7 +517,7 @@ func TestCurrentTemplateIsLANAccessible(t *testing.T) {
 			t.Fatalf("remote %s status = %d, body = %s", remote, rec.Code, rec.Body.String())
 		}
 		got := decodeCurrentTemplate(t, rec.Body.Bytes())
-		if got.TemplateID != template.PhotoA4 || got.TemplateName != "绿印粘贴单（照片版）" {
+		if got.TemplateID != template.SimpleA4HW || got.TemplateName != "简明粘贴单（经办人+证明人）" {
 			t.Fatalf("remote %s 当前模板 = %q/%q", remote, got.TemplateID, got.TemplateName)
 		}
 		if len(got.Fields) != 6 {
@@ -517,15 +532,15 @@ func TestCurrentTemplateIsLANAccessible(t *testing.T) {
 	}
 
 	// 切换后跟随当前模板，并应用该模板的标签覆盖。
-	if rec := env.do(newJSONPut("/api/settings/template", `{"template":"scan1601-a4"}`, loopbackAddr)); rec.Code != http.StatusOK {
+	if rec := env.do(newJSONPut("/api/settings/template", `{"template":"standard-a4-rb"}`, loopbackAddr)); rec.Code != http.StatusOK {
 		t.Fatalf("PUT template status = %d", rec.Code)
 	}
-	if rec := env.do(newJSONPut("/api/settings/template-labels", `{"template":"scan1601-a4","labels":{"summary":"事项"}}`, loopbackAddr)); rec.Code != http.StatusOK {
+	if rec := env.do(newJSONPut("/api/settings/template-labels", `{"template":"standard-a4-rb","labels":{"summary":"事项"}}`, loopbackAddr)); rec.Code != http.StatusOK {
 		t.Fatalf("PUT labels status = %d", rec.Code)
 	}
 	rec := env.do(newRequest(http.MethodGet, "/api/template/current", "", lanAddr))
 	got := decodeCurrentTemplate(t, rec.Body.Bytes())
-	if got.TemplateID != template.Scan1601A4 || len(got.Fields) != 5 {
+	if got.TemplateID != template.StandardA4RB || len(got.Fields) != 5 {
 		t.Fatalf("切换后当前模板 = %+v", got)
 	}
 	if f := fieldByKey(t, got.Fields, template.FieldSummary); f.Label != "事项" {
@@ -541,4 +556,76 @@ func TestPrintStyleEndpointsRemoved(t *testing.T) {
 	wantError(t, env.do(newRequest(http.MethodGet, target, "", loopbackAddr)), http.StatusNotFound, "not_found")
 	wantError(t, env.do(newJSONPut(target, `{"style":"classic-a4"}`, loopbackAddr)), http.StatusNotFound, "not_found")
 	wantError(t, env.do(newRequest(http.MethodGet, target, "", lanAddr)), http.StatusNotFound, "not_found")
+}
+
+// TestPrintColorSetting 覆盖预印颜色接口：GET settings 与 current 下发 color；
+// PUT /api/settings/print-color 校验、持久化并返回与 GET settings 相同的完整
+// 设置 JSON；非法色 400 invalid_color；局域网来源与恶意 Host 被管理守卫拒绝。
+func TestPrintColorSetting(t *testing.T) {
+	env := newTestEnv(t)
+	const target = "/api/settings/print-color"
+
+	// 初始默认色随设置接口与当前模板接口下发。
+	rec := env.do(newRequest(http.MethodGet, "/api/settings/template", "", loopbackAddr))
+	if got := decodeTemplateSetting(t, rec.Body.Bytes()).Color; got != config.DefaultPrintColor {
+		t.Fatalf("GET settings color = %q，期望 %q", got, config.DefaultPrintColor)
+	}
+	rec = env.do(newRequest(http.MethodGet, "/api/template/current", "", lanAddr))
+	if got := decodeCurrentTemplate(t, rec.Body.Bytes()).Color; got != config.DefaultPrintColor {
+		t.Fatalf("GET current color = %q，期望 %q", got, config.DefaultPrintColor)
+	}
+
+	// 保存新颜色：小写输入规范化为大写；响应是完整设置 JSON。
+	rec = env.do(newJSONPut(target, `{"color":"#8a5a2b"}`, loopbackAddr))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT print-color status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	setting := decodeTemplateSetting(t, rec.Body.Bytes())
+	if setting.Color != "#8A5A2B" || setting.Template != config.TemplateSimpleHW || len(setting.Templates) != 4 {
+		t.Fatalf("PUT print-color 响应 = %+v", setting)
+	}
+	if got := decodeTemplateSetting(t, env.do(newRequest(http.MethodGet, "/api/settings/template", "", loopbackAddr)).Body.Bytes()).Color; got != "#8A5A2B" {
+		t.Fatalf("GET settings color = %q，期望 #8A5A2B", got)
+	}
+	if got := decodeCurrentTemplate(t, env.do(newRequest(http.MethodGet, "/api/template/current", "", lanAddr)).Body.Bytes()).Color; got != "#8A5A2B" {
+		t.Fatalf("GET current color = %q，期望 #8A5A2B", got)
+	}
+	// 渲染器同步收到新墨色：预印色是运行时渲染设置，PUT 后立即生效。
+	if env.pdf.ink != "#8A5A2B" {
+		t.Fatalf("渲染器墨色 = %q，期望 #8A5A2B", env.pdf.ink)
+	}
+
+	// 写回 config.json。
+	data, err := os.ReadFile(env.configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Print struct {
+			Color string `json:"color"`
+		} `json:"print"`
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatalf("config file is not valid JSON: %v\n%s", err, data)
+	}
+	if doc.Print.Color != "#8A5A2B" {
+		t.Fatalf("persisted color = %q，期望 #8A5A2B", doc.Print.Color)
+	}
+
+	// 非法颜色 400 invalid_color，且当前颜色不变。
+	for _, bad := range []string{"", "#12345", "red", "#GGGGGG", "3F7F6E"} {
+		wantError(t, env.do(newJSONPut(target, `{"color":"`+bad+`"}`, loopbackAddr)), http.StatusBadRequest, "invalid_color")
+	}
+	if got := env.srv.settings.Color(); got != "#8A5A2B" {
+		t.Fatalf("非法写入改动了颜色：%q", got)
+	}
+	if env.pdf.ink != "#8A5A2B" {
+		t.Fatalf("非法写入改动了渲染器墨色：%q", env.pdf.ink)
+	}
+
+	// 管理守卫：局域网来源与恶意 Host 都拒绝。
+	wantError(t, env.do(newJSONPut(target, `{"color":"#8A5A2B"}`, lanAddr)), http.StatusForbidden, "loopback_required")
+	req := newJSONPut(target, `{"color":"#8A5A2B"}`, loopbackAddr)
+	req.Host = "evil.example.com:6680"
+	wantError(t, env.do(req), http.StatusForbidden, "invalid_host")
 }

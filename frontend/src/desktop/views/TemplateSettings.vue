@@ -1,17 +1,73 @@
 <script setup lang="ts">
-// 模板设置：切换当前模板（只影响之后新建）、编辑字段标签、查看两模板的版式预览。
+// 模板设置：切换当前模板（只影响之后新建）、编辑字段标签、设置预印颜色、查看四个模板的版式预览。
 
 import { computed, onMounted, ref, watch } from "vue";
 import { ApiError, type TemplateInfo } from "../api";
 import LabelSettings from "../components/LabelSettings.vue";
 import TemplatePicker from "../components/TemplatePicker.vue";
-import { useTemplateSettings } from "../templates";
+import { DEFAULT_PRINT_COLOR, useTemplateSettings } from "../templates";
 
-const { settings, busy, loadError, refresh, switchTemplate, saveLabels } = useTemplateSettings();
+const { settings, busy, color, loadError, refresh, switchTemplate, saveLabels, saveColor } =
+  useTemplateSettings();
 
 const selectedId = ref("");
 const notice = ref("");
 const actionError = ref("");
+
+const colorDraft = ref(DEFAULT_PRINT_COLOR);
+const colorHex = ref(DEFAULT_PRINT_COLOR);
+const colorError = ref("");
+const colorNotice = ref("");
+const colorSaving = ref(false);
+
+function setColorInputs(value: string): void {
+  colorDraft.value = value;
+  colorHex.value = value;
+}
+
+watch(
+  () => settings.value?.color,
+  (value) => {
+    if (value) {
+      setColorInputs(value);
+    }
+  },
+  { immediate: true },
+);
+
+function onColorPick(event: Event): void {
+  setColorInputs((event.target as HTMLInputElement).value.toUpperCase());
+}
+
+async function persistColor(value: string): Promise<void> {
+  colorError.value = "";
+  colorNotice.value = "";
+  colorSaving.value = true;
+  try {
+    await saveColor(value);
+    const saved = settings.value?.color ?? value;
+    setColorInputs(saved);
+    colorNotice.value = `预印颜色已保存为 ${saved}；缩略图与预印元素即时生效。`;
+  } catch (err) {
+    colorError.value = err instanceof ApiError ? err.message : "保存预印颜色失败，请稍后重试";
+  } finally {
+    colorSaving.value = false;
+  }
+}
+
+function saveColorDraft(): void {
+  const text = colorHex.value.trim();
+  if (!/^#[0-9A-Fa-f]{6}$/.test(text)) {
+    colorError.value = "请输入 #RRGGBB 格式的颜色（6 位十六进制）";
+    return;
+  }
+  void persistColor(text.toUpperCase());
+}
+
+function restoreDefaultColor(): void {
+  setColorInputs(DEFAULT_PRINT_COLOR);
+  void persistColor(DEFAULT_PRINT_COLOR);
+}
 
 const templates = computed<TemplateInfo[]>(() => settings.value?.templates ?? []);
 const currentId = computed(() => settings.value?.template ?? "");
@@ -73,13 +129,59 @@ async function save(id: string, labels: Record<string, string>): Promise<void> {
           :current-id="currentId"
           :selected-id="selectedId"
           :busy="busy"
+          :color="color"
           @select="selectedId = $event"
           @make-current="makeCurrent"
         />
       </section>
 
+      <section class="settings-block ink-color">
+        <h3>预印颜色</h3>
+        <p class="panel-sub">
+          预印色作用于框线、栏名、单位字与签字线；动态录入内容与签名姓名颜色不变。
+        </p>
+        <div class="ink-color-row">
+          <input
+            class="ink-color-input"
+            type="color"
+            :value="colorDraft"
+            :disabled="colorSaving || busy"
+            aria-label="选择预印颜色"
+            @input="onColorPick"
+          />
+          <input
+            class="ink-color-hex"
+            type="text"
+            v-model="colorHex"
+            spellcheck="false"
+            placeholder="#3F7F6E"
+            :disabled="colorSaving || busy"
+            aria-label="预印颜色十六进制值"
+          />
+          <button
+            type="button"
+            class="btn btn-primary"
+            :disabled="colorSaving || busy"
+            @click="saveColorDraft"
+          >
+            {{ colorSaving ? "正在保存…" : "保存颜色" }}
+          </button>
+          <button type="button" class="btn" :disabled="colorSaving || busy" @click="restoreDefaultColor">
+            恢复默认
+          </button>
+        </div>
+        <p v-if="colorError !== ''" class="form-error">{{ colorError }}</p>
+        <p v-else-if="colorNotice !== ''" class="list-notice">{{ colorNotice }}</p>
+      </section>
+
       <section v-if="selected" class="settings-block">
-        <LabelSettings :key="selected.id" :template="selected" :busy="busy" @save="save(selected.id, $event)" />
+        <LabelSettings
+          :key="selected.id"
+          :template="selected"
+          :busy="busy"
+          :color="color"
+          @save="save(selected.id, $event)"
+        />
       </section>
     </div>
     <div v-else-if="loadError === ''" class="state-panel">

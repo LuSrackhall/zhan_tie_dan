@@ -101,23 +101,30 @@ func TestLoadRejectsInvalidEnvPort(t *testing.T) {
 	}
 }
 
-// TestLoadDefaultTemplate 覆盖当前模板的缺省：默认 photo-a4，且首次运行
-// 写入的默认配置文件包含 print.template（不再写 print.style）。
+// TestLoadDefaultTemplate 覆盖当前模板与预印颜色的缺省：默认 simple-a4-hw、
+// #3F7F6E，且首次运行写入的默认配置文件包含 print.template 与 print.color
+// （不再写 print.style）。
 func TestLoadDefaultTemplate(t *testing.T) {
 	dir := t.TempDir()
 	cfg, err := loadIn(t, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := cfg.Print.Template; got != TemplatePhoto {
-		t.Fatalf("print template = %q, want %q", got, TemplatePhoto)
+	if got := cfg.Print.Template; got != TemplateSimpleHW {
+		t.Fatalf("print template = %q, want %q", got, TemplateSimpleHW)
+	}
+	if got := cfg.Print.Color; got != DefaultPrintColor {
+		t.Fatalf("print color = %q, want %q", got, DefaultPrintColor)
 	}
 	data, err := os.ReadFile(cfg.FilePath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(data), `"template": "photo-a4"`) {
+	if !strings.Contains(string(data), `"template": "simple-a4-hw"`) {
 		t.Fatalf("默认配置文件缺少 print.template：%s", data)
+	}
+	if !strings.Contains(string(data), `"color": "#3F7F6E"`) {
+		t.Fatalf("默认配置文件缺少 print.color：%s", data)
 	}
 	if strings.Contains(string(data), `"style"`) {
 		t.Fatalf("默认配置文件不应再写 print.style：%s", data)
@@ -126,32 +133,54 @@ func TestLoadDefaultTemplate(t *testing.T) {
 
 func TestLoadUsesFileTemplate(t *testing.T) {
 	dir := t.TempDir()
-	writeConfig(t, dir, `{"print":{"template":"scan1601-a4"}}`)
+	writeConfig(t, dir, `{"print":{"template":"standard-a4-rb"}}`)
 	cfg, err := loadIn(t, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := cfg.Print.Template; got != TemplateScan1601 {
-		t.Fatalf("print template = %q, want %q", got, TemplateScan1601)
+	if got := cfg.Print.Template; got != TemplateStandardRB {
+		t.Fatalf("print template = %q, want %q", got, TemplateStandardRB)
+	}
+}
+
+// TestLoadMigratesLegacyTemplateIDs 旧模板 ID（v0.5.0）在 Load 时按签名人
+// 语义映射为新 ID：photo-a4 → simple-a4-hw、scan1601-a4 → standard-a4-rb。
+func TestLoadMigratesLegacyTemplateIDs(t *testing.T) {
+	cases := map[string]string{
+		"photo-a4":    TemplateSimpleHW,
+		"scan1601-a4": TemplateStandardRB,
+	}
+	for oldID, want := range cases {
+		t.Run(oldID, func(t *testing.T) {
+			dir := t.TempDir()
+			writeConfig(t, dir, `{"print":{"template":"`+oldID+`"}}`)
+			cfg, err := loadIn(t, dir)
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			if cfg.Print.Template != want {
+				t.Fatalf("旧模板 %q 迁移为 %q，期望 %q", oldID, cfg.Print.Template, want)
+			}
+		})
 	}
 }
 
 // TestLoadRejectsInvalidTemplate 拒绝未知模板，避免按错误版式静默出单。
 func TestLoadRejectsInvalidTemplate(t *testing.T) {
 	dir := t.TempDir()
-	writeConfig(t, dir, `{"print":{"template":"green-a4"}}`)
+	writeConfig(t, dir, `{"print":{"template":"fancy"}}`)
 	if _, err := loadIn(t, dir); err == nil {
 		t.Fatal("expected error for invalid print template")
 	}
 }
 
 // TestLoadMigratesLegacyStyle 覆盖 print.style → print.template 的平滑迁移：
-// green-a4 → photo-a4、classic-a4 → scan1601-a4。迁移只改内存中的配置，
+// green-a4 → simple-a4-hw、classic-a4 → standard-a4-rb。迁移只改内存中的配置，
 // 文件本身在下次写回设置时才改写。
 func TestLoadMigratesLegacyStyle(t *testing.T) {
 	cases := map[string]string{
-		"green-a4":   TemplatePhoto,
-		"classic-a4": TemplateScan1601,
+		"green-a4":   TemplateSimpleHW,
+		"classic-a4": TemplateStandardRB,
 	}
 	for style, want := range cases {
 		t.Run(style, func(t *testing.T) {
@@ -186,7 +215,7 @@ func TestLoadRejectsInvalidLegacyStyle(t *testing.T) {
 }
 
 // TestLoadTemplateWinsOverLegacyStyle 两个键同时存在时以 print.template
-// 为准（迁移后的配置可能残留旧键）。
+// 为准（迁移后的配置可能残留旧键）；旧模板 ID 也会迁移。
 func TestLoadTemplateWinsOverLegacyStyle(t *testing.T) {
 	dir := t.TempDir()
 	writeConfig(t, dir, `{"print":{"template":"scan1601-a4","style":"green-a4"}}`)
@@ -194,8 +223,54 @@ func TestLoadTemplateWinsOverLegacyStyle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if cfg.Print.Template != TemplateScan1601 {
-		t.Fatalf("print template = %q, want %q", cfg.Print.Template, TemplateScan1601)
+	if cfg.Print.Template != TemplateStandardRB {
+		t.Fatalf("print template = %q, want %q", cfg.Print.Template, TemplateStandardRB)
+	}
+}
+
+// TestLoadReadsColor 读取 print.color 并规范化为大写；缺省用默认色。
+func TestLoadReadsColor(t *testing.T) {
+	dir := t.TempDir()
+	writeConfig(t, dir, `{"print":{"color":"#8a5a2b"}}`)
+	cfg, err := loadIn(t, dir)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if got := cfg.Print.Color; got != "#8A5A2B" {
+		t.Fatalf("print color = %q，期望大写规范化 #8A5A2B", got)
+	}
+}
+
+// TestLoadRejectsInvalidColor 非法颜色必须报错（与 print.template 同风格），
+// 不静默回退默认色。
+func TestLoadRejectsInvalidColor(t *testing.T) {
+	for _, bad := range []string{"", "#12345", "red", "#GGGGGG", "3F7F6E"} {
+		t.Run(bad, func(t *testing.T) {
+			dir := t.TempDir()
+			writeConfig(t, dir, `{"print":{"color":"`+bad+`"}}`)
+			if _, err := loadIn(t, dir); err == nil {
+				t.Fatalf("颜色 %q 应报错", bad)
+			}
+		})
+	}
+}
+
+func TestParseColor(t *testing.T) {
+	cases := map[string]string{
+		"#3F7F6E": "#3F7F6E",
+		"#3f7f6e": "#3F7F6E",
+		"#a1b2c3": "#A1B2C3",
+	}
+	for in, want := range cases {
+		got, err := ParseColor(in)
+		if err != nil || got != want {
+			t.Errorf("ParseColor(%q) = %q, %v；期望 %q", in, got, err, want)
+		}
+	}
+	for _, bad := range []string{"", "#12345", "#1234567", "red", "3F7F6E", "#GGGGGG"} {
+		if _, err := ParseColor(bad); err == nil {
+			t.Errorf("ParseColor(%q) 应报错", bad)
+		}
 	}
 }
 
@@ -207,8 +282,28 @@ func TestLoadReadsLabels(t *testing.T) {
 		t.Fatalf("Load: %v", err)
 	}
 	want := map[string]map[string]string{
-		TemplatePhoto:    {"handler": "报销人"},
-		TemplateScan1601: {"summary": "事项"},
+		TemplateSimpleHW:   {"handler": "报销人"},
+		TemplateStandardRB: {"summary": "事项"},
+	}
+	if !reflect.DeepEqual(cfg.Print.Labels, want) {
+		t.Fatalf("print labels = %v, want %v", cfg.Print.Labels, want)
+	}
+}
+
+// TestLoadMergesLegacyAndNewLabelKeys 旧模板键与新模板键同时存在时合并，
+// 新键优先——迁移后的配置里可能残留旧键，不能覆盖用户在新键上的设置。
+func TestLoadMergesLegacyAndNewLabelKeys(t *testing.T) {
+	dir := t.TempDir()
+	writeConfig(t, dir, `{"print":{"labels":{
+		"photo-a4":{"handler":"旧经办人","summary":"旧摘要"},
+		"simple-a4-hw":{"handler":"新经办人"}
+	}}}`)
+	cfg, err := loadIn(t, dir)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	want := map[string]map[string]string{
+		TemplateSimpleHW: {"handler": "新经办人", "summary": "旧摘要"},
 	}
 	if !reflect.DeepEqual(cfg.Print.Labels, want) {
 		t.Fatalf("print labels = %v, want %v", cfg.Print.Labels, want)
@@ -224,7 +319,7 @@ func TestLoadDropsInvalidLabelValues(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	want := map[string]map[string]string{TemplatePhoto: {"attachments": "张数", "date": "日  期"}}
+	want := map[string]map[string]string{TemplateSimpleHW: {"attachments": "张数", "date": "日  期"}}
 	if !reflect.DeepEqual(cfg.Print.Labels, want) {
 		t.Fatalf("print labels = %v, want %v", cfg.Print.Labels, want)
 	}
@@ -256,7 +351,7 @@ func TestValidPrintStyleLegacyEntry(t *testing.T) {
 			t.Errorf("ValidPrintStyle(%q) = false，期望 true", style)
 		}
 	}
-	for _, style := range []string{"", "fancy", TemplatePhoto, TemplateScan1601} {
+	for _, style := range []string{"", "fancy", TemplateSimpleHW, TemplateSimpleRB, TemplateStandardHW, TemplateStandardRB} {
 		if ValidPrintStyle(style) {
 			t.Errorf("ValidPrintStyle(%q) = true，期望 false", style)
 		}
@@ -266,16 +361,21 @@ func TestValidPrintStyleLegacyEntry(t *testing.T) {
 // TestTemplateConstantsMatchRegistry 锁定 config 的模板常量与注册表一致，
 // 防止两处取值漂移。
 func TestTemplateConstantsMatchRegistry(t *testing.T) {
-	if TemplatePhoto != template.PhotoA4 {
-		t.Fatalf("TemplatePhoto = %q，期望 %q", TemplatePhoto, template.PhotoA4)
+	cases := map[string]string{
+		TemplateSimpleHW:   template.SimpleA4HW,
+		TemplateSimpleRB:   template.SimpleA4RB,
+		TemplateStandardHW: template.StandardA4HW,
+		TemplateStandardRB: template.StandardA4RB,
 	}
-	if TemplateScan1601 != template.Scan1601A4 {
-		t.Fatalf("TemplateScan1601 = %q，期望 %q", TemplateScan1601, template.Scan1601A4)
+	for got, want := range cases {
+		if got != want {
+			t.Fatalf("模板常量 = %q，期望 %q", got, want)
+		}
 	}
 	if DefaultTemplate != template.DefaultID {
 		t.Fatalf("DefaultTemplate = %q，期望 %q", DefaultTemplate, template.DefaultID)
 	}
-	if DefaultTemplate != TemplatePhoto {
-		t.Fatalf("DefaultTemplate = %q，期望 %q", DefaultTemplate, TemplatePhoto)
+	if DefaultTemplate != TemplateSimpleHW {
+		t.Fatalf("DefaultTemplate = %q，期望 %q", DefaultTemplate, TemplateSimpleHW)
 	}
 }

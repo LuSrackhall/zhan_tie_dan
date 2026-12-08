@@ -22,11 +22,46 @@ func testGenerator(t *testing.T) *Generator {
 	return g
 }
 
+// testGeneratorWithInk 返回使用指定预印墨色的生成器；字体不可用时跳过。
+func testGeneratorWithInk(t *testing.T, ink string) *Generator {
+	t.Helper()
+	g, err := New(Options{Ink: ink})
+	if err != nil {
+		t.Skipf("跳过：本机无可用中文字体，PDF 生成相关断言未执行（%v）；安装中文字体或设置 ZTD_PDF_FONT 后可运行", err)
+	}
+	return g
+}
+
+// TestNewRejectsInvalidInk 非法预印墨色让 New 直接返回错误，而不是悄悄回退默认色。
+func TestNewRejectsInvalidInk(t *testing.T) {
+	if _, err := New(Options{Ink: "not-a-color"}); err == nil {
+		t.Fatal("非法墨色应让 New 返回错误")
+	}
+	if _, err := New(Options{Ink: "#12345"}); err == nil {
+		t.Fatal("过短的墨色应让 New 返回错误")
+	}
+}
+
+// TestFourTemplatesRegistered 四个内置模板都注册了绘制器，旧模板 ID 不再注册。
+func TestFourTemplatesRegistered(t *testing.T) {
+	want := []string{"simple-a4-hw", "simple-a4-rb", "standard-a4-hw", "standard-a4-rb"}
+	for _, id := range want {
+		if _, ok := drawers[id]; !ok {
+			t.Errorf("模板 %q 未注册绘制器", id)
+		}
+	}
+	for _, id := range []string{"photo-a4", "scan1601-a4", "green-a4", "classic-a4"} {
+		if _, ok := drawers[id]; ok {
+			t.Errorf("旧模板 %q 不应再注册绘制器", id)
+		}
+	}
+}
+
 // TestRenderUnknownTemplateFails 拒绝未注册绘制器的模板：绝不能静默按
 // 别的版式出单。未注册时不触发字体解析，所以不需要本机有中文字体。
 func TestRenderUnknownTemplateFails(t *testing.T) {
 	g := &Generator{}
-	for _, id := range []string{"", "green-a4", "classic-a4", "photo-a4 ", "PHOTO-A4", "test-registered"} {
+	for _, id := range []string{"", "green-a4", "classic-a4", "photo-a4", "scan1601-a4", "simple-a4-hw ", "PHOTO-A4", "test-registered"} {
 		_, err := g.RenderPDF(Slip{TemplateID: id, Summary: "摘要", Handler: "张三"})
 		if !errors.Is(err, ErrUnknownTemplate) {
 			t.Fatalf("RenderPDF(模板 %q) = %v，期望 errors.Is ErrUnknownTemplate", id, err)
@@ -103,7 +138,7 @@ func TestMissingGlyphsCoversSlipText(t *testing.T) {
 	amount := int64(123456)
 	date := time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC)
 	slip := Slip{
-		TemplateID:  "photo-a4",
+		TemplateID:  "simple-a4-hw",
 		Summary:     "购买办公用品",
 		Handler:     "王小明",
 		AmountCents: &amount,
@@ -154,6 +189,9 @@ func TestInkConstants(t *testing.T) {
 	}
 	if got := hexOf(InkTyped); got != "#000000" {
 		t.Errorf("InkTyped = %s，期望 #000000", got)
+	}
+	if got := hexOf(InkSignatureName); got != "#a6a6a6" {
+		t.Errorf("InkSignatureName = %s，期望 #a6a6a6", got)
 	}
 }
 
@@ -233,7 +271,7 @@ func TestNewWithBadFontPathFails(t *testing.T) {
 	}
 }
 
-// TestSamplePDF 在设置 SAMPLE_PDF_OUT 时写出两模板的样张，供人工与参考图比对
+// TestSamplePDF 在设置 SAMPLE_PDF_OUT 时写出四个模板的样张，供人工与参考图比对
 // （go test 默认跳过）。输出路径为 SAMPLE_PDF_OUT-<模板 ID>.pdf。
 func TestSamplePDF(t *testing.T) {
 	out := os.Getenv("SAMPLE_PDF_OUT")
@@ -244,7 +282,7 @@ func TestSamplePDF(t *testing.T) {
 	amount := int64(123456) // 1234.56 元
 	attachments := 3
 	date := time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC)
-	for _, id := range []string{"photo-a4", "scan1601-a4"} {
+	for _, id := range []string{"simple-a4-hw", "simple-a4-rb", "standard-a4-hw", "standard-a4-rb"} {
 		raw, err := g.RenderPDF(Slip{
 			TemplateID:  id,
 			Summary:     "购买办公用品（A4 打印纸、打印机硒鼓）",
