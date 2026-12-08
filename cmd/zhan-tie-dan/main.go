@@ -19,6 +19,7 @@ import (
 	"github.com/LuSrackhall/zhan_tie_dan/internal/app"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/desktop"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/httpapi"
+	"github.com/LuSrackhall/zhan_tie_dan/internal/version"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
@@ -99,10 +100,11 @@ func run(headless bool) error {
 	}
 
 	wailsApp.Window.NewWithOptions(application.WebviewWindowOptions{
-		Title:  "粘贴单",
-		Width:  1080,
-		Height: 760,
-		URL:    windowURL,
+		Title:      "粘贴单 " + version.Display(),
+		Width:      1080,
+		Height:     760,
+		StartState: application.WindowStateMaximised,
+		URL:        windowURL,
 		Mac: application.MacWindow{
 			TitleBar: application.MacTitleBarDefault,
 		},

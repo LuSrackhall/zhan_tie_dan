@@ -165,6 +165,18 @@ if ($webView2Version) {
 # ---------------------------------------------------------------------------
 Write-Step "构建 Windows 可执行文件（wails3 task build）"
 $taskArgs = @("task", "build")
+# 版本号：优先环境变量 VERSION，其次 git describe，失败回退 dev。
+$version = $env:VERSION
+if (-not $version) {
+    $version = "dev"
+    if (Get-Command git -ErrorAction SilentlyContinue) {
+        $described = (& git describe --tags --always --dirty 2>$null)
+        if ($LASTEXITCODE -eq 0 -and $described) {
+            $version = ($described | Select-Object -First 1)
+        }
+    }
+}
+$taskArgs += "VERSION=$version"
 if ($Dev) {
     $taskArgs += "DEV=true"
 }

@@ -72,7 +72,8 @@ jobs:
       # 与仓库 Taskfile 对齐：wails3 task build（Windows 上即 windows:build），
       # 内部依次执行 go mod tidy → npm ci → npm run build → go build。
       - name: Build (wails3 task build)
-        run: wails3 task build
+        shell: bash
+        run: wails3 task build VERSION="${VERSION}"
 
       - name: Package zip
         shell: pwsh
@@ -151,7 +152,7 @@ jobs:
       # 与仓库 Taskfile 对齐：wails3 task build（macOS 上即 darwin:build），
       # 产出裸可执行文件 bin/zhan-tie-dan（非 .app 打包，仓库 Taskfile 无打包步骤）。
       - name: Build (wails3 task build)
-        run: wails3 task build
+        run: wails3 task build VERSION="${VERSION}"
 
       # v0.1.1 热修：打包前对裸可执行文件与（如存在）.app 内主二进制做
       # ad-hoc 签名（codesign --sign -），让二进制带稳定身份，降低 macOS
