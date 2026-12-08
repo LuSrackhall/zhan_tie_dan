@@ -328,6 +328,25 @@ function inkPixelThreshold(sample) {
   return Math.max(200, Math.floor(sample.total * 0.0002));
 }
 
+/**
+ * 等待 canvas 像素分布满足条件后用最后一次采样做断言：PDF 渲染分块推进，
+ * waitCanvasRendered 只保证版面出现（框线就足以超过非白阈值），文字可能稍后
+ * 才画完；颜色步骤要采样动态黑字，必须先等到条件满足（超时则返回最后采样，
+ * 由调用方的断言给出具体失败原因）。
+ */
+async function waitCanvasInk(page, selector, predicate, timeoutMs = 20000) {
+  const deadline = Date.now() + timeoutMs;
+  let last = null;
+  while (Date.now() < deadline) {
+    last = await sampleCanvasInk(page, selector);
+    if (last && predicate(last)) {
+      return last;
+    }
+    await delay(120);
+  }
+  return last;
+}
+
 /** 读取新建页右侧版式示意里的签字栏标签（如「经办人：」「复核：」）。 */
 async function sketchSignatureLabels(page) {
   return page.evaluate(() => {
@@ -866,7 +885,11 @@ async function main() {
         if (settings.color !== DEFAULT_PRINT_COLOR) {
           throw new Error(`初始预印色应为 ${DEFAULT_PRINT_COLOR}，实际 ${settings.color || "未下发"}`);
         }
-        const baseline = await sampleCanvasInk(page, "canvas.pdf-page");
+        const baseline = await waitCanvasInk(
+          page,
+          "canvas.pdf-page",
+          (sample) => sample.greenPixels >= inkPixelThreshold(sample),
+        );
         if (!baseline) {
           throw new Error("未找到预览 PDF canvas，无法采样预印色");
         }
@@ -888,7 +911,12 @@ async function main() {
           }
           await reopenSlip(page, desktopSlipId);
           await waitCanvasRendered(page, "canvas.pdf-page");
-          changed = await sampleCanvasInk(page, "canvas.pdf-page");
+          changed = await waitCanvasInk(
+            page,
+            "canvas.pdf-page",
+            (sample) =>
+              sample.targetPixels >= inkPixelThreshold(sample) && sample.darkPixels >= inkPixelThreshold(sample),
+          );
           if (!changed) {
             throw new Error("改色后未找到预览 PDF canvas，无法采样预印色");
           }
@@ -914,7 +942,11 @@ async function main() {
           }
           await reopenSlip(page, desktopSlipId);
           await waitCanvasRendered(page, "canvas.pdf-page");
-          restored = await sampleCanvasInk(page, "canvas.pdf-page");
+          restored = await waitCanvasInk(
+            page,
+            "canvas.pdf-page",
+            (sample) => sample.greenPixels >= inkPixelThreshold(sample),
+          );
           if (!restored) {
             throw new Error("恢复默认色后未找到预览 PDF canvas，无法采样预印色");
           }
