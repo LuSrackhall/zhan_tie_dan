@@ -88,6 +88,89 @@ func (*Actions) SavePDF(filename string, data []byte) (path string, saved bool, 
 	return path, true, nil
 }
 
+// SaveBackup 通过 Wails 保存对话框把数据备份 zip 写到用户选择的位置。
+// saved=false 表示用户取消；没有桌面窗口时返回 ErrUnavailable。
+func (*Actions) SaveBackup(filename string, data []byte) (saved bool, err error) {
+	app := application.Get()
+	if app == nil {
+		return false, ErrUnavailable
+	}
+	path, err := app.Dialog.SaveFileWithOptions(&application.SaveFileDialogOptions{
+		Title:                "保存数据备份",
+		Filename:             sanitizeZipFilename(filename),
+		CanCreateDirectories: true,
+		Filters:              []application.FileFilter{{DisplayName: "ZIP 备份", Pattern: "*.zip"}},
+	}).PromptForSingleSelection()
+	if err != nil {
+		return false, fmt.Errorf("保存对话框失败：%w", err)
+	}
+	if path == "" {
+		return false, nil
+	}
+	if !strings.HasSuffix(strings.ToLower(path), ".zip") {
+		path += ".zip"
+	}
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		return false, fmt.Errorf("写入备份文件失败：%w", err)
+	}
+	return true, nil
+}
+
+// PickDirectory 通过 Wails 目录选择对话框选择数据目录。
+// ok=false 表示用户取消；没有桌面窗口时返回 ErrUnavailable。
+func (*Actions) PickDirectory(title string) (path string, ok bool, err error) {
+	app := application.Get()
+	if app == nil {
+		return "", false, ErrUnavailable
+	}
+	path, err = app.Dialog.OpenFileWithOptions(&application.OpenFileDialogOptions{
+		Title:                title,
+		CanChooseDirectories: true,
+		CanChooseFiles:       false,
+		CanCreateDirectories: true,
+	}).PromptForSingleSelection()
+	if err != nil {
+		return "", false, fmt.Errorf("目录选择对话框失败：%w", err)
+	}
+	if path == "" {
+		return "", false, nil
+	}
+	return path, true, nil
+}
+
+// PickImportFile 通过 Wails 文件选择对话框选择备份 zip。
+// ok=false 表示用户取消；没有桌面窗口时返回 ErrUnavailable。
+func (*Actions) PickImportFile() (path string, ok bool, err error) {
+	app := application.Get()
+	if app == nil {
+		return "", false, ErrUnavailable
+	}
+	path, err = app.Dialog.OpenFileWithOptions(&application.OpenFileDialogOptions{
+		Title:          "选择备份文件",
+		CanChooseFiles: true,
+		Filters:        []application.FileFilter{{DisplayName: "ZIP 备份", Pattern: "*.zip"}},
+	}).PromptForSingleSelection()
+	if err != nil {
+		return "", false, fmt.Errorf("文件选择对话框失败：%w", err)
+	}
+	if path == "" {
+		return "", false, nil
+	}
+	return path, true, nil
+}
+
+// sanitizeZipFilename 只保留基础文件名并确保 .zip 后缀。
+func sanitizeZipFilename(name string) string {
+	name = filepath.Base(strings.TrimSpace(name))
+	if name == "" || name == "." || name == ".." {
+		return "zhan-tie-dan-backup.zip"
+	}
+	if !strings.HasSuffix(strings.ToLower(name), ".zip") {
+		name += ".zip"
+	}
+	return name
+}
+
 // trackTempDir 记录本次运行创建的打印临时目录。
 func (a *Actions) trackTempDir(dir string) {
 	a.mu.Lock()

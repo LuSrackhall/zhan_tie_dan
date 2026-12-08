@@ -119,6 +119,11 @@ var migrations = [][]string{
 	},
 }
 
+// SchemaVersion 返回本程序支持的最新数据库 schema 版本（迁移总数）。
+func SchemaVersion() int {
+	return len(migrations)
+}
+
 // migrate 应用尚未执行的迁移；重复打开同一库不会重复建表。
 func (s *Store) migrate(ctx context.Context) error {
 	var version int
