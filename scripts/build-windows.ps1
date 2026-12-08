@@ -166,6 +166,7 @@ if ($webView2Version) {
 Write-Step "构建 Windows 可执行文件（wails3 task build）"
 $taskArgs = @("task", "build")
 # 版本号：优先环境变量 VERSION，其次 git describe，失败回退 dev。
+# 必须通过环境变量传给 wails3 task build；命令行参数形式 VERSION=... 不生效。
 $version = $env:VERSION
 if (-not $version) {
     $version = "dev"
@@ -176,7 +177,7 @@ if (-not $version) {
         }
     }
 }
-$taskArgs += "VERSION=$version"
+$env:VERSION = $version
 if ($Dev) {
     $taskArgs += "DEV=true"
 }

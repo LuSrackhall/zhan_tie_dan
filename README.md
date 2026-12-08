@@ -88,6 +88,20 @@
 wails3 task build        # 产物在 bin/；Windows 也可用 scripts/build-windows.ps1
 ```
 
+版本号通过环境变量注入（`wails3 task build VERSION=...` 的命令行参数形式不生效）：
+
+```bash
+VERSION=v0.1.0 wails3 task build          # bash：环境变量形式
+```
+
+```powershell
+$env:VERSION='v0.1.0'; wails3 task build  # PowerShell：环境变量形式
+```
+
+不传 `VERSION` 时版本号回退为 `dev`。`scripts/build.sh` 与
+`scripts/build-windows.ps1` 已自动处理版本注入：优先取环境变量 `VERSION`，否则用
+`git describe --tags --always --dirty` 生成，失败回退 `dev`。
+
 依赖：Go 1.26+、Node.js 20.19+（Vite 8 要求）、gcc（Windows，CGO）或 Xcode Command
 Line Tools（macOS）、wails3 CLI（与 go.mod 中 wails 版本一致，当前 v3.0.0）。
 
