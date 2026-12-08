@@ -3,9 +3,8 @@ import { computed, reactive, watch } from "vue";
 import type { FieldDef, TemplateInfo } from "../api";
 import { defaultLabel } from "../defaults";
 import { LABEL_MAX_RUNES, runeLength } from "../format";
-import { PAGE_H, PAGE_W, renderSlipSketch } from "../sketch";
 
-const props = defineProps<{ template: TemplateInfo; busy: boolean; color: string }>();
+const props = defineProps<{ template: TemplateInfo; busy: boolean }>();
 const emit = defineEmits<{ (e: "save", labels: Record<string, string>): void }>();
 
 // 草稿：每个字段当前生效的标签（已应用覆盖）。保存时只提交与默认不同的项，
@@ -58,17 +57,6 @@ const overriddenCount = computed(
     props.template.fields.filter(
       (field) => field.label !== defaultLabel(props.template.id, field.key),
     ).length,
-);
-
-// 右侧版式预览用草稿标签实时重画：改一个字就能看到纸上的栏名跟着变。
-const previewFields = computed<FieldDef[]>(() =>
-  props.template.fields.map((field) => ({
-    ...field,
-    label: (draft[field.key] ?? "").trim() || defaultLabel(props.template.id, field.key),
-  })),
-);
-const sketch = computed(
-  () => renderSlipSketch(props.template.id, previewFields.value, {}, props.color).svg,
 );
 
 function isOverridden(field: FieldDef): boolean {
@@ -135,16 +123,6 @@ function restore(field: FieldDef): void {
       <button type="button" class="btn" :disabled="busy || !dirty" @click="resetDraft">
         放弃更改
       </button>
-    </div>
-
-    <div class="sketch-paper">
-      <svg
-        class="sketch"
-        :viewBox="`0 0 ${PAGE_W} ${PAGE_H}`"
-        role="img"
-        :aria-label="`${template.name} 版式预览`"
-        v-html="sketch"
-      ></svg>
     </div>
   </div>
 </template>

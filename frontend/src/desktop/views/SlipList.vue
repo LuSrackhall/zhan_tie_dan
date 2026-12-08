@@ -147,29 +147,28 @@ onBeforeUnmount(() => {
 <template>
   <section class="panel list-panel">
     <header class="panel-head list-head">
-      <div>
+      <div class="list-title">
         <h2>粘贴单列表</h2>
         <p class="panel-sub">{{ filterHint }}</p>
       </div>
-      <button type="button" class="btn btn-primary" @click="emit('new')">新建粘贴单</button>
-    </header>
-
-    <div class="list-toolbar">
-      <div class="filter-tabs" role="group" aria-label="按状态筛选">
-        <button
-          v-for="item in FILTERS"
-          :key="item.value"
-          type="button"
-          class="filter-tab"
-          :class="{ 'is-active': filter === item.value }"
-          :aria-pressed="filter === item.value"
-          @click="setFilter(item.value)"
-        >
-          {{ item.label }}
-        </button>
+      <div class="list-toolbar">
+        <div class="filter-tabs" role="group" aria-label="按状态筛选">
+          <button
+            v-for="item in FILTERS"
+            :key="item.value"
+            type="button"
+            class="filter-tab"
+            :class="{ 'is-active': filter === item.value }"
+            :aria-pressed="filter === item.value"
+            @click="setFilter(item.value)"
+          >
+            {{ item.label }}
+          </button>
+        </div>
+        <span v-if="state === 'ready'" class="list-count">共 {{ slips.length }} 张</span>
+        <button type="button" class="btn btn-primary" @click="emit('new')">新建粘贴单</button>
       </div>
-      <span v-if="state === 'ready'" class="list-count">共 {{ slips.length }} 张</span>
-    </div>
+    </header>
 
     <p v-if="notice !== ''" class="list-notice">{{ notice }}</p>
     <p v-if="actionError !== ''" class="form-error list-action-error">{{ actionError }}</p>
