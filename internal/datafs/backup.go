@@ -14,6 +14,7 @@ import (
 
 	"github.com/LuSrackhall/zhan_tie_dan/internal/config"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/store"
+	"github.com/LuSrackhall/zhan_tie_dan/internal/version"
 
 	_ "modernc.org/sqlite"
 )
@@ -110,6 +111,7 @@ func PrepareBackup(opts BackupOptions) (*Backup, error) {
 	b.manifest = Manifest{
 		Format:           BackupFormat,
 		AppSchemaVersion: store.SchemaVersion(),
+		AppVersion:       version.Display(),
 		ExportedAt:       now.UTC(),
 		SlipCount:        slipCount,
 		Template:         tmpl,

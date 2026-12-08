@@ -20,6 +20,7 @@ import (
 	"github.com/LuSrackhall/zhan_tie_dan/internal/slip"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/store"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/template"
+	"github.com/LuSrackhall/zhan_tie_dan/internal/version"
 )
 
 // openTestStore 打开 dir 下的数据库并登记清理。
@@ -154,6 +155,10 @@ func TestSnapshotConsistent(t *testing.T) {
 }
 
 func TestPrepareBackupZipStructure(t *testing.T) {
+	originalVersion := version.Version
+	version.Version = "v0.7.1-test"
+	t.Cleanup(func() { version.Version = originalVersion })
+
 	dataDir := t.TempDir()
 	st := openTestStore(t, dataDir)
 	addTestSlip(t, st, "备份结构检查")
@@ -197,6 +202,9 @@ func TestPrepareBackupZipStructure(t *testing.T) {
 	if manifest.Format != BackupFormat || manifest.AppSchemaVersion != store.SchemaVersion() ||
 		manifest.SlipCount != 1 || manifest.Template != template.StandardA4RB {
 		t.Fatalf("manifest = %+v", manifest)
+	}
+	if manifest.AppVersion != "v0.7.1-test" {
+		t.Fatalf("manifest.app_version = %q, want v0.7.1-test", manifest.AppVersion)
 	}
 	if !manifest.ExportedAt.Equal(time.Date(2026, 12, 8, 10, 30, 0, 0, time.UTC)) {
 		t.Fatalf("exported_at = %v", manifest.ExportedAt)
