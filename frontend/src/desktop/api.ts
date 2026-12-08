@@ -383,6 +383,9 @@ export async function probeDesktopActions(): Promise<boolean> {
     if (res.ok) {
       return true;
     }
+    if (res.status === 503) {
+      return false;
+    }
     try {
       const body = (await res.json()) as ErrorBody;
       return body.error !== "desktop_unavailable";

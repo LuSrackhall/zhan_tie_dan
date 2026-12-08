@@ -19,7 +19,6 @@ import {
 type LoadState = "loading" | "ready" | "error";
 type Busy =
   | ""
-  | "refresh"
   | "export"
   | "import-pick"
   | "import-confirm"
@@ -82,6 +81,8 @@ async function refreshInfo(): Promise<void> {
 async function load(): Promise<void> {
   state.value = "loading";
   loadError.value = "";
+  notice.value = "";
+  actionError.value = "";
   try {
     const [data, desktop] = await Promise.all([getDataInfo(), probeDesktopActions()]);
     info.value = data;
@@ -269,7 +270,7 @@ onBeforeUnmount(() => {
         :disabled="busy !== ''"
         @click="load"
       >
-        {{ state === "loading" || busy === "refresh" ? "读取中…" : "刷新" }}
+        {{ state === "loading" ? "读取中…" : "刷新" }}
       </button>
     </header>
 
