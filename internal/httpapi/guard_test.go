@@ -95,6 +95,62 @@ func TestAdminRoutesRejectForeignHost(t *testing.T) {
 	}
 }
 
+// TestIsCrossSiteRequest 覆盖跨站判定：Sec-Fetch-Site 仅允许 same-origin/
+// none，Origin 必须是本机主机；两者缺失时放行非浏览器客户端。
+func TestIsCrossSiteRequest(t *testing.T) {
+	env := newTestEnv(t)
+	cases := []struct {
+		name   string
+		site   string
+		origin string
+		want   bool
+	}{
+		{"无浏览器头", "", "", false},
+		{"same-origin", "same-origin", "", false},
+		{"none", "none", "", false},
+		{"cross-site", "cross-site", "", true},
+		{"same-site", "same-site", "", true},
+		{"回环 Origin", "", "http://127.0.0.1:6680", false},
+		{"localhost Origin", "", "http://localhost:5173", false},
+		{"Wails Origin", "", "wails://wails", false},
+		{"跨站 Origin", "", "https://evil.example", true},
+		{"null Origin", "", "null", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := newRequest(http.MethodPost, "/api/data/info", "", loopbackAddr)
+			if tc.site != "" {
+				req.Header.Set("Sec-Fetch-Site", tc.site)
+			}
+			if tc.origin != "" {
+				req.Header.Set("Origin", tc.origin)
+			}
+			if got := env.srv.isCrossSiteRequest(req); got != tc.want {
+				t.Errorf("isCrossSiteRequest(site=%q, origin=%q) = %v, want %v", tc.site, tc.origin, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestAdminRoutesRejectCrossSite 模拟恶意网页对管理接口发起的跨站请求：
+// 即使 Content-Type 合法，也必须 403 且不产生状态变化。
+func TestAdminRoutesRejectCrossSite(t *testing.T) {
+	env := newTestEnv(t)
+	created := env.createSlip("购买办公用品", "甲", "desktop", loopbackAddr)
+
+	req := newAdminPost("/api/slips/"+created.ID+"/void", loopbackAddr)
+	req.Header.Set("Origin", "https://evil.example")
+	wantError(t, env.do(req), http.StatusForbidden, "cross_site_forbidden")
+
+	stored, err := env.store.GetSlip(context.Background(), created.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.Status != slip.StatusActive {
+		t.Fatalf("status = %q, want active", stored.Status)
+	}
+}
+
 // TestAdminRoutesAllowLocalHosts 确认白名单 Host 在回环来源下可正常访问
 // 管理接口（桌面 Wails 通道与浏览器直连本机两种形态）。
 func TestAdminRoutesAllowLocalHosts(t *testing.T) {

@@ -3,11 +3,15 @@ package httpapi
 import (
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 )
 
 // adminOnly 把管理类接口限制为本机请求：来源必须是回环地址（含桌面进程内
-// 通道），且 Host 头必须属于本机白名单（见 isAllowedAdminHost）。
+// 通道），Host 头必须属于本机白名单（见 isAllowedAdminHost），且声明了
+// 内容类型的浏览器跨站请求一律拒绝（见 isCrossSiteRequest）。缺少
+// Content-Type 的请求不在这里判跨站，交给处理器的 415 校验给出针对性错误
+// ——这类简单请求本身就无法通过各端点的严格类型校验。
 func (s *Server) adminOnly(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !isLoopbackRemote(r.RemoteAddr) {
@@ -18,8 +22,34 @@ func (s *Server) adminOnly(next http.Handler) http.Handler {
 			writeError(w, http.StatusForbidden, "invalid_host", "管理接口只接受本机主机名访问")
 			return
 		}
+		if r.Header.Get("Content-Type") != "" && s.isCrossSiteRequest(r) {
+			writeError(w, http.StatusForbidden, "cross_site_forbidden", "管理接口不接受跨站请求")
+			return
+		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// isCrossSiteRequest 判断浏览器请求是否来自跨站上下文（CSRF 防线）。
+// 现代浏览器对跨站表单与脚本发起的请求会带 Origin，对同源/用户直接发起的
+// 请求带 Sec-Fetch-Site；任一头部存在且指向非本机来源即判定为跨站。两者
+// 都缺失时放行：Wails 进程内通道与 curl/headless 验收脚本等非浏览器客户端
+// 不发送这些头，浏览器发起的跨站请求则至少会带其中一个。
+func (s *Server) isCrossSiteRequest(r *http.Request) bool {
+	if site := strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")); site != "" {
+		switch strings.ToLower(site) {
+		case "same-origin", "none":
+		default:
+			return true
+		}
+	}
+	if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
+		u, err := url.Parse(origin)
+		if err != nil || u.Host == "" || !s.isAllowedAdminHost(u.Host) {
+			return true
+		}
+	}
+	return false
 }
 
 // isLoopbackRemote 判断请求来源是否为回环地址。进程内桌面通道（Wails 资产
