@@ -55,10 +55,8 @@ const SIG_NAME_LIFT = 0.9;
 const SIG_NAME_INDENT = 2;
 /** 签名姓名可用宽度 = 线宽 − 手写区 − 4mm（两侧留白）。 */
 const SIG_NAME_PAD = 4;
-/** 标准版大写格：单位字距格右缘的边距（mm）。 */
-const AMOUNT_UNIT_RIGHT = 0.8;
-/** 标准版大写格：数字与单位之间的间距（mm）。 */
-const AMOUNT_UNIT_GAP = 0.6;
+/** 标准版大写格：数字与单位之间的间距（mm）；单位字左缘固定在格内锚点。 */
+const AMOUNT_UNIT_GAP = 1.0;
 const DATE_SLOT_GAP = 1;
 const COUNT_SLOT = 9;
 /** 日期标签位宽度（mm），对应 simpleDateLabelMaxW / standardDateLabelMaxW。 */
@@ -524,7 +522,8 @@ const STANDARD = {
   totalW: 62,
   reasonH: 16,
   amountH: 20,
-  unitPt: 8.5,
+  unitPt: 12,
+  digitPt: 16,
   titleBaseline: 194.5,
   subBaseline: 187.5,
   subPt: 8,
@@ -631,19 +630,22 @@ function drawStandard(
 
   drawCellLabel(svg, "金额（大写）", amountLabel, 0);
   const unitSize = c.unitPt * MM_PER_PT;
+  const digitSize = c.digitPt * MM_PER_PT;
+  const digitSlotW = textWidth("壹", digitSize);
   const chars =
     v.amountCents === null || v.amountCents === undefined
       ? Array.from({ length: CELL_UNITS.length }, () => "")
       : amountCells(v.amountCents);
   CELL_UNITS.forEach((u, i) => {
     const cell = rect(cellsX + i * cellW, form.y, cellW, c.amountH);
-    // 横向：预印单位字贴格右部，黑色数字紧邻其左、同一基线（对应 standard.go）。
-    const baseline = centerBaseline(cell, Math.max(TYPED_MM, unitSize));
-    const unitX = right(cell) - AMOUNT_UNIT_RIGHT - textWidth(u, unitSize);
+    // 横向：单位字左缘固定在格内锚点（格中心 + (数字槽宽 + 间距)/2），
+    // 黑色数字右对齐至单位左侧、同一基线（对应 standard.go）。
+    const baseline = centerBaseline(cell, Math.max(digitSize, unitSize));
+    const unitX = centerX(cell) + (digitSlotW + AMOUNT_UNIT_GAP) / 2;
     svg.pre(u, unitX, baseline, { size: unitSize });
     const char = chars[i] ?? "";
     if (char !== "") {
-      svg.typed(char, unitX - AMOUNT_UNIT_GAP - textWidth(char, TYPED_MM), baseline, { size: TYPED_MM });
+      svg.typed(char, unitX - AMOUNT_UNIT_GAP - textWidth(char, digitSize), baseline, { size: digitSize });
     }
   });
 
