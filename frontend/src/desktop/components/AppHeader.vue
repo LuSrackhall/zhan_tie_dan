@@ -6,9 +6,7 @@ import { useTemplateSettings } from "../templates";
 defineProps<{ active: "list" | "form" | "preview" | "settings" | "mobile" | "data" }>();
 const emit = defineEmits<{
   (e: "list"): void;
-  (e: "form"): void;
   (e: "settings"): void;
-  (e: "mobile"): void;
   (e: "data"): void;
 }>();
 
@@ -65,7 +63,7 @@ async function onSwitch(event: Event): Promise<void> {
         <button
           type="button"
           class="btn btn-tab"
-          :class="{ 'is-active': active === 'list' || active === 'preview' }"
+          :class="{ 'is-active': active === 'list' || active === 'form' || active === 'preview' || active === 'mobile' }"
           @click="emit('list')"
         >
           粘贴单列表
@@ -81,20 +79,11 @@ async function onSwitch(event: Event): Promise<void> {
         <button
           type="button"
           class="btn btn-tab"
-          :class="{ 'is-active': active === 'mobile' }"
-          @click="emit('mobile')"
-        >
-          手机填单
-        </button>
-        <button
-          type="button"
-          class="btn btn-tab"
           :class="{ 'is-active': active === 'data' }"
           @click="emit('data')"
         >
           数据安全
         </button>
-        <button type="button" class="btn btn-primary" @click="emit('form')">新建粘贴单</button>
       </nav>
     </div>
   </header>

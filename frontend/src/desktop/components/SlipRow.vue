@@ -36,6 +36,9 @@ const emit = defineEmits<{
           {{ slip.amount_upper }}
         </span>
       </div>
+      <span class="row-chevron" aria-hidden="true">
+        查看<span v-if="slip.status !== 'voided'" class="row-chevron-arrow">›</span>
+      </span>
     </div>
     <div class="row-meta">
       <span class="mono row-id">{{ slip.id }}</span>
@@ -65,17 +68,17 @@ const emit = defineEmits<{
         </button>
       </template>
       <template v-else>
-        <button type="button" class="btn btn-small btn-ghost" @click="emit('open', slip)">
-          {{ slip.status === "voided" ? "查看" : "打开" }}
-        </button>
         <button
           v-if="slip.status === 'active'"
           type="button"
-          class="btn btn-small btn-danger"
+          class="btn btn-small btn-danger row-void-btn"
           :disabled="voiding"
           @click="emit('ask-void', slip)"
         >
           作废
+        </button>
+        <button type="button" class="btn btn-small row-open-btn" @click="emit('open', slip)">
+          {{ slip.status === "voided" ? "查看" : "打开" }}
         </button>
       </template>
     </div>
