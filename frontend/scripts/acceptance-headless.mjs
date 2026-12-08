@@ -272,9 +272,10 @@ async function setPrintColor(base, color) {
 }
 
 /**
- * 采样 PDF canvas 的像素分布：统计接近目标预印色、接近默认绿与近黑（录入
- * 文字）的像素数量。预印色只作用于框线/栏名等预印层，动态录入内容仍为黑色，
- * 因此「新色像素出现 + 旧绿像素消失 + 近黑像素仍在」三者同时成立才算通过。
+ * 采样 PDF canvas 的像素分布：统计接近目标预印色、接近默认绿与中性深色
+ * （录入文字）的像素数量。预印色只作用于框线/栏名等预印层，动态录入内容
+ * 仍为黑色，因此「新色像素出现 + 旧绿像素消失 + 中性深色像素仍在」三者
+ * 同时成立才算通过。
  */
 async function sampleCanvasInk(page, selector) {
   return page.evaluate((sel) => {
@@ -316,7 +317,14 @@ async function sampleCanvasInk(page, selector) {
       if (near(r, g, b, GREEN, 24)) {
         greenPixels += 1;
       }
-      if (r <= 60 && g <= 60 && b <= 60) {
+      // 不同平台对 CJK 小字的栅格化差异很大：macOS 上黑色文字有大量纯黑
+      // 像素核，Linux/FreeType 上几乎都是 100–200 的灰色抗锯齿像素。按
+      // 「三通道接近（差 ≤16）且不超过 200」统计中性深色即可覆盖两种渲染；
+      // 绿 #3F7F6E 与自定义棕 #8A5A2B 等彩色预印墨的通道差远大于 16，
+      // 连抗锯齿边缘都不会被计入。
+      const maxChannel = Math.max(r, g, b);
+      const minChannel = Math.min(r, g, b);
+      if (maxChannel <= 200 && maxChannel - minChannel <= 16) {
         darkPixels += 1;
       }
     }
@@ -888,7 +896,9 @@ async function main() {
         const baseline = await waitCanvasInk(
           page,
           "canvas.pdf-page",
-          (sample) => sample.greenPixels >= inkPixelThreshold(sample),
+          (sample) =>
+            sample.greenPixels >= inkPixelThreshold(sample) &&
+            sample.darkPixels >= inkPixelThreshold(sample),
         );
         if (!baseline) {
           throw new Error("未找到预览 PDF canvas，无法采样预印色");
@@ -897,6 +907,12 @@ async function main() {
         if (baseline.greenPixels < baselineThreshold) {
           throw new Error(`默认色预览中未采样到足够的预印绿像素（${baseline.greenPixels} < ${baselineThreshold}）`);
         }
+        if (baseline.darkPixels < 100) {
+          throw new Error(`默认色预览中未采样到足够的黑色文字像素（${baseline.darkPixels} < 100）`);
+        }
+        // 改色后的文字断言以改色前为基线（不同平台字体栅格化差异大），
+        // 只要求同量级即可，避免 Linux 上纯黑像素核极少导致误判。
+        const baselineTextFloor = Math.max(50, Math.floor(baseline.darkPixels * 0.5));
         if (baseline.targetPixels >= baselineThreshold) {
           throw new Error(`改色前预览不应出现 ${CUSTOM_PRINT_COLOR} 像素（${baseline.targetPixels}）`);
         }
@@ -915,7 +931,7 @@ async function main() {
             page,
             "canvas.pdf-page",
             (sample) =>
-              sample.targetPixels >= inkPixelThreshold(sample) && sample.darkPixels >= inkPixelThreshold(sample),
+              sample.targetPixels >= inkPixelThreshold(sample) && sample.darkPixels >= baselineTextFloor,
           );
           if (!changed) {
             throw new Error("改色后未找到预览 PDF canvas，无法采样预印色");
@@ -927,8 +943,10 @@ async function main() {
           if (changed.greenPixels >= changed.targetPixels * 0.1) {
             throw new Error(`改色后预览中仍有过多默认绿像素（绿 ${changed.greenPixels} vs 新色 ${changed.targetPixels}）`);
           }
-          if (changed.darkPixels < changedThreshold) {
-            throw new Error(`改色后预览中黑色文字像素过少（${changed.darkPixels} < ${changedThreshold}）`);
+          if (changed.darkPixels < baselineTextFloor) {
+            throw new Error(
+              `改色后预览中黑色文字像素过少（${changed.darkPixels} < ${baselineTextFloor}，改色前 ${baseline.darkPixels}）`,
+            );
           }
           step.screenshots.push(
             await capture(page, `预印色 ${CUSTOM_PRINT_COLOR} 下的 PDF 预览（框线变色、黑色文字仍在）`, { selector: ".pdf-pages" }),
@@ -945,7 +963,8 @@ async function main() {
           restored = await waitCanvasInk(
             page,
             "canvas.pdf-page",
-            (sample) => sample.greenPixels >= inkPixelThreshold(sample),
+            (sample) =>
+              sample.greenPixels >= inkPixelThreshold(sample) && sample.darkPixels >= baselineTextFloor,
           );
           if (!restored) {
             throw new Error("恢复默认色后未找到预览 PDF canvas，无法采样预印色");
@@ -957,9 +976,14 @@ async function main() {
           if (restored.targetPixels >= restoredThreshold) {
             throw new Error(`恢复默认色后预览不应再有 ${CUSTOM_PRINT_COLOR} 像素（${restored.targetPixels}）`);
           }
+          if (restored.darkPixels < baselineTextFloor) {
+            throw new Error(
+              `恢复默认色后预览中黑色文字像素过少（${restored.darkPixels} < ${baselineTextFloor}，改色前 ${baseline.darkPixels}）`,
+            );
+          }
           step.screenshots.push(await capture(page, `恢复默认预印色 ${DEFAULT_PRINT_COLOR} 后的 PDF 预览`, { selector: ".pdf-pages" }));
         }
-        return `预印色 ${DEFAULT_PRINT_COLOR} → ${CUSTOM_PRINT_COLOR} → ${DEFAULT_PRINT_COLOR}：新色像素 ${baseline.targetPixels}→${changed.targetPixels}→${restored.targetPixels}，默认绿像素 ${baseline.greenPixels}→${changed.greenPixels}→${restored.greenPixels}，黑色文字像素 ${changed.darkPixels}`;
+        return `预印色 ${DEFAULT_PRINT_COLOR} → ${CUSTOM_PRINT_COLOR} → ${DEFAULT_PRINT_COLOR}：新色像素 ${baseline.targetPixels}→${changed.targetPixels}→${restored.targetPixels}，默认绿像素 ${baseline.greenPixels}→${changed.greenPixels}→${restored.greenPixels}，黑色文字像素 ${baseline.darkPixels}→${changed.darkPixels}→${restored.darkPixels}`;
       },
     );
 
