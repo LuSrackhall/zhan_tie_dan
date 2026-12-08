@@ -240,3 +240,48 @@ func TestCleanupRunTempFiles(t *testing.T) {
 		t.Fatalf("二次清理 removed = %d, err = %v, want 0/nil", removed, err)
 	}
 }
+
+func TestSaveBackupUnavailableWithoutApp(t *testing.T) {
+	saved, err := (&Actions{}).SaveBackup("zhan-tie-dan-backup.zip", []byte("zip"))
+	if !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("err = %v, want ErrUnavailable", err)
+	}
+	if saved {
+		t.Fatal("saved = true without Wails app")
+	}
+}
+
+func TestPickDirectoryUnavailableWithoutApp(t *testing.T) {
+	path, ok, err := (&Actions{}).PickDirectory("选择数据目录")
+	if !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("err = %v, want ErrUnavailable", err)
+	}
+	if ok || path != "" {
+		t.Fatalf("path = %q, ok = %v, want empty/false", path, ok)
+	}
+}
+
+func TestPickImportFileUnavailableWithoutApp(t *testing.T) {
+	path, ok, err := (&Actions{}).PickImportFile()
+	if !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("err = %v, want ErrUnavailable", err)
+	}
+	if ok || path != "" {
+		t.Fatalf("path = %q, ok = %v, want empty/false", path, ok)
+	}
+}
+
+func TestSanitizeZipFilename(t *testing.T) {
+	cases := map[string]string{
+		"":                   "zhan-tie-dan-backup.zip",
+		"../../evil":         "evil.zip",
+		"backup":             "backup.zip",
+		"备份.ZIP":             "备份.ZIP",
+		"dir/sub/backup.zip": "backup.zip",
+	}
+	for input, want := range cases {
+		if got := sanitizeZipFilename(input); got != want {
+			t.Fatalf("sanitizeZipFilename(%q) = %q, want %q", input, got, want)
+		}
+	}
+}
