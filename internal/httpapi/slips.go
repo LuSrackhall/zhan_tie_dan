@@ -193,6 +193,7 @@ func (s *Server) handleCreateSlip(w http.ResponseWriter, r *http.Request) {
 		s.writeSlipError(w, err)
 		return
 	}
+	s.slipEvents.publish(slipEventCreated, created.ID)
 	w.Header().Set("Location", "/api/slips/"+created.ID)
 	writeJSON(w, http.StatusCreated, s.newSlipJSON(created))
 }
@@ -292,6 +293,7 @@ func (s *Server) handleVoidSlip(w http.ResponseWriter, r *http.Request) {
 		s.writeSlipError(w, err)
 		return
 	}
+	s.slipEvents.publish(slipEventVoided, sl.ID)
 	writeJSON(w, http.StatusOK, s.newSlipJSON(sl))
 }
 

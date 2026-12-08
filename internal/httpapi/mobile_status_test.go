@@ -35,6 +35,7 @@ func TestIsMobilePath(t *testing.T) {
 		{http.MethodGet, "/api/slips", false}, // 管理列表不属手机端路径
 		{http.MethodGet, "/api/slips/PS-20261204-0001", true},
 		{http.MethodGet, "/api/slips/PS-20261204-0001/pdf", true},
+		{http.MethodGet, "/api/slips/events", false}, // 桌面 SSE 事件流不属手机端路径
 		{http.MethodGet, "/api/slips/PS-20261204-0001/void", false},
 		{http.MethodPut, "/api/slips/PS-20261204-0001", false},
 		{http.MethodPost, "/api/slips/PS-20261204-0001/void", false},

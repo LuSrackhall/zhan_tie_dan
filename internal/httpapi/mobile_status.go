@@ -51,7 +51,8 @@ func isMobilePath(method, path string) bool {
 		return false
 	}
 	rest = strings.TrimSuffix(rest, "/pdf")
-	return rest != "" && !strings.Contains(rest, "/")
+	// /api/slips/events 是桌面端 SSE 事件流，不是手机端单据路径。
+	return rest != "" && rest != "events" && !strings.Contains(rest, "/")
 }
 
 // nonLoopbackRemoteIP 提取非回环来源的 IP 字符串；回环、进程内通道
