@@ -21,6 +21,7 @@ import (
 	"github.com/LuSrackhall/zhan_tie_dan/internal/slip"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/store"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/template"
+	"github.com/LuSrackhall/zhan_tie_dan/internal/version"
 )
 
 // sourceBackup 构造一个含单张粘贴单与 config.json 的备份 zip，返回路径。
@@ -93,6 +94,10 @@ func postJSON(target, body, remote string) *http.Request {
 }
 
 func TestDataInfo(t *testing.T) {
+	originalVersion := version.Version
+	version.Version = "v0.7.1-test"
+	t.Cleanup(func() { version.Version = originalVersion })
+
 	env := newTestEnv(t)
 	env.createSlip("有效粘贴单据", "张三", "desktop", loopbackAddr)
 	voided := env.createSlip("已作废粘贴单", "李四", "desktop", loopbackAddr)
@@ -132,6 +137,9 @@ func TestDataInfo(t *testing.T) {
 	}
 	if info.SchemaVersion != store.SchemaVersion() {
 		t.Fatalf("schema_version = %d, want %d", info.SchemaVersion, store.SchemaVersion())
+	}
+	if info.AppVersion != "v0.7.1-test" {
+		t.Fatalf("app_version = %q, want v0.7.1-test", info.AppVersion)
 	}
 	if info.DBBytes <= 0 || info.ConfigBytes <= 0 || info.FontsBytes != 10 {
 		t.Fatalf("sizes = db %d, config %d, fonts %d", info.DBBytes, info.ConfigBytes, info.FontsBytes)

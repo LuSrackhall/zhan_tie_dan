@@ -137,6 +137,7 @@ func New(opts Options) *Server {
 	mux.HandleFunc("GET /api/slips/{id}/pdf", s.handleSlipPDF)
 	mux.HandleFunc("GET /api/template/current", s.handleCurrentTemplate)
 	// 管理类接口，仅本机（桌面窗口）可访问。
+	mux.Handle("GET /api/app/info", s.adminOnly(http.HandlerFunc(s.handleAppInfo)))
 	mux.Handle("GET /api/slips", s.adminOnly(http.HandlerFunc(s.handleListSlips)))
 	// 粘贴单变更事件流（SSE），桌面列表据此实时刷新。
 	mux.Handle("GET /api/slips/events", s.adminOnly(http.HandlerFunc(s.handleSlipEvents)))

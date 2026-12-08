@@ -58,6 +58,7 @@ var (
 type Manifest struct {
 	Format           string    `json:"format"`
 	AppSchemaVersion int       `json:"app_schema_version"`
+	AppVersion       string    `json:"app_version"`
 	ExportedAt       time.Time `json:"exported_at"`
 	SlipCount        int       `json:"slip_count"`
 	Template         string    `json:"template"`

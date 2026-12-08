@@ -353,6 +353,10 @@ onBeforeUnmount(() => {
             <dd>v{{ info.schema_version }}</dd>
           </div>
           <div class="data-info-item">
+            <dt>程序版本</dt>
+            <dd>{{ info.app_version }}</dd>
+          </div>
+          <div class="data-info-item">
             <dt>上次自动备份</dt>
             <dd>{{ formatBackupTime(info.last_backup_at) }}</dd>
           </div>

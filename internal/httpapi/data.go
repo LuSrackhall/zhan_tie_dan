@@ -15,6 +15,7 @@ import (
 	"github.com/LuSrackhall/zhan_tie_dan/internal/config"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/datafs"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/store"
+	"github.com/LuSrackhall/zhan_tie_dan/internal/version"
 )
 
 // maxBackupUpload 是 save-backup 桌面桥接允许的备份大小上限。
@@ -31,6 +32,7 @@ type dataInfoJSON struct {
 	SlipCount     int    `json:"slip_count"`
 	VoidedCount   int    `json:"voided_count"`
 	SchemaVersion int    `json:"schema_version"`
+	AppVersion    string `json:"app_version"`
 	BackupDir     string `json:"backup_dir"`
 	LastBackupAt  string `json:"last_backup_at"`
 	PendingImport bool   `json:"pending_import"`
@@ -66,6 +68,7 @@ func (s *Server) handleDataInfo(w http.ResponseWriter, r *http.Request) {
 		SlipCount:     active,
 		VoidedCount:   voided,
 		SchemaVersion: store.SchemaVersion(),
+		AppVersion:    version.Display(),
 		BackupDir:     datafs.BackupDir(s.cfg.DataDir),
 		LastBackupAt:  lastBackup,
 		PendingImport: datafs.PendingImport(s.cfg.DataDir),

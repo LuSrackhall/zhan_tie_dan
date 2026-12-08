@@ -127,6 +127,11 @@ export function checkHealth(): Promise<{ status: string }> {
   return requestJSON("/healthz");
 }
 
+/** 读取程序版本（GET /api/app/info，管理类接口，仅本机可用）。 */
+export function getAppInfo(): Promise<{ version: string }> {
+  return requestJSON("/api/app/info");
+}
+
 /** 新建粘贴单（桌面来源）。模板省略时用服务端保存的当前模板。 */
 export function createSlip(input: {
   summary: string;
@@ -267,6 +272,8 @@ export interface DataInfo {
   /** 已作废粘贴单数。 */
   voided_count: number;
   schema_version: number;
+  /** 程序版本（构建时注入，开发构建为 dev）。 */
+  app_version: string;
   /** 自动备份目录（<dataDir>/backups）。 */
   backup_dir: string;
   /** 上次自动备份时间（RFC3339）；没有时为空串。 */
