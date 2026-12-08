@@ -4,13 +4,19 @@ import (
 	"net/http"
 )
 
-// DesktopActions 是桌面窗口提供的原生动作（打印、另存）。headless 或
-// 浏览器直接访问时可装配 nil 或 CanSave=false 的实现，相应端点为 503。
+// DesktopActions 是桌面窗口提供的原生动作（打印、另存、数据备份与对话框）。
+// headless 或浏览器直接访问时可装配 nil 或 CanSave=false 的实现，相应端点为 503。
 type DesktopActions interface {
 	// PrintPDF 把 PDF 交给系统默认 PDF 程序打开，返回落盘路径。
 	PrintPDF(filename string, data []byte) (path string, err error)
 	// SavePDF 弹出保存对话框并写入 PDF；saved=false 表示用户取消。
 	SavePDF(filename string, data []byte) (path string, saved bool, err error)
+	// SaveBackup 弹出保存对话框并写入数据备份 zip；saved=false 表示用户取消。
+	SaveBackup(filename string, data []byte) (saved bool, err error)
+	// PickDirectory 弹出目录选择对话框；ok=false 表示用户取消。
+	PickDirectory(title string) (path string, ok bool, err error)
+	// PickImportFile 弹出备份文件选择对话框（*.zip）；ok=false 表示用户取消。
+	PickImportFile() (path string, ok bool, err error)
 	// CanSave 报告保存对话框在当前环境是否可用（headless 为 false）。
 	CanSave() bool
 }

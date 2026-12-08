@@ -379,3 +379,127 @@ func TestTemplateConstantsMatchRegistry(t *testing.T) {
 		t.Fatalf("DefaultTemplate = %q，期望 %q", DefaultTemplate, TemplateSimpleHW)
 	}
 }
+
+// withExecutable 把 executablePath 指向临时目录下的伪可执行文件。
+func withExecutable(t *testing.T, exeDir string) {
+	t.Helper()
+	orig := executablePath
+	executablePath = func() (string, error) {
+		return filepath.Join(exeDir, "zhan-tie-dan"), nil
+	}
+	t.Cleanup(func() { executablePath = orig })
+}
+
+// TestDataDirPointerPriority 验证优先级：ZTD_DATA_DIR > 指针文件 > 平台默认。
+func TestDataDirPointerPriority(t *testing.T) {
+	exeDir := t.TempDir()
+	pointerDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(exeDir, PointerFileName), []byte(pointerDir+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	withExecutable(t, exeDir)
+
+	t.Setenv("ZTD_DATA_DIR", "")
+	got, err := DataDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != pointerDir {
+		t.Fatalf("DataDir = %q, want pointer dir %q", got, pointerDir)
+	}
+	if _, source, err := resolveDataDir(); err != nil || source != DataDirSourcePointer {
+		t.Fatalf("来源 = %q, err = %v, want %q", source, err, DataDirSourcePointer)
+	}
+
+	envDir := t.TempDir()
+	t.Setenv("ZTD_DATA_DIR", envDir)
+	got, err = DataDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != envDir {
+		t.Fatalf("DataDir = %q, want env dir %q", got, envDir)
+	}
+	if _, source, err := resolveDataDir(); err != nil || source != DataDirSourceEnv {
+		t.Fatalf("来源 = %q, err = %v, want %q", source, err, DataDirSourceEnv)
+	}
+}
+
+// TestDataDirPointerRelative 验证相对路径按可执行文件目录解析。
+func TestDataDirPointerRelative(t *testing.T) {
+	exeDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(exeDir, PointerFileName), []byte("relative-data\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	withExecutable(t, exeDir)
+	t.Setenv("ZTD_DATA_DIR", "")
+
+	got, err := DataDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(exeDir, "relative-data")
+	if got != want {
+		t.Fatalf("DataDir = %q, want %q", got, want)
+	}
+}
+
+// TestDataDirPointerMissingFallsBack 验证没有指针文件时回退平台默认。
+func TestDataDirPointerMissingFallsBack(t *testing.T) {
+	withExecutable(t, t.TempDir())
+	t.Setenv("ZTD_DATA_DIR", "")
+	got, err := DataDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, source, err := resolveDataDir(); err != nil || source != DataDirSourceDefault {
+		t.Fatalf("来源 = %q, err = %v, want %q", source, err, DataDirSourceDefault)
+	}
+	if runtime.GOOS == "windows" {
+		if !strings.HasSuffix(got, filepath.Join("ZhanTieDan")) {
+			t.Fatalf("DataDir = %q, want ...ZhanTieDan", got)
+		}
+		return
+	}
+	if got != "data" {
+		t.Fatalf("DataDir = %q, want data", got)
+	}
+}
+
+// TestWriteDataDirPointer 验证指针文件写入与绝对路径要求。
+func TestWriteDataDirPointer(t *testing.T) {
+	exeDir := t.TempDir()
+	target := t.TempDir()
+	if err := writeDataDirPointer(exeDir, target); err != nil {
+		t.Fatalf("writeDataDirPointer: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(exeDir, PointerFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(string(data)); got != target {
+		t.Fatalf("pointer = %q, want %q", got, target)
+	}
+	if err := writeDataDirPointer(exeDir, "relative/path"); err == nil {
+		t.Fatal("writeDataDirPointer should reject relative dir")
+	}
+}
+
+// TestValidateFile 验证导入包的 config.json 校验复用 Load 规则。
+func TestValidateFile(t *testing.T) {
+	dir := t.TempDir()
+	valid := filepath.Join(dir, "valid.json")
+	if err := os.WriteFile(valid, []byte(`{"print":{"template":"standard-a4-rb"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateFile(valid); err != nil {
+		t.Fatalf("ValidateFile(valid): %v", err)
+	}
+	invalid := filepath.Join(dir, "invalid.json")
+	if err := os.WriteFile(invalid, []byte(`{"print":{"template":"nope"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateFile(invalid); err == nil {
+		t.Fatal("ValidateFile should reject unknown template")
+	}
+}

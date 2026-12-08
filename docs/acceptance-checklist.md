@@ -1,13 +1,14 @@
-# 验收清单：Windows / macOS 真机（粘贴单 v0.6.0）
+# 验收清单：Windows / macOS 真机（粘贴单 v0.7.0）
 
 > 使用方式：发布/部署前在目标电脑上按清单逐项执行，把每项结果
 > （通过/失败 + 备注）记入「实测结果」列。失败项应回到对应实现或
 > [`docs/deployment-windows.md`](./deployment-windows.md) /
 > [`docs/deployment-macos.md`](./deployment-macos.md) 的排查章节处理后再验。
 >
-> 适用版本 v0.6.0（四模板变体 + 预印色可配置）：在 v0.5.0（模板绑定字段 +
-> 账簿纸感前端）基础上新增模板改名与四变体（2 版式 × 2 签名人组合）、简明版删
-> 合计行、标准版大写金额横向、签名姓名灰印线上、预印色 `print.color` 可配置；
+> 适用版本 v0.7.0（数据安全 + 桌面端布局密度重做）：在 v0.6.0（四模板变体 +
+> 预印色可配置）基础上新增数据安全（占用查看、导出/导入备份、更换数据目录，
+> 重启生效）与桌面端五页面布局密度重做；数据库 schema 仍为 v4，可从 v0.6.x
+> 直接覆盖升级（升级前建议先在「数据安全」页导出备份）。
 > G 为 macOS 真机项（v0.1.1 热修：多网卡扫码与分发加固，仍适用）。
 >
 > 模板术语：内置四个模板——`simple-a4-hw`「简明粘贴单（经办人+证明人）」（默认）、
@@ -88,7 +89,7 @@
 | D-6 | 手机下载 PDF | PDF 可打开，版式与桌面端同一模板一致 | |
 | D-7 | 手机导出 A4 图片（PNG） | 图片保存成功，内容完整清晰 | |
 | D-8 | 手机调用系统打印（有打印条件时） | 打印输出与预览一致；无打印条件时记录「不适用」 | |
-| D-9 | 回桌面端查看列表 | 手机提交的记录出现，来源显示「手机」 | |
+| D-9 | 回桌面端查看列表（保持列表页不切换、不操作） | 手机提交的记录在约 3 秒内自动出现在桌面列表（服务端 SSE 推送，无需切页或手动刷新），来源显示「手机」 | |
 | D-10 | 断开电脑网络（或切换网段）后刷新二维码 | 界面提示二维码不可用且原因明确；恢复网络后刷新二维码可正常扫码 | |
 | D-11 | 用手机访问管理类接口：`GET /api/slips`（列表）、`PUT /api/settings/template`（切换模板）与 `POST /api/slips/{id}/void`（作废） | 返回 403 `loopback_required`（管理面只允许本机访问） | |
 
@@ -147,7 +148,7 @@
 
 | 编号 | 步骤 | 预期结果 | 实测结果 |
 |---|---|---|---|
-| H-1 | 在 `frontend/` 下执行 `npm run smoke:headless`（脚本会自动 `npm run build`、`go build` 并启动隔离服务；依赖见下） | 全部检查 PASS，退出码 0：产物 `static{` 计数为 0；模板下拉恰有 4 个新模板（顺序固定：simple-a4-hw / simple-a4-rb / standard-a4-hw / standard-a4-rb），各变体的证明人字段与签字栏数正确；/app 预览渲染出 canvas；resize 两次与「返回列表再进入」均有画面；删除 Safari 15 缺失 API 全集合（page/worker realm）后 /app 与 /m 预览仍正常渲染 | |
+| H-1 | 在 `frontend/` 下执行 `npm run smoke:headless`（脚本会自动 `npm run build`、`go build` 并启动隔离服务；依赖见下） | 全部检查 PASS，退出码 0：产物 `static{` 计数为 0；模板下拉恰有 4 个新模板（顺序固定：simple-a4-hw / simple-a4-rb / standard-a4-hw / standard-a4-rb），各变体的证明人字段与签字栏数正确；/app 预览渲染出 canvas；resize 两次与「返回列表再进入」均有画面；删除 Safari 15 缺失 API 全集合（page/worker realm）后 /app 与 /m 预览仍正常渲染；`GET /api/data/info` 返回绝对数据目录、数据库大小与合计占用大于 0、单据数 ≥ 1、schema 版本 ≥ 4、备份目录非空且无待应用导入 | |
 | H-2 | 用对照模式验证模拟有效：在任意现代 pdf.js 构建（如修复前 7d723ce）上执行 `SMOKE_EXPECT_OLD_API_FAILURE=1 node scripts/smoke-headless.mjs`（对照模式不自动构建前端，需该树 `dist` 已构建） | 输出 PASS：模拟下预览必然失败（canvas 不出现，页面报 `TypeError: Promise.try is not a function` 或同类；且「worker realm 注入生效」断言通过） | |
 
 脚本依赖（开发机，不随发布包分发）：
@@ -203,6 +204,25 @@ python3 -I scripts/package-acceptance.py --tag v0.0.0 \
   --evidence-dir <三端工件目录> --out-dir /tmp/acceptance
 ```
 
+## K. 数据安全（v0.7.0 新增）
+
+> 目标：确认「数据安全」页的占用查看与备份/导入/更换数据目录行为与实现计划
+> 一致。导入与更换数据目录均**重启应用后生效**；备份包是**明文 zip**（含全部
+> 单据与设置），演练请使用演示数据并妥善保管备份文件。
+
+| 编号 | 步骤 | 预期结果 | 实测结果 |
+|---|---|---|---|
+| K-1 | 打开「数据安全」页（导航在「手机填单」之后） | 概况卡显示数据目录路径（可复制）与目录来源（环境变量/指针文件/平台默认）、数据库/配置/字体大小与合计占用、有效/已作废单据数、schema 版本与上次自动备份时间；路径与「更换数据目录」处的当前目录一致 | |
+| K-2 | 对照列表筛选核对单据数 | 概况卡「X 有效 · Y 已作废」与列表的状态筛选结果一致 | |
+| K-3 | 点「导出备份」并保存 | 得到 `zhan-tie-dan-backup-YYYYMMDD-HHmmss.zip`；解压后含 `manifest.json`、`zhan-tie-dan.db`、`config.json` 与 `fonts/`（自定义字体，如有）；`manifest.json` 的 `format` 为 `zhan-tie-dan-backup-v1`、`app_schema_version` 与页面 schema 版本一致、`font_count` 与 `fonts/` 内文件数一致；数据库文件可用 SQLite 打开；界面明确提示备份为明文 | |
+| K-4 | 用损坏/非 zip 文件调 `POST /api/data/import`（或选择该文件导入） | 返回 400 `invalid_backup`，页面显示中文错误；当前数据不变 | |
+| K-5 | 导入一份本应用导出的备份 | 校验通过后提示「已校验并暂存，重启应用后生效」；重启前页面顶部有 pending_import 提示；重启后当前数据被替换，`backups/pre-import-<时间>.zip` 生成；自动备份最多保留 5 个 | |
+| K-6 | 更换数据目录：选择空文件夹并确认 | 提示重启后生效；重启后应用在目标目录新建空库与默认配置；原数据目录不受影响 | |
+| K-7 | 更换数据目录：选择已有 `zhan-tie-dan.db` 的文件夹并确认 | 提示重启后生效；重启后接管该目录数据（列表与文件内数据一致）；若目标库 schema 版本高于当前程序、数据库损坏、`config.json` 非法或目录不可写则拒绝并提示原因 | |
+| K-8 | 多套数据演练：分别在两个数据目录各建一张单，来回切换 | 两套数据互不混杂；在 A 目录导出的备份可导入 B 目录（重启后生效），单据不冲突 | |
+| K-9 | 设置 `ZTD_DATA_DIR` 环境变量后启动（或核对可执行文件同目录的 `zhan-tie-dan.data-dir` 指针） | 优先级 `ZTD_DATA_DIR` > 指针文件 > 平台默认符合 README「数据安全」章节说明；指针为相对路径时按可执行文件目录解析 | |
+| K-10 | 在 `ZTD_DATA_DIR` 生效时调用 `POST /api/data/change-dir` | 返回 400 `env_override`，提示「当前由环境变量 ZTD_DATA_DIR 指定数据目录，更换不会生效」；指针文件不被写入；数据安全页目录来源显示为环境变量 | |
+
 ## 结果汇总
 
 | 分区 | 通过 | 失败 | 备注 |
@@ -217,6 +237,7 @@ python3 -I scripts/package-acceptance.py --tag v0.0.0 \
 | H 发布前自动冒烟 | | | |
 | I 发版后核验 | | | |
 | J 三端验收报告与教程包 | | | |
+| K 数据安全 | | | |
 
 验收结论：☐ 通过　☐ 有条件通过（附问题清单）　☐ 不通过
 

@@ -551,6 +551,21 @@ func TestCreateSlipRequiresJSONContentType(t *testing.T) {
 	wantError(t, env.do(req), http.StatusUnsupportedMediaType, "json_required")
 }
 
+// TestCreateSlipRejectsMissingContentType 覆盖 O-1：浏览器跨站 no-cors
+// fetch 可用无类型 Blob 发出不带 Content-Type 的简单 POST，必须 415 且不落库。
+func TestCreateSlipRejectsMissingContentType(t *testing.T) {
+	env := newTestEnv(t)
+	req := newRequest(http.MethodPost, "/api/slips",
+		`{"summary":"购买办公用品","handler":"张三","source":"desktop"}`, loopbackAddr)
+	req.Header.Set("Sec-Fetch-Site", "cross-site")
+	req.Header.Set("Origin", "https://evil.example")
+	wantError(t, env.do(req), http.StatusUnsupportedMediaType, "json_required")
+
+	if got := listSlips(t, env, "", loopbackAddr); len(got) != 0 {
+		t.Fatalf("跨站简单请求不应建单，实际 %d 张", len(got))
+	}
+}
+
 // TestCreateSlipValidationErrorCodes 覆盖建单校验的细化错误码与可直接
 // 展示的中文 detail：summary_too_short / attachments_required /
 // field_required / invalid_request。

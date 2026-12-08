@@ -24,11 +24,14 @@ const (
 	standardReasonH = 16.0 // 事由行（摘要两行）
 	standardAmountH = 20.0 // 金额行
 	standardUnitPt  = 12.0 // 单位小格里的预印单位字（与正文字号相当）
-	standardDigitPt = 16.0 // 单位小格里的黑色大写数字（明显大于正文）
+	standardDigitPt = 12.0 // 单位小格里的黑色大写数字（与单位同大）
 
 	// standardDigitGap 是数字右缘到单位字左缘的间距。单位字左缘固定在
-	// 格中心 + (16pt 全角数字槽宽 + 间距)/2，不随格内有无数字变化。
+	// 格中心 + (12pt 全角数字槽宽 + 间距)/2，不随格内有无数字变化。
 	standardDigitGap = 1.0
+
+	// standardCircledCrossStroke 是「⊗」的线宽（mm），圆直径取 0.75 字高。
+	standardCircledCrossStroke = 0.25
 
 	standardTitlePt       = 20.0
 	standardTitleLS       = 3.0
@@ -161,7 +164,11 @@ func (g *Generator) standardReason(ctx *canvas.Context, lay standardLayout, labe
 
 // standardAmount 画金额行：标签格、11 个单位小格（预印单位字在格内固定锚点、
 // 黑色大写数字右对齐紧邻其左、同一基线垂直居中）、右侧合计金额（预印「￥」「元」
-// 夹黑色小写）。单位字位置固定，空数字只印单位。
+// 夹黑色小写）。单位字位置固定。
+//
+// 大写格按财务规范填写（多所高校财务处报销规范一致）：最高有效位之前的不涉及
+// 高位画带圈叉「⊗」，涉及范围内为 0 的位写「零」，范围内不留空；金额为 nil 的
+// 旧数据全部格位留空，只印单位。
 func (g *Generator) standardAmount(ctx *canvas.Context, lay standardLayout, labels map[string]string, slip Slip) {
 	label := g.pre(labelPt, canvas.FontRegular)
 	unit := g.pre(standardUnitPt, canvas.FontRegular)
@@ -173,21 +180,49 @@ func (g *Generator) standardAmount(ctx *canvas.Context, lay standardLayout, labe
 	if slip.AmountCents != nil {
 		chars = rmb.Cells(*slip.AmountCents)
 	}
+	// firstIdx 是第一个非空字符的下标（「零」也算非空）：它之前的高位格打 ⊗。
+	firstIdx := len(chars)
+	for i, ch := range chars {
+		if ch != "" {
+			firstIdx = i
+			break
+		}
+	}
 	ascentMax := math.Max(ascent(num.FontFace), ascent(unit.FontFace))
 	descentMax := math.Max(descent(num.FontFace), descent(unit.FontFace))
 	digitSlotW := textWidth(num.FontFace, "壹", 0)
+	crossRadius := standardDigitPt * mmPerPt * 0.75 / 2
 	for i, cell := range lay.Cells {
 		baseline := cell.CenterY() - (ascentMax-descentMax)/2
 		unitX := cell.CenterX() + (digitSlotW+standardDigitGap)/2
 		drawPreText(ctx, unit, rmb.CellUnits[i], unitX, baseline, 0, canvas.Left)
-		if chars[i] != "" {
+		if slip.AmountCents == nil {
+			continue // 旧数据：数字格全部留空，只印单位
+		}
+		slotCenter := unitX - standardDigitGap - digitSlotW/2
+		switch {
+		case i < firstIdx:
+			drawCircledCross(ctx, slotCenter, cell.CenterY(), crossRadius)
+		case chars[i] != "":
 			drawTypedText(ctx, num, chars[i], unitX-standardDigitGap, baseline, 0, canvas.Right)
+		default:
+			// 涉及范围内该写零的位补「零」，不能留空。
+			drawTypedText(ctx, num, "零", unitX-standardDigitGap, baseline, 0, canvas.Right)
 		}
 	}
 
 	baselines := stackBaselines(lay.Total, label.FontFace, label.FontFace)
 	g.drawCellLabel(ctx, labels[template.FieldAmount], lay.Total, baselines[0], 0.6)
 	g.drawAmountLine(ctx, lay.Total.CenterX(), baselines[1], slip.AmountCents)
+}
+
+// drawCircledCross 在中心 (cx, cy) 画一个动态黑色的「⊗」：圆 + 两条对角线。
+// 线宽 0.25mm，圆直径约为 0.75 字高；不依赖字体里的字符，避免字体缺字。
+func drawCircledCross(ctx *canvas.Context, cx, cy, radius float64) {
+	strokePath(ctx, InkTyped, standardCircledCrossStroke, cx, cy, canvas.Circle(radius))
+	d := radius / math.Sqrt2
+	strokeLine(ctx, InkTyped, standardCircledCrossStroke, cx-d, cy-d, cx+d, cy+d)
+	strokeLine(ctx, InkTyped, standardCircledCrossStroke, cx-d, cy+d, cx+d, cy-d)
 }
 
 // drawAmountLine 以 centerX 为中心画「￥ 小写 元」：￥ 与元是预印色，数字是动态黑；

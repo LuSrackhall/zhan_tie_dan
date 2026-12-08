@@ -26,6 +26,10 @@
  *  8. 姓名长度口径：经办人「19 字 + 1 个内部空格 + 1 字」在手机端被本地拦截并
  *     提示「最多 20 个字」、不发 POST，「20 字无空格」可建单；桌面端同一输入
  *     同样拦截；服务端对 21 个码点返回 400 field_too_long。
+ *  9. 数据安全：GET /api/data/info 基本断言——数据目录为绝对路径、数据库大小与
+ *     合计占用大于 0、单据数 ≥ 1、schema 版本 ≥ 4、备份目录非空、无待应用导入。
+ * 10. SSE 事件流：GET /api/slips/events 返回 text/event-stream 并先收到连接
+ *     注释；随后建单推送 slips-changed 事件（含新单 id 与 action=created）。
  *
  * 播种的粘贴单与手机表单都按「当前模板」（默认 simple-a4-hw）填齐必填项：金额、
  * 附件数与模板专有字段「证明人」缺一不可，摘要至少 6 个有效字。
@@ -439,6 +443,113 @@ async function checkNameLength(browser, baseUrl) {
 }
 
 /**
+ * 数据安全：GET /api/data/info 基本断言——数据目录为绝对路径、来源为
+ * env/pointer/default、数据库大小与合计占用大于 0、单据数 ≥ 1、schema
+ * 版本 ≥ 4、备份目录非空、无待应用导入。
+ */
+/**
+ * SSE 事件流最小检查：GET /api/slips/events 必须是 text/event-stream，
+ * 连接后先收到 ": connected" 注释；随后建一张手机单，流里应推送
+ * event: slips-changed 且 data 含该单 id 与 action=created。
+ */
+async function checkSlipEvents(baseUrl) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10000);
+  try {
+    const res = await fetch(`${baseUrl}/api/slips/events`, { signal: controller.signal });
+    if (res.status !== 200) {
+      throw new Error(`SSE 端点状态码应为 200，实际 ${res.status}`);
+    }
+    const contentType = res.headers.get("content-type") ?? "";
+    if (!contentType.startsWith("text/event-stream")) {
+      throw new Error(`SSE 端点 Content-Type 应为 text/event-stream，实际 ${contentType || "空"}`);
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    const readUntil = async (marker) => {
+      let buffer = "";
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) {
+          throw new Error(`SSE 流在出现 ${marker} 之前结束`);
+        }
+        buffer += decoder.decode(value, { stream: true });
+        if (buffer.includes(marker)) {
+          return buffer;
+        }
+      }
+    };
+
+    await readUntil(": connected");
+    const slipResp = await fetch(`${baseUrl}/api/slips`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        summary: `SSE 冒烟-${Date.now()}`,
+        handler: "冒烟",
+        source: "mobile",
+        amount_cents: 8800,
+        attachments: 1,
+        extra: { witness: "冒烟证明人" },
+      }),
+    });
+    if (slipResp.status !== 201) {
+      throw new Error(`SSE 检查建单失败：HTTP ${slipResp.status} ${await slipResp.text()}`);
+    }
+    const created = await slipResp.json();
+    const eventText = await readUntil(`"id":"${created.id}"`);
+    if (!eventText.includes("event: slips-changed")) {
+      throw new Error(`SSE 建单后未收到 slips-changed 事件：${eventText}`);
+    }
+    if (!eventText.includes('"action":"created"')) {
+      throw new Error(`SSE 建单事件 action 应为 created：${eventText}`);
+    }
+    await reader.cancel().catch(() => undefined);
+    record("SSE 事件流 headers/连接/建单推送", true, `content-type=${contentType}；事件含 ${created.id} action=created`);
+  } finally {
+    clearTimeout(timer);
+    controller.abort();
+  }
+}
+
+async function checkDataInfo(baseUrl) {
+  const resp = await fetch(`${baseUrl}/api/data/info`);
+  if (!resp.ok) {
+    throw new Error(`GET /api/data/info 失败：HTTP ${resp.status} ${await resp.text()}`);
+  }
+  const info = await resp.json();
+  if (typeof info.data_dir !== "string" || !path.isAbsolute(info.data_dir)) {
+    throw new Error(`GET /api/data/info 的 data_dir 应为绝对路径，实际 ${JSON.stringify(info.data_dir)}`);
+  }
+  if (!["env", "pointer", "default"].includes(info.data_dir_source)) {
+    throw new Error(`GET /api/data/info 的 data_dir_source 应为 env/pointer/default，实际 ${JSON.stringify(info.data_dir_source)}`);
+  }
+  if (!Number.isInteger(info.db_bytes) || info.db_bytes <= 0) {
+    throw new Error(`GET /api/data/info 的 db_bytes 应大于 0，实际 ${info.db_bytes}`);
+  }
+  if (!Number.isInteger(info.total_bytes) || info.total_bytes < info.db_bytes) {
+    throw new Error(`GET /api/data/info 的 total_bytes 应不小于 db_bytes，实际 ${info.total_bytes} vs ${info.db_bytes}`);
+  }
+  if (!Number.isInteger(info.slip_count) || info.slip_count < 1) {
+    throw new Error(`GET /api/data/info 的 slip_count 应至少为 1（已播种），实际 ${info.slip_count}`);
+  }
+  if (!Number.isInteger(info.schema_version) || info.schema_version < 4) {
+    throw new Error(`GET /api/data/info 的 schema_version 应至少为 4，实际 ${info.schema_version}`);
+  }
+  if (typeof info.backup_dir !== "string" || info.backup_dir === "") {
+    throw new Error(`GET /api/data/info 的 backup_dir 不应为空：${JSON.stringify(info.backup_dir)}`);
+  }
+  if (info.pending_import !== false) {
+    throw new Error(`GET /api/data/info 的 pending_import 应为 false，实际 ${info.pending_import}`);
+  }
+  record(
+    "GET /api/data/info 基本断言",
+    true,
+    `data_dir=${info.data_dir}（来源 ${info.data_dir_source}）；db_bytes=${info.db_bytes}；total_bytes=${info.total_bytes}；slip_count=${info.slip_count}；schema=v${info.schema_version}`,
+  );
+}
+
+/**
  * 对照模式：旧 API 删除模拟下预览「必须失败」（验证模拟本身有效）。
  * 若 canvas 在删除全集合后仍渲染成功，说明模拟没有生效或构建已自带降级。
  */
@@ -537,6 +648,12 @@ async function main() {
       finish(failed);
       return;
     }
+
+    // 数据安全：GET /api/data/info 基本断言（播种后单据数至少为 1）。
+    await checkDataInfo(baseUrl);
+
+    // SSE：桌面列表实时刷新依赖的变更事件流最小检查。
+    await checkSlipEvents(baseUrl);
 
     // 2：模板注册表与 4 个变体（证明人字段与签字栏差异）。
     await checkTemplateVariants(browser, baseUrl);

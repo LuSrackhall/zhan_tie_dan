@@ -63,18 +63,19 @@ type testEnv struct {
 // mutate 可在 New 之前调整 Options（如替换 LANIP）。
 func newTestEnv(t *testing.T, mutate ...func(*Options)) *testEnv {
 	t.Helper()
-	st, err := store.OpenFile(filepath.Join(t.TempDir(), "test.db"))
+	dir := t.TempDir()
+	st, err := store.OpenFile(filepath.Join(dir, store.DBFileName))
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
 
-	dir := t.TempDir()
 	cfg := config.Config{
-		HTTP:     config.HTTP{Port: 6680},
-		Print:    config.Print{Template: config.TemplateSimpleHW},
-		DataDir:  dir,
-		FilePath: filepath.Join(dir, config.FileName),
+		HTTP:          config.HTTP{Port: 6680},
+		Print:         config.Print{Template: config.TemplateSimpleHW},
+		DataDir:       dir,
+		DataDirSource: config.DataDirSourceDefault,
+		FilePath:      filepath.Join(dir, config.FileName),
 	}
 	pdf := &stubPDF{body: []byte("%PDF-1.7 stub")}
 	opts := Options{

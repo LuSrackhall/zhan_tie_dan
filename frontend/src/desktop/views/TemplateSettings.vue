@@ -179,7 +179,6 @@ async function save(id: string, labels: Record<string, string>): Promise<void> {
           :key="selected.id"
           :template="selected"
           :busy="busy"
-          :color="color"
           @save="save(selected.id, $event)"
         />
       </section>

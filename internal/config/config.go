@@ -24,8 +24,20 @@ const (
 	DefaultHTTPPort = 6680
 	// FileName 是数据目录下的配置文件名。
 	FileName = "config.json"
+	// PointerFileName 是可执行文件同目录下的数据目录指针文件名。
+	PointerFileName = "zhan-tie-dan.data-dir"
 	// DefaultPrintColor 是预印墨色的默认值（现绿）。
 	DefaultPrintColor = "#3F7F6E"
+)
+
+// 数据目录来源标识（GET /api/data/info 的 data_dir_source）。
+const (
+	// DataDirSourceEnv 表示由 ZTD_DATA_DIR 环境变量指定。
+	DataDirSourceEnv = "env"
+	// DataDirSourcePointer 表示由可执行文件同目录的指针文件指定。
+	DataDirSourcePointer = "pointer"
+	// DataDirSourceDefault 表示使用平台默认目录。
+	DataDirSourceDefault = "default"
 )
 
 // 模板标识（config.json 的 print.template 字段，取值来自 internal/template
@@ -106,6 +118,8 @@ type Config struct {
 	HTTP    HTTP
 	Print   Print
 	DataDir string
+	// DataDirSource 是数据目录来源：env、pointer 或 default。
+	DataDirSource string
 	// FilePath 是本次解析使用的配置文件路径（便于日志与排查）。
 	FilePath string
 }
@@ -162,7 +176,7 @@ const defaultFile = `{
 // scan1601-a4）与旧标签键会被映射为新模板 ID（文件本身在下次写回设置时才
 // 改写）；未知的 print.style 仍然报错。
 func Load() (Config, error) {
-	dir, err := defaultDataDir()
+	dir, source, err := resolveDataDir()
 	if err != nil {
 		return Config{}, err
 	}
@@ -175,45 +189,20 @@ func Load() (Config, error) {
 	data, err := os.ReadFile(path)
 	switch {
 	case err == nil:
-		var fc fileConfig
-		if err := json.Unmarshal(data, &fc); err != nil {
-			return Config{}, fmt.Errorf("解析配置文件 %s：%w", path, err)
+		values, err := parseFile(data, path)
+		if err != nil {
+			return Config{}, err
 		}
-		if fc.HTTP.Port != nil {
-			if p := *fc.HTTP.Port; p <= 0 || p > 65535 {
-				return Config{}, fmt.Errorf("配置文件 %s 中 http.port 不是有效端口：%d", path, p)
-			}
-			port = *fc.HTTP.Port
+		if values.port != nil {
+			port = *values.port
 		}
-		switch {
-		case fc.Print.Template != nil:
-			if id := migrateTemplateID(*fc.Print.Template); !template.Valid(id) {
-				return Config{}, fmt.Errorf(
-					"配置文件 %s 中 print.template 不是有效模板：%q（可选 %s）",
-					path, *fc.Print.Template, templateChoices)
-			} else {
-				current = id
-			}
-		case fc.Print.Style != nil:
-			// 平滑迁移：旧版只写了 print.style。
-			migrated, err := templateFromLegacyStyle(*fc.Print.Style)
-			if err != nil {
-				return Config{}, fmt.Errorf("配置文件 %s 中 print.style %w", path, err)
-			}
-			current = migrated
+		if values.template != "" {
+			current = values.template
 		}
-		if fc.Print.Color != nil {
-			c, err := ParseColor(*fc.Print.Color)
-			if err != nil {
-				return Config{}, fmt.Errorf("配置文件 %s 中 print.color %w", path, err)
-			}
-			color = c
+		if values.color != "" {
+			color = values.color
 		}
-		var labelErr error
-		labels, labelErr = normalizeLabels(migrateLabelKeys(fc.Print.Labels))
-		if labelErr != nil {
-			return Config{}, fmt.Errorf("配置文件 %s 中 print.labels %w", path, labelErr)
-		}
+		labels = values.labels
 	case errors.Is(err, os.ErrNotExist):
 		if err := writeDefaultFile(dir, path); err != nil {
 			return Config{}, err
@@ -231,11 +220,77 @@ func Load() (Config, error) {
 	}
 
 	return Config{
-		HTTP:     HTTP{Port: port},
-		Print:    Print{Template: current, Color: color, Labels: labels},
-		DataDir:  dir,
-		FilePath: path,
+		HTTP:          HTTP{Port: port},
+		Print:         Print{Template: current, Color: color, Labels: labels},
+		DataDir:       dir,
+		DataDirSource: source,
+		FilePath:      path,
 	}, nil
+}
+
+// fileValues 是 config.json 解析后的覆盖值；零值表示该字段未配置。
+type fileValues struct {
+	port     *int
+	template string
+	color    string
+	labels   map[string]map[string]string
+}
+
+// parseFile 解析 config.json 内容并按 Load 的规则校验与迁移。
+// path 只用于错误信息。
+func parseFile(data []byte, path string) (fileValues, error) {
+	var fc fileConfig
+	if err := json.Unmarshal(data, &fc); err != nil {
+		return fileValues{}, fmt.Errorf("解析配置文件 %s：%w", path, err)
+	}
+	var out fileValues
+	if fc.HTTP.Port != nil {
+		if p := *fc.HTTP.Port; p <= 0 || p > 65535 {
+			return fileValues{}, fmt.Errorf("配置文件 %s 中 http.port 不是有效端口：%d", path, p)
+		}
+		out.port = fc.HTTP.Port
+	}
+	switch {
+	case fc.Print.Template != nil:
+		if id := migrateTemplateID(*fc.Print.Template); !template.Valid(id) {
+			return fileValues{}, fmt.Errorf(
+				"配置文件 %s 中 print.template 不是有效模板：%q（可选 %s）",
+				path, *fc.Print.Template, templateChoices)
+		} else {
+			out.template = id
+		}
+	case fc.Print.Style != nil:
+		// 平滑迁移：旧版只写了 print.style。
+		migrated, err := templateFromLegacyStyle(*fc.Print.Style)
+		if err != nil {
+			return fileValues{}, fmt.Errorf("配置文件 %s 中 print.style %w", path, err)
+		}
+		out.template = migrated
+	}
+	if fc.Print.Color != nil {
+		c, err := ParseColor(*fc.Print.Color)
+		if err != nil {
+			return fileValues{}, fmt.Errorf("配置文件 %s 中 print.color %w", path, err)
+		}
+		out.color = c
+	}
+	labels, labelErr := normalizeLabels(migrateLabelKeys(fc.Print.Labels))
+	if labelErr != nil {
+		return fileValues{}, fmt.Errorf("配置文件 %s 中 print.labels %w", path, labelErr)
+	}
+	out.labels = labels
+	return out, nil
+}
+
+// ValidateFile 按 Load 的同一套规则校验指定 config.json（迁移链生效），
+// 不读取环境变量、不写任何文件。供导入备份前校验包内配置。
+func ValidateFile(path string) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("读取配置文件 %s：%w", path, err)
+	}
+	_, err = parseFile(data, path)
+	return err
 }
 
 // migrateTemplateID 把旧模板 ID 映射为新 ID；新 ID 原样返回。
@@ -327,18 +382,111 @@ func writeDefaultFile(dir, path string) error {
 	return nil
 }
 
-// defaultDataDir 按平台给出数据目录：Windows 用 %LOCALAPPDATA%\ZhanTieDan，
-// 其余平台（开发模式）落到工作目录下的 ./data。ZTD_DATA_DIR 优先。
-func defaultDataDir() (string, error) {
+// executablePath 允许测试替换 os.Executable。
+var executablePath = os.Executable
+
+// DataDir 解析当前数据目录（优先级：ZTD_DATA_DIR > 可执行文件同目录的
+// 指针文件 > 平台默认），不读取 config.json。
+func DataDir() (string, error) {
+	dir, _, err := resolveDataDir()
+	return dir, err
+}
+
+// DataDirFromEnv 报告数据目录是否由 ZTD_DATA_DIR 环境变量指定（优先级最高）。
+func DataDirFromEnv() bool {
+	return os.Getenv("ZTD_DATA_DIR") != ""
+}
+
+// resolveDataDir 按优先级给出数据目录及其来源：ZTD_DATA_DIR > 可执行文件
+// 同目录的指针文件 > Windows %LOCALAPPDATA%\ZhanTieDan / 其余平台
+// （开发模式）./data。
+func resolveDataDir() (string, string, error) {
 	if v := os.Getenv("ZTD_DATA_DIR"); v != "" {
-		return v, nil
+		return v, DataDirSourceEnv, nil
+	}
+	if dir, ok := pointerDataDir(); ok {
+		return dir, DataDirSourcePointer, nil
 	}
 	if runtime.GOOS == "windows" {
 		base := os.Getenv("LOCALAPPDATA")
 		if base == "" {
-			return "", errors.New("Windows 下未找到 LOCALAPPDATA，无法确定数据目录")
+			return "", "", errors.New("Windows 下未找到 LOCALAPPDATA，无法确定数据目录")
 		}
-		return filepath.Join(base, "ZhanTieDan"), nil
+		return filepath.Join(base, "ZhanTieDan"), DataDirSourceDefault, nil
 	}
-	return "data", nil
+	return "data", DataDirSourceDefault, nil
+}
+
+// pointerDataDir 读取可执行文件同目录的数据目录指针文件。
+func pointerDataDir() (string, bool) {
+	exe, err := executablePath()
+	if err != nil {
+		return "", false
+	}
+	return dataDirFromPointerFile(filepath.Join(filepath.Dir(exe), PointerFileName))
+}
+
+// dataDirFromPointerFile 解析指针文件内容：纯文本一行绝对路径；相对路径
+// 按指针文件所在目录（即可执行文件目录）解析。文件不存在、不可读或为空
+// 时返回 ok=false，调用方回退平台默认。
+func dataDirFromPointerFile(path string) (string, bool) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", false
+	}
+	target := strings.TrimSpace(string(data))
+	if i := strings.IndexAny(target, "\r\n"); i >= 0 {
+		target = strings.TrimSpace(target[:i])
+	}
+	if target == "" {
+		return "", false
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(filepath.Dir(path), target)
+	}
+	return target, true
+}
+
+// WriteDataDirPointer 把目标数据目录写成可执行文件同目录的指针文件，
+// 下次启动生效。dir 必须是绝对路径。
+func WriteDataDirPointer(dir string) error {
+	exe, err := executablePath()
+	if err != nil {
+		return fmt.Errorf("定位可执行文件失败：%w", err)
+	}
+	return writeDataDirPointer(filepath.Dir(exe), dir)
+}
+
+// writeDataDirPointer 在 exeDir 下原子写入指针文件。
+func writeDataDirPointer(exeDir, dir string) error {
+	if !filepath.IsAbs(dir) {
+		return fmt.Errorf("数据目录必须是绝对路径：%q", dir)
+	}
+	path := filepath.Join(exeDir, PointerFileName)
+	tmp, err := os.CreateTemp(exeDir, ".zhan-tie-dan.data-dir-*")
+	if err != nil {
+		return fmt.Errorf("创建数据目录指针临时文件失败：%w", err)
+	}
+	tmpPath := tmp.Name()
+	cleanup := func() {
+		tmp.Close()
+		os.Remove(tmpPath)
+	}
+	if _, err := tmp.WriteString(dir + "\n"); err != nil {
+		cleanup()
+		return fmt.Errorf("写入数据目录指针失败：%w", err)
+	}
+	if err := tmp.Chmod(0o600); err != nil {
+		cleanup()
+		return fmt.Errorf("设置数据目录指针权限失败：%w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		os.Remove(tmpPath)
+		return fmt.Errorf("关闭数据目录指针失败：%w", err)
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		os.Remove(tmpPath)
+		return fmt.Errorf("替换数据目录指针 %s 失败：%w", path, err)
+	}
+	return nil
 }

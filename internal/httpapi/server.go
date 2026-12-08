@@ -45,6 +45,8 @@ type Options struct {
 	Settings *config.Settings
 	// Desktop 提供打印/另存的原生动作；nil 时相应端点返回 503。
 	Desktop DesktopActions
+	// DataDirPointer 写入更换后的数据目录指针；nil 时使用 config.WriteDataDirPointer。
+	DataDirPointer func(string) error
 	// LANIP 为空时使用 netinfo.LANIPv4。
 	LANIP LANIPFunc
 	// LANIPs 为空时使用 netinfo.LANIPv4s；用于向桌面页展示多网卡候选地址。
@@ -52,6 +54,9 @@ type Options struct {
 	// Assets 是前端构建产物根 FS（dist 结构）；nil 时使用嵌入式 webassets.Dist。
 	// 测试注入内存 FS，静态路由用例因此不依赖前端是否已构建。
 	Assets fs.FS
+	// SSEHeartbeat 是粘贴单事件流的心跳间隔；<=0 时使用默认 25s。
+	// 测试可缩短以快速断言心跳行为。
+	SSEHeartbeat time.Duration
 }
 
 // Server 包装 http.Server 与监听生命周期。
@@ -62,9 +67,13 @@ type Server struct {
 	pdf      PDFRenderer
 	settings *config.Settings
 	desktop  DesktopActions
-	lanIP    LANIPFunc
-	lanIPs   LANIPsFunc
-	http     *http.Server
+	// writeDataDirPointer 写入数据目录指针（测试可替换）。
+	writeDataDirPointer func(string) error
+	lanIP               LANIPFunc
+	lanIPs              LANIPsFunc
+	http                *http.Server
+	// slipEvents 是粘贴单变更事件的进程内广播中心，供桌面列表 SSE 订阅。
+	slipEvents *slipEventHub
 	// mobileAccess 是最近一次非回环来源访问手机端路径的快照，
 	// 供 GET /api/mobile-status 展示（内存值，无需持久化）。
 	mobileAccess atomic.Pointer[mobileAccessRecord]
@@ -94,7 +103,22 @@ func New(opts Options) *Server {
 	if assets == nil {
 		assets = webassets.Dist
 	}
-	s := &Server{logger: logger, cfg: opts.Config, store: opts.Store, pdf: opts.PDF, settings: settings, desktop: opts.Desktop, lanIP: lanIP, lanIPs: lanIPs}
+	writePointer := opts.DataDirPointer
+	if writePointer == nil {
+		writePointer = config.WriteDataDirPointer
+	}
+	s := &Server{
+		logger:              logger,
+		cfg:                 opts.Config,
+		store:               opts.Store,
+		pdf:                 opts.PDF,
+		settings:            settings,
+		desktop:             opts.Desktop,
+		writeDataDirPointer: writePointer,
+		lanIP:               lanIP,
+		lanIPs:              lanIPs,
+		slipEvents:          newSlipEventHub(opts.SSEHeartbeat),
+	}
 
 	mux := http.NewServeMux()
 	mux.Handle("GET /app/", newStaticHandler("/app/", assets, "dist/desktop"))
@@ -114,6 +138,8 @@ func New(opts Options) *Server {
 	mux.HandleFunc("GET /api/template/current", s.handleCurrentTemplate)
 	// 管理类接口，仅本机（桌面窗口）可访问。
 	mux.Handle("GET /api/slips", s.adminOnly(http.HandlerFunc(s.handleListSlips)))
+	// 粘贴单变更事件流（SSE），桌面列表据此实时刷新。
+	mux.Handle("GET /api/slips/events", s.adminOnly(http.HandlerFunc(s.handleSlipEvents)))
 	mux.Handle("POST /api/slips/{id}/void", s.adminOnly(http.HandlerFunc(s.handleVoidSlip)))
 	mux.Handle("POST /api/slips/{id}/print", s.adminOnly(http.HandlerFunc(s.handlePrintSlip)))
 	mux.Handle("POST /api/slips/{id}/save", s.adminOnly(http.HandlerFunc(s.handleSaveSlip)))
@@ -123,6 +149,15 @@ func New(opts Options) *Server {
 	mux.Handle("PUT /api/settings/print-color", s.adminOnly(http.HandlerFunc(s.handleSetPrintColor)))
 	mux.Handle("GET /api/qrcode.png", s.adminOnly(http.HandlerFunc(s.handleQRCode)))
 	mux.Handle("GET /api/mobile-status", s.adminOnly(http.HandlerFunc(s.handleMobileStatus)))
+	// 数据安全：占用概况、备份导出导入与数据目录切换（全部仅本机）。
+	mux.Handle("GET /api/data/info", s.adminOnly(http.HandlerFunc(s.handleDataInfo)))
+	mux.Handle("GET /api/data/export", s.adminOnly(http.HandlerFunc(s.handleDataExport)))
+	mux.Handle("POST /api/data/import", s.adminOnly(http.HandlerFunc(s.handleDataImport)))
+	mux.Handle("POST /api/data/change-dir", s.adminOnly(http.HandlerFunc(s.handleDataChangeDir)))
+	// 桌面动作桥接（保存备份、目录/文件选择对话框）。
+	mux.Handle("POST /api/data/save-backup", s.adminOnly(http.HandlerFunc(s.handleDataSaveBackup)))
+	mux.Handle("POST /api/data/pick-directory", s.adminOnly(http.HandlerFunc(s.handleDataPickDirectory)))
+	mux.Handle("POST /api/data/pick-import-file", s.adminOnly(http.HandlerFunc(s.handleDataPickImportFile)))
 	// 其余 /api/ 路径统一返回 JSON 404，便于前端统一处理。
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not_found", "接口不存在")

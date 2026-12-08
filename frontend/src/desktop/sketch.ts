@@ -190,6 +190,18 @@ class Svg {
     this.text(text, attrs);
   }
 
+  /** 动态黑色「⊗」：圆 + 两条对角线，对应 pdfgen 的带圈叉向量绘制。 */
+  circledCross(cx: number, cy: number, radius: number, width: number): void {
+    this.add("circle", { cx, cy: yUp(cy), r: radius, fill: "none", stroke: TYPED, "stroke-width": width });
+    const d = radius / Math.SQRT2;
+    for (const [x1, y1, x2, y2] of [
+      [cx - d, cy - d, cx + d, cy + d],
+      [cx - d, cy + d, cx + d, cy - d],
+    ] as const) {
+      this.add("line", { x1, y1: yUp(y1), x2, y2: yUp(y2), stroke: TYPED, "stroke-width": width });
+    }
+  }
+
   toString(): string {
     return this.parts.join("");
   }
@@ -523,7 +535,7 @@ const STANDARD = {
   reasonH: 16,
   amountH: 20,
   unitPt: 12,
-  digitPt: 16,
+  digitPt: 12,
   titleBaseline: 194.5,
   subBaseline: 187.5,
   subPt: 8,
@@ -632,10 +644,13 @@ function drawStandard(
   const unitSize = c.unitPt * MM_PER_PT;
   const digitSize = c.digitPt * MM_PER_PT;
   const digitSlotW = textWidth("壹", digitSize);
-  const chars =
-    v.amountCents === null || v.amountCents === undefined
-      ? Array.from({ length: CELL_UNITS.length }, () => "")
-      : amountCells(v.amountCents);
+  const hasAmount = v.amountCents !== null && v.amountCents !== undefined;
+  const chars = hasAmount
+    ? amountCells(v.amountCents as number)
+    : Array.from({ length: CELL_UNITS.length }, () => "");
+  // firstIdx 是第一个非空字符的下标（「零」也算非空）：它之前的高位格打 ⊗。
+  const firstIdx = chars.findIndex((ch) => ch !== "");
+  const crossRadius = (digitSize * 0.75) / 2;
   CELL_UNITS.forEach((u, i) => {
     const cell = rect(cellsX + i * cellW, form.y, cellW, c.amountH);
     // 横向：单位字左缘固定在格内锚点（格中心 + (数字槽宽 + 间距)/2），
@@ -643,10 +658,16 @@ function drawStandard(
     const baseline = centerBaseline(cell, Math.max(digitSize, unitSize));
     const unitX = centerX(cell) + (digitSlotW + AMOUNT_UNIT_GAP) / 2;
     svg.pre(u, unitX, baseline, { size: unitSize });
-    const char = chars[i] ?? "";
-    if (char !== "") {
-      svg.typed(char, unitX - AMOUNT_UNIT_GAP - textWidth(char, digitSize), baseline, { size: digitSize });
+    if (!hasAmount) {
+      return; // 旧数据：数字格全部留空，只印单位
     }
+    // 财务规范：最高有效位之前的不涉及高位打 ⊗，涉及范围内空格补「零」。
+    if (firstIdx >= 0 && i < firstIdx) {
+      svg.circledCross(unitX - AMOUNT_UNIT_GAP - digitSlotW / 2, centerY(cell), crossRadius, 0.25);
+      return;
+    }
+    const char = chars[i] === "" ? "零" : (chars[i] ?? "零");
+    svg.typed(char, unitX - AMOUNT_UNIT_GAP - textWidth(char, digitSize), baseline, { size: digitSize });
   });
 
   const [totalLabelBaseline = centerY(total), totalAmountBaseline = centerY(total)] = stackBaselines(

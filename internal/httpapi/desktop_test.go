@@ -20,6 +20,20 @@ type fakeDesktop struct {
 	savedData []byte
 	saveName  string
 
+	backupSaved bool
+	backupErr   error
+	backupData  []byte
+	backupName  string
+
+	pickDirPath  string
+	pickDirOK    bool
+	pickDirErr   error
+	pickDirTitle string
+
+	pickImportPath string
+	pickImportOK   bool
+	pickImportErr  error
+
 	canSave bool
 }
 
@@ -31,6 +45,20 @@ func (f *fakeDesktop) PrintPDF(filename string, data []byte) (string, error) {
 func (f *fakeDesktop) SavePDF(filename string, data []byte) (string, bool, error) {
 	f.saveName, f.savedData = filename, data
 	return f.savePath, f.saveSaved, f.saveErr
+}
+
+func (f *fakeDesktop) SaveBackup(filename string, data []byte) (bool, error) {
+	f.backupName, f.backupData = filename, data
+	return f.backupSaved, f.backupErr
+}
+
+func (f *fakeDesktop) PickDirectory(title string) (string, bool, error) {
+	f.pickDirTitle = title
+	return f.pickDirPath, f.pickDirOK, f.pickDirErr
+}
+
+func (f *fakeDesktop) PickImportFile() (string, bool, error) {
+	return f.pickImportPath, f.pickImportOK, f.pickImportErr
 }
 
 func (f *fakeDesktop) CanSave() bool { return f.canSave }

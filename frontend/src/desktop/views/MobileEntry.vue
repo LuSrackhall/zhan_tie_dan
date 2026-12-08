@@ -30,6 +30,14 @@ const lastSeenText = computed(() => {
   return `最近一次手机访问：${formatTime(lastSeenAt.value)}${from}`;
 });
 
+// 备选地址：优先用后端下发的全部局域网地址；只有一个时退回二维码地址。
+const allCandidates = computed(() => {
+  if (candidates.value.length > 0) {
+    return candidates.value;
+  }
+  return mobileUrl.value !== "" ? [mobileUrl.value] : [];
+});
+
 let objectUrl = "";
 let statusTimer: number | undefined;
 
@@ -138,21 +146,12 @@ onBeforeUnmount(() => {
         </div>
       </header>
       <p class="hint">
-        手机与电脑需连接同一局域网（同一 Wi-Fi），扫码直达手机填单页。扫码的人不需要选模板，
-        单子按「当前模板」（{{ current?.name ?? "读取中" }}）生成。
-      </p>
-      <p class="hint">
-        若扫码打不开：确认手机与电脑在同一 Wi-Fi；macOS 请在「系统设置 → 网络 → 防火墙」
-        中允许本应用接受传入连接；仍不行可依次尝试下方备选地址。
+        手机与电脑需连接同一 Wi-Fi，扫码直达手机填单页；单子按「当前模板」（{{ current?.name ?? "读取中" }}）生成。
+        若扫码打不开：确认同网段并允许防火墙，或依次尝试下方备选地址。
       </p>
       <p class="last-seen">{{ lastSeenText }}</p>
 
       <div v-if="state === 'loading'" class="status">正在生成二维码…</div>
-
-      <div v-else-if="state === 'ready' && candidates.length > 1" class="status">
-        本机检测到多个局域网地址（二维码使用第一个）；如手机打不开，请确认电脑与手机在同一网段：
-        <span v-for="url in candidates" :key="url" class="candidate">{{ url }}</span>
-      </div>
 
       <div v-else-if="state === 'no-lan'" class="status warn">
         <strong>未找到可用的局域网 IP，二维码暂不可用。</strong>
@@ -164,6 +163,25 @@ onBeforeUnmount(() => {
         <strong>二维码生成失败。</strong>
         <p>{{ errorDetail }}</p>
         <p>请稍后点击「刷新二维码」重试。</p>
+      </div>
+
+      <div class="mobile-entry-guide">
+        <div>
+          <h3>使用步骤</h3>
+          <ol class="mobile-steps">
+            <li>手机与电脑连接同一 Wi-Fi。</li>
+            <li>用手机相机扫码，或手动打开下方任一地址。</li>
+            <li>填写摘要、金额等信息，提交后自动生成 PDF。</li>
+          </ol>
+        </div>
+        <div v-if="allCandidates.length > 0">
+          <h3>备选地址</h3>
+          <ul class="candidate-list">
+            <li v-for="url in allCandidates" :key="url">
+              <span class="candidate">{{ url }}</span>
+            </li>
+          </ul>
+        </div>
       </div>
     </div>
 

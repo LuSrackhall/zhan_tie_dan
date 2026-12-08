@@ -92,7 +92,9 @@ func (r *recorder) RenderPath(path *canvas.Path, style canvas.Style, m canvas.Ma
 	if !style.HasStroke() || !style.Stroke.IsColor() {
 		return
 	}
-	data := path.Copy().Transform(m).Data()
+	// Flatten 把圆弧/贝塞尔展开为折线：绘制器只应画直线与圆（⊗），记录器
+	// 统一按线段记录，出现其他曲线命令仍会被下面的 default 分支兜住。
+	data := path.Copy().Transform(m).Flatten(0.01).Data()
 	// 路径数据里每条命令是「命令值 + 端点坐标」；一条线段的起点是它前一条
 	// 命令的端点，终点是它自己的端点。
 	for i := 0; i+3 < len(data); {
@@ -206,6 +208,61 @@ func (r *recorder) typedTextsIn(rect Rect) []recordedText {
 	return out
 }
 
+// typedLinesIn 返回中点落在 rect 内的动态墨色线条：标准版 ⊗ 的圆与对角线。
+func (r *recorder) typedLinesIn(rect Rect) []recordedLine {
+	var out []recordedLine
+	for _, ln := range r.lines {
+		if ln.Ink == InkTyped && rect.contains((ln.X1+ln.X2)/2, (ln.Y1+ln.Y2)/2, tol) {
+			out = append(out, ln)
+		}
+	}
+	return out
+}
+
+// preLines 返回全部预印色线条。
+func (r *recorder) preLines() []recordedLine {
+	var out []recordedLine
+	for _, ln := range r.lines {
+		if ln.Ink == InkPreprinted {
+			out = append(out, ln)
+		}
+	}
+	return out
+}
+
+// assertCircledCross 断言 cell 的数字槽里画了一个向量 ⊗：动态黑线条、线宽
+// 0.25mm、圆直径约 0.75 字高（中心落在数字槽中心与格的垂直中心）。
+func assertCircledCross(t *testing.T, r *recorder, cell Rect, slotCenterX, cellCenterY, radius float64) {
+	t.Helper()
+	lines := r.typedLinesIn(cell)
+	if len(lines) < 8 {
+		t.Fatalf("格 %+v 内应有 ⊗ 向量笔迹（圆 + 两条对角线），实际只有 %d 段线", cell, len(lines))
+	}
+	minX, minY := math.Inf(1), math.Inf(1)
+	maxX, maxY := math.Inf(-1), math.Inf(-1)
+	for _, ln := range lines {
+		if !near(ln.Width, standardCircledCrossStroke) {
+			t.Errorf("⊗ 线条宽度 = %.3fmm，期望 %.2fmm", ln.Width, standardCircledCrossStroke)
+		}
+		minX = math.Min(minX, math.Min(ln.X1, ln.X2))
+		maxX = math.Max(maxX, math.Max(ln.X1, ln.X2))
+		minY = math.Min(minY, math.Min(ln.Y1, ln.Y2))
+		maxY = math.Max(maxY, math.Max(ln.Y1, ln.Y2))
+	}
+	if got := maxX - minX; math.Abs(got-2*radius) > 0.05 {
+		t.Errorf("⊗ 圆直径 = %.3fmm，期望约 %.3fmm", got, 2*radius)
+	}
+	if got := maxY - minY; math.Abs(got-2*radius) > 0.05 {
+		t.Errorf("⊗ 圆高度 = %.3fmm，期望约 %.3fmm", got, 2*radius)
+	}
+	if got := (minX + maxX) / 2; math.Abs(got-slotCenterX) > 0.05 {
+		t.Errorf("⊗ 水平中心 = %.3fmm，期望数字槽中心 %.3fmm", got, slotCenterX)
+	}
+	if got := (minY + maxY) / 2; math.Abs(got-cellCenterY) > 0.05 {
+		t.Errorf("⊗ 垂直中心 = %.3fmm，期望格中心 %.3fmm", got, cellCenterY)
+	}
+}
+
 // signatureLines 返回签字线：页面最下方的水平线，按 x 排序。
 func (r *recorder) signatureLines() []recordedLine {
 	lowest := math.Inf(1)
@@ -296,6 +353,10 @@ func TestInkDiscipline(t *testing.T) {
 			}
 		}
 		for _, ln := range r.lines {
+			// 标准版的 ⊗ 是动态墨色的向量笔迹（圆 + 对角线），其余线条一律预印色。
+			if ln.Ink == InkTyped && strings.HasPrefix(id, "standard-a4-") {
+				continue
+			}
 			if ln.Ink != InkPreprinted {
 				t.Errorf("%s：线条 (%.1f,%.1f)-(%.1f,%.1f) 用了非预印墨色 %#v", id, ln.X1, ln.Y1, ln.X2, ln.Y2, ln.Ink)
 			}
@@ -360,7 +421,7 @@ func TestTypedContentIsBlack(t *testing.T) {
 			t.Errorf("standard-a4-rb：动态文字 %q 的墨色是 %#v，期望 InkTyped", want, tx.Ink)
 		}
 	}
-	// 1234.56 的高位格（亿仟佰拾万）留空，不出现黑色「零」。
+	// 1234.56 的高位格（亿仟佰拾万）是带圈叉 ⊗（向量），不出现黑色「零」文字。
 	for _, tx := range standard.typedTexts() {
 		if tx.Text == "零" {
 			t.Errorf("standard-a4-rb：1234.56 的高位格不应出现「零」：%+v", tx)
@@ -869,8 +930,8 @@ func TestStandardColumnsAndPlacement(t *testing.T) {
 		}
 	}
 
-	// 金额（大写）：11 个单位字各在自己的格子里、固定在格内锚点；大写字符
-	// 右对齐紧邻其左、同一基线；空数字只印单位。
+	// 金额（大写）：11 个单位字各在自己的格子里、固定在格内锚点；最高有效位
+	// 之前的高位格画带圈叉 ⊗（向量），其余大写字符右对齐紧邻单位字左侧、同一基线。
 	amountLabel := r.mustText(t, "金额（大写）")
 	if !inRect(amountLabel.Box, lay.AmountLabel, tol) {
 		t.Errorf("金额（大写）栏名越出标签格：%+v / %+v", amountLabel.Box, lay.AmountLabel)
@@ -892,10 +953,12 @@ func TestStandardColumnsAndPlacement(t *testing.T) {
 		got := r.typedTextsIn(cell)
 		switch {
 		case want == "" && len(got) != 0:
-			t.Errorf("第 %d 格（%q）应留空，却印了 %q", i, rmb.CellUnits[i], textOf(got))
-		case want != "" && len(got) != 1:
+			t.Errorf("第 %d 格（%q）应画带圈叉，却印了文字 %q", i, rmb.CellUnits[i], textOf(got))
+		case want == "":
+			assertCircledCross(t, r, cell, unitTx.Box.X0-standardDigitGap-digitSlotW/2, cell.CenterY(), standardDigitPt*mmPerPt*0.75/2)
+		case len(got) != 1:
 			t.Errorf("第 %d 格（%q）应印大写 %q，实际 %q", i, rmb.CellUnits[i], want, textOf(got))
-		case want != "":
+		default:
 			if got[0].Text != want {
 				t.Errorf("第 %d 格（%q）的大写是 %q，期望 %q", i, rmb.CellUnits[i], got[0].Text, want)
 			}
@@ -956,17 +1019,17 @@ func TestStandardColumnsAndPlacement(t *testing.T) {
 	}
 }
 
-// TestStandardAmountUnitAnchorFixed 锁定金额行大写格的放大字号与固定单位锚点：
-// 数字 16pt、单位 12pt、间距 1.0mm；单位字左缘固定在格中心 + (16pt 全角数字
-// 槽宽 + 间距)/2，空格与有数字格的单位横向位置一致；数字右对齐至单位左侧、
-// 同一基线、不越格；字形高度体现放大（数字 > 单位 > 正文 11pt）。
+// TestStandardAmountUnitAnchorFixed 锁定金额行大写格的字号与固定单位锚点：
+// 数字 12pt、单位 12pt（同大）、间距 1.0mm；单位字左缘固定在格中心 + (12pt
+// 全角数字槽宽 + 间距)/2，空格与有数字格的单位横向位置一致；数字右对齐至单位
+// 左侧、同一基线、不越格；数字字形高与单位字一致（不再放大）。
 func TestStandardAmountUnitAnchorFixed(t *testing.T) {
 	g := testGenerator(t)
 	lay := newStandardLayout(3)
 	r := record(t, g, fullSlip(template.StandardA4RB))
 
-	if standardDigitPt != 16.0 {
-		t.Fatalf("standardDigitPt = %v，期望 16pt", standardDigitPt)
+	if standardDigitPt != 12.0 {
+		t.Fatalf("standardDigitPt = %v，期望 12pt", standardDigitPt)
 	}
 	if standardUnitPt != 12.0 {
 		t.Fatalf("standardUnitPt = %v，期望 12pt", standardUnitPt)
@@ -974,12 +1037,15 @@ func TestStandardAmountUnitAnchorFixed(t *testing.T) {
 	if standardDigitGap != 1.0 {
 		t.Fatalf("standardDigitGap = %v，期望 1.0mm", standardDigitGap)
 	}
+	if standardCircledCrossStroke != 0.25 {
+		t.Fatalf("standardCircledCrossStroke = %v，期望 0.25mm", standardCircledCrossStroke)
+	}
 	digitFace := g.typed(standardDigitPt, canvas.FontRegular).FontFace
 	digitSlotW := textWidth(digitFace, "壹", 0)
 
 	cells := rmb.Cells(123456)
 	if cells[0] != "" || cells[5] == "" {
-		t.Fatalf("测试数据应同时包含空格与有数字格，实际 %#v", cells)
+		t.Fatalf("测试数据应同时包含带圈叉格与有数字格，实际 %#v", cells)
 	}
 	body := r.typedTextsIn(lay.ReasonText)
 	if len(body) == 0 {
@@ -988,7 +1054,7 @@ func TestStandardAmountUnitAnchorFixed(t *testing.T) {
 	bodyH := body[0].Box.Y1 - body[0].Box.Y0
 
 	var firstUnitX float64
-	seenEmpty, seenFilled := false, false
+	seenCross, seenFilled := false, false
 	for i, want := range cells {
 		cell := lay.Cells[i]
 		unitTx := r.textIn(t, cell, rmb.CellUnits[i])
@@ -1009,15 +1075,16 @@ func TestStandardAmountUnitAnchorFixed(t *testing.T) {
 		}
 		unitH := unitTx.Box.Y1 - unitTx.Box.Y0
 		if unitH <= bodyH {
-			t.Errorf("第 %d 格单位字字形高 %.3fmm 未体现放大（正文 %.3fmm）", i, unitH, bodyH)
+			t.Errorf("第 %d 格单位字字形高 %.3fmm 未大于正文（正文 %.3fmm）", i, unitH, bodyH)
 		}
 
 		got := r.typedTextsIn(cell)
 		if want == "" {
-			seenEmpty = true
+			seenCross = true
 			if len(got) != 0 {
-				t.Errorf("第 %d 格（%q）应留空，却印了 %q", i, rmb.CellUnits[i], textOf(got))
+				t.Errorf("第 %d 格（%q）应画带圈叉，却印了 %q", i, rmb.CellUnits[i], textOf(got))
 			}
+			assertCircledCross(t, r, cell, unitTx.Box.X0-standardDigitGap-digitSlotW/2, cell.CenterY(), standardDigitPt*mmPerPt*0.75/2)
 			continue
 		}
 		seenFilled = true
@@ -1030,8 +1097,8 @@ func TestStandardAmountUnitAnchorFixed(t *testing.T) {
 			t.Errorf("第 %d 格数字字号 = %.2fpt，期望 %.2fpt", i, digit.Pt, standardDigitPt)
 		}
 		digitH := digit.Box.Y1 - digit.Box.Y0
-		if digitH <= unitH {
-			t.Errorf("第 %d 格数字字形高 %.3fmm 应大于单位字 %.3fmm", i, digitH, unitH)
+		if !near(digitH, unitH) {
+			t.Errorf("第 %d 格数字字形高 %.3fmm 应与单位字 %.3fmm 同大", i, digitH, unitH)
 		}
 		if !inRect(digit.Box, cell, tol) {
 			t.Errorf("第 %d 格数字 %q 越出格子：%+v / %+v", i, want, digit.Box, cell)
@@ -1043,8 +1110,86 @@ func TestStandardAmountUnitAnchorFixed(t *testing.T) {
 			t.Errorf("第 %d 格数字 %q 应与单位字同一基线：digit=%.3f unit=%.3f", i, want, digit.Baseline, unitTx.Baseline)
 		}
 	}
-	if !seenEmpty || !seenFilled {
-		t.Fatalf("未覆盖空格/有数字两种情形：empty=%v filled=%v", seenEmpty, seenFilled)
+	if !seenCross || !seenFilled {
+		t.Fatalf("未覆盖带圈叉/有数字两种情形：cross=%v filled=%v", seenCross, seenFilled)
+	}
+}
+
+// TestStandardAmountCellsFill 锁定标准版 11 格的大写填充规则（财务规范）：
+// 最高有效位之前的不涉及高位画带圈叉 ⊗；从第一个非空格（「零」也算）开始，
+// 涉及范围内为空的格补「零」，不留空；金额 nil 的旧数据全部格位留空。
+func TestStandardAmountCellsFill(t *testing.T) {
+	g := testGenerator(t)
+	lay := newStandardLayout(3)
+	digitFace := g.typed(standardDigitPt, canvas.FontRegular).FontFace
+	digitSlotW := textWidth(digitFace, "壹", 0)
+	radius := standardDigitPt * mmPerPt * 0.75 / 2
+
+	cases := []struct {
+		name   string
+		amount *int64
+		want   [len(rmb.CellUnits)]string
+	}{
+		{"1234.56", ptr(123456), [len(rmb.CellUnits)]string{"⊗", "⊗", "⊗", "⊗", "⊗", "壹", "贰", "叁", "肆", "伍", "陆"}},
+		{"2034.50", ptr(203450), [len(rmb.CellUnits)]string{"⊗", "⊗", "⊗", "⊗", "⊗", "贰", "零", "叁", "肆", "伍", "零"}},
+		{"100.00", ptr(10000), [len(rmb.CellUnits)]string{"⊗", "⊗", "⊗", "⊗", "⊗", "⊗", "壹", "零", "零", "零", "零"}},
+		{"0.05", ptr(5), [len(rmb.CellUnits)]string{"⊗", "⊗", "⊗", "⊗", "⊗", "⊗", "⊗", "⊗", "零", "零", "伍"}},
+		{"0", ptr(0), [len(rmb.CellUnits)]string{"⊗", "⊗", "⊗", "⊗", "⊗", "⊗", "⊗", "⊗", "零", "零", "零"}},
+		{"nil", nil, [len(rmb.CellUnits)]string{}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			slip := fullSlip(template.StandardA4RB)
+			slip.AmountCents = tc.amount
+			r := record(t, g, slip)
+			crossCount := 0
+			for i, cell := range lay.Cells {
+				unitTx := r.textIn(t, cell, rmb.CellUnits[i])
+				slotCenter := unitTx.Box.X0 - standardDigitGap - digitSlotW/2
+				got := r.typedTextsIn(cell)
+				switch want := tc.want[i]; want {
+				case "⊗":
+					crossCount++
+					if len(got) != 0 {
+						t.Errorf("第 %d 格（%q）应为带圈叉，却印了文字 %q", i, rmb.CellUnits[i], textOf(got))
+					}
+					assertCircledCross(t, r, cell, slotCenter, cell.CenterY(), radius)
+				case "":
+					if len(got) != 0 {
+						t.Errorf("第 %d 格（%q）应留空，却印了 %q", i, rmb.CellUnits[i], textOf(got))
+					}
+					if lines := r.typedLinesIn(cell); len(lines) != 0 {
+						t.Errorf("第 %d 格（%q）应留空，却画了 %d 段动态线条", i, rmb.CellUnits[i], len(lines))
+					}
+				default:
+					if len(got) != 1 || got[0].Text != want {
+						t.Errorf("第 %d 格（%q）应印 %q，实际 %q", i, rmb.CellUnits[i], want, textOf(got))
+						continue
+					}
+					if !near(got[0].Pt, standardDigitPt) {
+						t.Errorf("第 %d 格数字字号 = %.2fpt，期望 %.2fpt", i, got[0].Pt, standardDigitPt)
+					}
+					if !inRect(got[0].Box, cell, tol) {
+						t.Errorf("第 %d 格数字 %q 越出格子：%+v / %+v", i, want, got[0].Box, cell)
+					}
+					if !near(got[0].Box.X1, unitTx.Box.X0-standardDigitGap) {
+						t.Errorf("第 %d 格数字 %q 应右对齐至单位字左侧 %.1fmm：digit.X1=%.3f unit.X0=%.3f", i, want, standardDigitGap, got[0].Box.X1, unitTx.Box.X0)
+					}
+					if !near(got[0].Baseline, unitTx.Baseline) {
+						t.Errorf("第 %d 格数字 %q 应与单位字同一基线", i, want)
+					}
+				}
+			}
+			wantCross := 0
+			for _, want := range tc.want {
+				if want == "⊗" {
+					wantCross++
+				}
+			}
+			if crossCount != wantCross {
+				t.Errorf("⊗ 格数 = %d，期望 %d", crossCount, wantCross)
+			}
+		})
 	}
 }
 
@@ -1167,9 +1312,13 @@ func TestMissingValuesLeaveBlanks(t *testing.T) {
 		full := record(t, g, fullSlip(id))
 		summary := fullSlip(id).Summary
 		for _, r := range []*recorder{record(t, g, emptySlip(id)), record(t, g, Slip{TemplateID: id})} {
-			if len(r.lines) != len(full.lines) || len(r.preTexts()) != len(full.preTexts()) {
+			// 完整单据的标准版多出 ⊗ 动态笔迹；预印层（线条与文字）必须与缺值单据一致。
+			if len(r.preLines()) != len(full.preLines()) || len(r.preTexts()) != len(full.preTexts()) {
 				t.Errorf("%s：缺值单据的预印层与完整单据不一致：线条 %d/%d、文字 %d/%d",
-					id, len(r.lines), len(full.lines), len(r.preTexts()), len(full.preTexts()))
+					id, len(r.preLines()), len(full.preLines()), len(r.preTexts()), len(full.preTexts()))
+			}
+			if got := r.typedLinesIn(Rect{X: 0, Y: 0, W: PageW, H: PageH}); len(got) != 0 {
+				t.Errorf("%s：缺值单据不应画动态线条（⊗），实际 %d 段", id, len(got))
 			}
 		}
 		for _, tx := range record(t, g, emptySlip(id)).typedTexts() {
@@ -1462,7 +1611,8 @@ func rgbOf(c color.RGBA) [3]float64 {
 }
 
 // TestAllTemplatesRenderPDF 四模板端到端渲染出单页 A4 横版 PDF，且真实 PDF 的
-// 内容流里颜色只有三种：预印绿（填充与描边）、动态黑（填充）、签名灰（填充）。
+// 内容流里颜色只有三种：预印绿（填充与描边）、动态黑（填充；标准版 ⊗ 同时是
+// 黑色描边）、签名灰（填充）。
 func TestAllTemplatesRenderPDF(t *testing.T) {
 	g := testGenerator(t)
 	for _, id := range templateIDs {
@@ -1487,7 +1637,11 @@ func TestAllTemplatesRenderPDF(t *testing.T) {
 
 		colors := colorsIn(string(pageContentStream(t, raw)))
 		assertColors(t, id, "填充", colors.fills, rgbOf(InkPreprinted), rgbOf(InkTyped), rgbOf(InkSignatureName))
-		assertColors(t, id, "描边", colors.strokes, rgbOf(InkPreprinted))
+		if strings.HasPrefix(id, "standard-a4-") {
+			assertColors(t, id, "描边", colors.strokes, rgbOf(InkPreprinted), rgbOf(InkTyped))
+		} else {
+			assertColors(t, id, "描边", colors.strokes, rgbOf(InkPreprinted))
+		}
 	}
 }
 
@@ -1519,7 +1673,8 @@ func TestCustomInkColors(t *testing.T) {
 	}
 	colors := colorsIn(string(pageContentStream(t, raw)))
 	assertColors(t, "custom-ink", "填充", colors.fills, rgbOf(custom), rgbOf(InkTyped), rgbOf(InkSignatureName))
-	assertColors(t, "custom-ink", "描边", colors.strokes, rgbOf(custom))
+	// 标准版 ⊗ 的描边是动态黑，其余描边跟随自定义预印色。
+	assertColors(t, "custom-ink", "描边", colors.strokes, rgbOf(custom), rgbOf(InkTyped))
 }
 
 // TestSetInkUpdatesSubsequentRenders 运行时更新预印墨色：之后的渲染立即使用

@@ -172,6 +172,17 @@ func (s *Store) VoidSlip(ctx context.Context, id string) (slip.Slip, error) {
 	return sl, nil
 }
 
+// Stats 返回有效与已作废粘贴单的数量，供数据概况接口使用。
+func (s *Store) Stats(ctx context.Context) (active, voided int, err error) {
+	if err := s.db.QueryRowContext(ctx, `SELECT
+			COALESCE(SUM(CASE WHEN status = 'active' THEN 1 ELSE 0 END), 0),
+			COALESCE(SUM(CASE WHEN status = 'voided' THEN 1 ELSE 0 END), 0)
+		FROM slips`).Scan(&active, &voided); err != nil {
+		return 0, 0, fmt.Errorf("统计粘贴单数量：%w", err)
+	}
+	return active, voided, nil
+}
+
 // rowScanner 抽象 *sql.Row 与 *sql.Rows 的共同 Scan。
 type rowScanner interface {
 	Scan(dest ...any) error

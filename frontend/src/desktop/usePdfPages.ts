@@ -11,7 +11,9 @@ import { acquirePdf, releasePdf, type PdfHandle } from "./pdfjs";
 export type PdfLoadState = "loading" | "ready" | "error";
 
 /** 预览画布的最大 CSS 宽度（px）。 */
-const MAX_PAGE_WIDTH = 900;
+const MAX_PAGE_WIDTH = 1200;
+/** 画布底部预留的窗口边距（px），保证纸张按视口高度取最大时不贴边。 */
+const VIEWPORT_BOTTOM_GAP = 20;
 /** 文档被其他持有方抢占后重新获取的最大次数。 */
 const MAX_STEAL_RETRIES = 3;
 
@@ -32,7 +34,6 @@ export function usePdfPages(slip: Ref<Slip | null>, container: Ref<HTMLElement |
     if (!host) {
       return;
     }
-    const cssWidth = Math.max(240, Math.min(host.clientWidth, MAX_PAGE_WIDTH));
     const dpr = window.devicePixelRatio > 0 ? window.devicePixelRatio : 1;
     for (let n = 1; n <= handle.doc.numPages; n += 1) {
       const page = await handle.doc.getPage(n);
@@ -40,12 +41,27 @@ export function usePdfPages(slip: Ref<Slip | null>, container: Ref<HTMLElement |
         return;
       }
       const base = page.getViewport({ scale: 1 });
-      const viewport = page.getViewport({ scale: (cssWidth / base.width) * dpr });
+      // 宽屏时纸张按「视口可用高度」与容器宽度两者取小，避免出现纵向滚动；
+      // 窄屏是单列自然滚动布局，不受视口高度约束。
+      let heightFitWidth = Number.POSITIVE_INFINITY;
+      if (!window.matchMedia("(max-width: 1099px)").matches) {
+        const top = host.getBoundingClientRect().top;
+        const availableHeight = Math.max(
+          240,
+          Math.min(window.innerHeight, window.innerHeight - top - VIEWPORT_BOTTOM_GAP),
+        );
+        heightFitWidth = availableHeight * (base.width / base.height);
+      }
+      const pageWidth = Math.max(
+        240,
+        Math.min(host.clientWidth, MAX_PAGE_WIDTH, heightFitWidth),
+      );
+      const viewport = page.getViewport({ scale: (pageWidth / base.width) * dpr });
       const canvas = document.createElement("canvas");
       canvas.width = Math.floor(viewport.width);
       canvas.height = Math.floor(viewport.height);
-      canvas.style.width = `${cssWidth}px`;
-      canvas.style.height = `${Math.round((cssWidth * viewport.height) / viewport.width)}px`;
+      canvas.style.width = `${pageWidth}px`;
+      canvas.style.height = `${Math.round((pageWidth * viewport.height) / viewport.width)}px`;
       canvas.className = "pdf-page";
       host.appendChild(canvas);
       // pdf.js v6 直接接收 canvas；显式铺白底，避免透明底在部分查看器中显黑。

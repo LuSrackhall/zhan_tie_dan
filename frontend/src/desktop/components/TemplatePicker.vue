@@ -42,8 +42,13 @@ const cards = computed(() =>
         :aria-pressed="card.template.id === selectedId"
         @click="emit('select', card.template.id)"
       >
-        <span class="template-card-name">{{ card.template.name }}</span>
-        <span class="template-card-id mono">{{ card.template.id }}</span>
+        <span class="template-card-copy">
+          <span class="template-card-name">{{ card.template.name }}</span>
+          <span class="template-card-id mono">{{ card.template.id }}</span>
+          <span class="template-card-fields">
+            {{ card.template.fields.map((field) => field.label).join(" · ") }}
+          </span>
+        </span>
         <span class="sketch-paper sketch-paper-small">
           <svg
             class="sketch"
@@ -51,9 +56,6 @@ const cards = computed(() =>
             aria-hidden="true"
             v-html="card.sketch"
           ></svg>
-        </span>
-        <span class="template-card-fields">
-          {{ card.template.fields.map((field) => field.label).join(" · ") }}
         </span>
       </button>
       <div class="template-card-foot">

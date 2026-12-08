@@ -4,11 +4,16 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/LuSrackhall/zhan_tie_dan/internal/config"
+	"github.com/LuSrackhall/zhan_tie_dan/internal/datafs"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/pdfgen"
+	"github.com/LuSrackhall/zhan_tie_dan/internal/slip"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/store"
+	"github.com/LuSrackhall/zhan_tie_dan/internal/template"
 )
 
 // TestOpenAssemblySmoke 冒烟 internal/app 的装配：配置加载（数据目录创建、
@@ -54,5 +59,93 @@ func TestOpenAssemblySmoke(t *testing.T) {
 	}
 	if err := again.Close(); err != nil {
 		t.Fatalf("二次 Close: %v", err)
+	}
+}
+
+// TestOpenAppliesPendingImport 验证启动时先结算导入暂存：替换数据库并保留
+// 导入前自动备份，然后再正常装配应用。
+func TestOpenAppliesPendingImport(t *testing.T) {
+	dataDir := filepath.Join(t.TempDir(), "ZhanTieDan")
+	oldStore, err := store.Open(dataDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	amount := int64(123456)
+	attachments := 1
+	if _, err := oldStore.CreateSlip(t.Context(), slip.Draft{
+		TemplateID:  template.SimpleA4HW,
+		Summary:     "旧数据粘贴单",
+		Handler:     "张三",
+		Source:      slip.SourceDesktop,
+		AmountCents: &amount,
+		Attachments: &attachments,
+		Extra:       map[string]string{template.FieldWitness: "李四"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := oldStore.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// 构造待导入备份：另一目录中的新单。
+	srcDir := filepath.Join(t.TempDir(), "src")
+	srcStore, err := store.Open(srcDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := srcStore.CreateSlip(t.Context(), slip.Draft{
+		TemplateID:  template.SimpleA4HW,
+		Summary:     "新数据粘贴单",
+		Handler:     "李四",
+		Source:      slip.SourceDesktop,
+		AmountCents: &amount,
+		Attachments: &attachments,
+		Extra:       map[string]string{template.FieldWitness: "王五"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := srcStore.Close(); err != nil {
+		t.Fatal(err)
+	}
+	zipPath := filepath.Join(t.TempDir(), "backup.zip")
+	if err := datafs.WriteBackupFile(datafs.BackupOptions{DataDir: srcDir, Now: time.Now()}, zipPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := datafs.StageImport(dataDir, zipPath); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("ZTD_DATA_DIR", dataDir)
+	a, err := Open()
+	if err != nil {
+		if errors.Is(err, pdfgen.ErrNoUsableFont) {
+			t.Skipf("跳过：本机无可用中文字体（%v）", err)
+		}
+		t.Fatalf("Open: %v", err)
+	}
+	defer func() { _ = a.Close() }()
+
+	if datafs.PendingImport(dataDir) {
+		t.Fatal("启动后不应残留导入暂存")
+	}
+	list, err := a.Store.ListSlips(t.Context(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 || list[0].Summary != "新数据粘贴单" {
+		t.Fatalf("启动后数据 = %+v", list)
+	}
+	entries, err := os.ReadDir(datafs.BackupDir(dataDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var backups int
+	for _, entry := range entries {
+		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".zip") {
+			backups++
+		}
+	}
+	if backups != 1 {
+		t.Fatalf("导入前备份数量 = %d, want 1", backups)
 	}
 }
