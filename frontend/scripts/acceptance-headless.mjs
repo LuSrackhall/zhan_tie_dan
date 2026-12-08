@@ -15,22 +15,25 @@
  *   准备：产物静态检查（dist 全部 JS 的 static{ 计数为 0）
  *   1 启动与首页
  *   2 新建粘贴单（金额/日期输入 + 大写自动生成断言）
- *   3 模板切换（photo-a4 / scan1601-a4，经服务端设置接口确认）
+ *   3 模板切换（simple-a4-hw / standard-a4-rb / standard-a4-hw / simple-a4-rb，
+ *     经服务端设置接口确认；逐模板断言字段与签字栏差异）
  *   4 /app 预览（pdf.js canvas 非白）
- *   5 resize 与返回重进复渲染
- *   6 旧 API 全集合删除模拟（page + worker realm，含 workerChunkServed 断言）
- *   7 /m 手机页建单与预览（无模板选择控件；建单跟随当前模板）
- *   8 /m 手机页跟随模板变更（再填一张按新模板重建；提交失败自动重载并保留
+ *   5 预印颜色（PUT #8A5A2B → GET 确认 → 预览 PDF 采样预印框线像素接近新色且
+ *     黑色文字仍在 → 恢复 #3F7F6E 并确认）
+ *   6 resize 与返回重进复渲染
+ *   7 旧 API 全集合删除模拟（page + worker realm，含 workerChunkServed 断言）
+ *   8 /m 手机页建单与预览（无模板选择控件；建单跟随当前模板）
+ *   9 /m 手机页跟随模板变更（再填一张按新模板重建；提交失败自动重载并保留
  *     已填公共字段；未声明的 extra key 不落库）
- *   9 摘要空白口径（桌面/手机「有效 5 字」并禁用提交，服务端 400）
- *   10 摘要长度上限同源（接口下发上下限；两端计数；服务端上限/上限+1 边界）
- *   11 姓名长度口径（手机端含内部空格的超限姓名本地拦截且不发 POST；服务端 400）
- *   12 保存示例 PDF（%PDF- 魔数 + 服务端金额大写核对）
+ *   10 摘要空白口径（桌面/手机「有效 5 字」并禁用提交，服务端 400）
+ *   11 摘要长度上限同源（接口下发上下限；两端计数；服务端上限/上限+1 边界）
+ *   12 姓名长度口径（手机端含内部空格的超限姓名本地拦截且不发 POST；服务端 400）
+ *   13 保存示例 PDF（%PDF- 魔数 + 服务端金额大写核对）
  *
  * 页面异常（pageerror）并入判定：主流程 / 旧 API 模拟 / /m 三处都挂
  * page.on('pageerror')，全部汇总进最后一步「全程无页面异常」——任何一个来源
  * 出现未捕获异常，这一步即 FAIL、退出码非 0（各步自己的判定照旧保留）。
- * 步骤 9–11 另开的 /m 页用 420×900 的独立手机视口（不录进手机侧录像）。
+ * 步骤 10–12 另开的 /m 页用 420×900 的独立手机视口（不录进手机侧录像）。
  *
  * 用法（在本文件上级 frontend 目录）：
  *   node scripts/acceptance-headless.mjs --browser=chromium --out-dir=acceptance-out
@@ -88,6 +91,12 @@ const repoRoot = path.resolve(frontendDir, "..");
 const distDir = path.join(repoRoot, "internal", "webassets", "dist");
 
 const KEEP_TMP = process.env.ACCEPTANCE_KEEP === "1";
+
+/** 内置模板 ID（顺序即下拉框顺序）与默认模板/预印色。 */
+const TEMPLATE_IDS = ["simple-a4-hw", "simple-a4-rb", "standard-a4-hw", "standard-a4-rb"];
+const DEFAULT_TEMPLATE = "simple-a4-hw";
+const DEFAULT_PRINT_COLOR = "#3F7F6E";
+const CUSTOM_PRINT_COLOR = "#8A5A2B";
 
 /** 验收用的演示数据（虚构）。 */
 const DEMO = {
@@ -227,6 +236,126 @@ async function setCurrentTemplate(base, templateId) {
   await waitForTemplate(base, templateId);
 }
 
+/** 读取完整模板设置（当前模板 + 全部模板 + 预印色 + 各长度上限）。 */
+async function fetchTemplateSettings(base) {
+  const resp = await fetch(`${base}/api/settings/template`);
+  if (!resp.ok) {
+    throw new Error(`读取模板设置失败：HTTP ${resp.status}`);
+  }
+  return resp.json();
+}
+
+async function waitForPrintColor(base, color, timeoutMs = 10000) {
+  const deadline = Date.now() + timeoutMs;
+  let last = "";
+  while (Date.now() < deadline) {
+    last = (await fetchTemplateSettings(base)).color ?? "";
+    if (last === color) {
+      return;
+    }
+    await delay(120);
+  }
+  throw new Error(`当前预印颜色未在超时内变为 ${color}（当前 ${last || "未下发"}）`);
+}
+
+/** 设置预印颜色（PUT /api/settings/print-color，管理类接口）。 */
+async function setPrintColor(base, color) {
+  const resp = await fetch(`${base}/api/settings/print-color`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ color }),
+  });
+  if (!resp.ok) {
+    throw new Error(`设置预印颜色 ${color} 失败：HTTP ${resp.status} ${await resp.text()}`);
+  }
+  await waitForPrintColor(base, color);
+}
+
+/**
+ * 采样 PDF canvas 的像素分布：统计接近目标预印色、接近默认绿与近黑（录入
+ * 文字）的像素数量。预印色只作用于框线/栏名等预印层，动态录入内容仍为黑色，
+ * 因此「新色像素出现 + 旧绿像素消失 + 近黑像素仍在」三者同时成立才算通过。
+ */
+async function sampleCanvasInk(page, selector) {
+  return page.evaluate((sel) => {
+    const canvas = document.querySelector(sel);
+    if (!(canvas instanceof HTMLCanvasElement) || !canvas.width || !canvas.height) {
+      return null;
+    }
+    const context = canvas.getContext("2d");
+    if (!context) {
+      return null;
+    }
+    let data;
+    try {
+      data = context.getImageData(0, 0, canvas.width, canvas.height).data;
+    } catch {
+      return null;
+    }
+    const near = (r, g, b, target, tolerance) =>
+      Math.abs(r - target[0]) <= tolerance &&
+      Math.abs(g - target[1]) <= tolerance &&
+      Math.abs(b - target[2]) <= tolerance;
+    const TARGET = [0x8a, 0x5a, 0x2b]; // #8A5A2B
+    const GREEN = [0x3f, 0x7f, 0x6e]; // #3F7F6E
+    let total = 0;
+    let targetPixels = 0;
+    let greenPixels = 0;
+    let darkPixels = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] < 128) {
+        continue;
+      }
+      total += 1;
+      const r = data[i];
+      const g = data[i + 1];
+      const b = data[i + 2];
+      if (near(r, g, b, TARGET, 24)) {
+        targetPixels += 1;
+      }
+      if (near(r, g, b, GREEN, 24)) {
+        greenPixels += 1;
+      }
+      if (r <= 60 && g <= 60 && b <= 60) {
+        darkPixels += 1;
+      }
+    }
+    return { total, targetPixels, greenPixels, darkPixels, width: canvas.width, height: canvas.height };
+  }, selector);
+}
+
+function inkPixelThreshold(sample) {
+  return Math.max(200, Math.floor(sample.total * 0.0002));
+}
+
+/** 读取新建页右侧版式示意里的签字栏标签（如「经办人：」「复核：」）。 */
+async function sketchSignatureLabels(page) {
+  return page.evaluate(() => {
+    const svg = document.querySelector(".form-preview .sketch");
+    if (!svg) {
+      return null;
+    }
+    const signatureLabels = new Set(["经办人：", "报销人：", "证明人：", "复核：", "批准："]);
+    return [...svg.querySelectorAll("text")]
+      .map((el) => (el.textContent ?? "").trim())
+      .filter((text) => signatureLabels.has(text));
+  });
+}
+
+/** 断言版式示意的签字栏恰为 expected（顺序即绘制顺序）。 */
+async function assertSketchSignatureLabels(page, expected, context) {
+  const labels = await sketchSignatureLabels(page);
+  if (!labels) {
+    throw new Error(`${context}：未找到右侧版式示意（.form-preview .sketch）`);
+  }
+  if (labels.join(",") !== expected.join(",")) {
+    throw new Error(
+      `${context}：签字区应为 ${expected.length} 栏（${expected.join(" / ")}），实际 ${labels.length} 栏（${labels.join(" / ") || "无"}）`,
+    );
+  }
+  return labels;
+}
+
 /** 按 ID 读取一张粘贴单的 API 表示（建单响应与列表里是同一形状）。 */
 async function fetchSlip(base, slipId) {
   const resp = await fetch(`${base}/api/slips/${encodeURIComponent(slipId)}`);
@@ -325,7 +454,6 @@ async function main() {
   let mobileClockStart = 0;
   let browserLabel = options.browser;
   let desktopSlipId = "";
-  let switchedSlipId = "";
   let pdfInfo = { exists: false, sizeBytes: 0 };
   // 三处页面（主流程 / 旧 API 模拟 / /m）的未捕获异常全部汇总到最后的
   // 「全程无页面异常」一步判定；任一来源出现异常即验收失败、退出码非 0。
@@ -409,7 +537,7 @@ async function main() {
     page.on("pageerror", (err) => pageErrors.main.push(String(err)));
 
     /**
-     * 为步骤 9–11 打开一个手机视口（420×900）的 /m 页并挂上 pageerror 采集。
+     * 为步骤 10–12 打开一个手机视口（420×900）的 /m 页并挂上 pageerror 采集。
      * 这三步的手机页原先借用桌面 context（1440×960），截图标着「手机页」却是
      * 桌面尺寸；独立 context 不带 recordVideo，因此不进手机侧录像。
      */
@@ -469,8 +597,8 @@ async function main() {
         const optionIds = await templateSelect
           .locator("option")
           .evaluateAll((options) => options.map((option) => option.getAttribute("data-template-id")));
-        if (optionIds.join(",") !== "photo-a4,scan1601-a4") {
-          throw new Error(`当前模板下拉框选项异常：${optionIds.join(" / ")}（期望 photo-a4 / scan1601-a4）`);
+        if (optionIds.join(",") !== TEMPLATE_IDS.join(",")) {
+          throw new Error(`当前模板下拉框选项异常：${optionIds.join(" / ")}（期望 ${TEMPLATE_IDS.join(" / ")}）`);
         }
         if ((await page.locator(".print-style, .print-style-select").count()) !== 0) {
           throw new Error("页面仍存在旧的「打印样式」控件");
@@ -485,7 +613,7 @@ async function main() {
     await runStep(
       {
         action: "新建粘贴单（金额/日期与大写）",
-        expected: `按当前模板（photo-a4）填写摘要、金额 ${DEMO.amount}、日期、经办人、附件数与模板专有字段「证明人」后，金额下方实时显示大写「${DEMO.amountUpper}」，右侧实时预览随之更新；提交进入预览并渲染 PDF`,
+        expected: `按当前模板（${DEFAULT_TEMPLATE}）填写摘要、金额 ${DEMO.amount}、日期、经办人、附件数与模板专有字段「证明人」后，金额下方实时显示大写「${DEMO.amountUpper}」，右侧实时预览随之更新；提交进入预览并渲染 PDF`,
         player: "main",
         failurePage: () => page,
       },
@@ -494,7 +622,7 @@ async function main() {
         await page.locator(".form-panel").waitFor({ state: "visible", timeout: 10000 });
         // 表单等当前模板读回来才渲染（.form-panel 先出现，.slip-form 后出现）。
         await page.locator(".slip-form").waitFor({ state: "visible", timeout: 10000 });
-        // 字段标签跟随当前模板：photo-a4 下摘要叫「费用名称」，并多出模板专有字段「证明人」。
+        // 字段标签跟随当前模板：simple-a4-hw 下摘要叫「费用名称」，并多出模板专有字段「证明人」。
         for (const label of ["费用名称", "金额", "日期", "经办人", "附单据", "证明人"]) {
           if ((await page.locator(".slip-form .field-label", { hasText: label }).count()) !== 1) {
             throw new Error(`新建页缺少当前模板的字段标签「${label}」`);
@@ -529,20 +657,20 @@ async function main() {
         await assertNoErrorPanel(page);
         desktopSlipId = (await page.locator(".preview-id").innerText()).trim();
         const created = await fetchSlip(base, desktopSlipId);
-        if (created.template_id !== "photo-a4") {
-          throw new Error(`新建的粘贴单应绑定当前模板 photo-a4，实际 ${created.template_id}`);
+        if (created.template_id !== DEFAULT_TEMPLATE) {
+          throw new Error(`新建的粘贴单应绑定当前模板 ${DEFAULT_TEMPLATE}，实际 ${created.template_id}`);
         }
         step.screenshots.push(await capture(page, "提交后进入预览页，PDF 已渲染", { selector: ".preview-panel" }));
         return `建单成功（${desktopSlipId}，模板 ${created.template_id}），大写自动生成「${DEMO.amountUpper}」，预览非白像素占比 ${ratio.toFixed(4)}`;
       },
     );
 
-    // 3 模板切换（photo-a4 → scan1601-a4 → photo-a4）。
+    // 3 模板切换（simple-a4-hw → standard-a4-rb → standard-a4-hw → simple-a4-rb → simple-a4-hw）。
     await runStep(
       {
-        action: "模板切换（photo-a4 / scan1601-a4）",
+        action: "模板切换（4 模板变体）",
         expected:
-          "顶栏把当前模板切到 scan1601-a4 并保存到服务端；新建页按新模板渲染字段（摘要标签变为「事由」、无「证明人」），右侧示意「合计金额」栏名印在金额行上方且两行不相交；按新模板建单后预览按新模板渲染；再切回 photo-a4；此前建的单子仍按 photo-a4",
+          "顶栏当前模板从 simple-a4-hw 切到 standard-a4-rb（摘要标签「事由」、无「证明人」、签字区 3 栏）→ standard-a4-hw（有「证明人」、签字区 4 栏）→ simple-a4-rb（无「证明人」、签字区 1 栏且带附单据）→ 切回 simple-a4-hw；每次按当前模板建单的 template_id 与版式绑定正确，此前建的单子模板不变",
         player: "main",
         failurePage: () => page,
       },
@@ -551,62 +679,142 @@ async function main() {
           throw new Error("上一步未创建粘贴单，无法验证模板切换");
         }
         const before = await fetchCurrentTemplate(base);
-        if (before !== "photo-a4") {
-          throw new Error(`初始当前模板应为 photo-a4，实际 ${before}`);
+        if (before !== DEFAULT_TEMPLATE) {
+          throw new Error(`初始当前模板应为 ${DEFAULT_TEMPLATE}，实际 ${before}`);
         }
         const templateSelect = page.locator(".template-switch");
-        await templateSelect.selectOption("scan1601-a4");
-        await waitForTemplate(base, "scan1601-a4");
+        const createdSlips = [{ id: desktopSlipId, templateId: DEFAULT_TEMPLATE }];
+        const assertCreated = async (slipId, templateId, label) => {
+          const slip = await fetchSlip(base, slipId);
+          if (slip.template_id !== templateId) {
+            throw new Error(`${label}：粘贴单 ${slipId} 的 template_id 应为 ${templateId}，实际 ${slip.template_id}`);
+          }
+          createdSlips.push({ id: slipId, templateId });
+          for (const item of createdSlips) {
+            const stored = await fetchSlip(base, item.id);
+            if (stored.template_id !== item.templateId) {
+              throw new Error(`切换当前模板不应改动已建单子的模板：${item.id} 应为 ${item.templateId}，实际 ${stored.template_id}`);
+            }
+          }
+        };
+        const openNewForm = async () => {
+          await page.locator(".app-nav button", { hasText: "新建粘贴单" }).click();
+          await page.locator(".slip-form").waitFor({ state: "visible", timeout: 10000 });
+        };
+        const assertFieldLabels = async (labels) => {
+          for (const label of labels) {
+            if ((await page.locator(".slip-form .field-label", { hasText: label }).count()) !== 1) {
+              throw new Error(`新建页字段标签未跟随当前模板（缺少「${label}」）`);
+            }
+          }
+        };
+        const assertNoWitness = async () => {
+          if ((await page.getByPlaceholder("例如：李四").count()) !== 0) {
+            throw new Error("当前模板的新建页不应出现模板专有字段「证明人」");
+          }
+        };
+        const fillAndCreate = async ({ attachments = "2", witness = "", beforeSubmit } = {}) => {
+          await page.getByPlaceholder("例如：购买财务室办公用品一批（打印纸、文件夹）").fill(DEMO.summary);
+          await page.getByPlaceholder("例如：1234.56").fill(DEMO.amount);
+          await page.locator('.slip-form input[type="date"]').fill(slipDate);
+          await page.getByPlaceholder("例如：张三").fill(DEMO.handler);
+          await page.getByPlaceholder("例如：3").fill(attachments);
+          if (witness !== "") {
+            await page.getByPlaceholder("例如：李四").fill(witness);
+          }
+          if (beforeSubmit) {
+            await beforeSubmit();
+          }
+          await page.getByRole("button", { name: "生成并预览" }).click();
+          const ratio = await waitCanvasRendered(page, "canvas.pdf-page");
+          await assertNoErrorPanel(page);
+          return { id: (await page.locator(".preview-id").innerText()).trim(), ratio };
+        };
+        let totalGap = 0;
+
+        // ① standard-a4-rb：标准版 + 报销人（无证明人、3 签字栏）。
+        await templateSelect.selectOption("standard-a4-rb");
+        await waitForTemplate(base, "standard-a4-rb");
         step.screenshots.push(
-          await capture(page, "顶栏「当前模板」切到「1601 版粘贴单（扫描版）」", { selector: ".template-switch" }),
+          await capture(page, "顶栏「当前模板」切到「标准粘贴单（报销人）」", { selector: ".template-switch" }),
         );
 
-        await page.locator(".app-nav button", { hasText: "新建粘贴单" }).click();
-        await page.locator(".slip-form").waitFor({ state: "visible", timeout: 10000 });
-        if ((await page.getByPlaceholder("例如：李四").count()) !== 0) {
-          throw new Error("scan1601-a4 的新建页不应出现模板专有字段「证明人」");
+        await openNewForm();
+        await assertNoWitness();
+        await assertFieldLabels(["事由", "合计金额", "报销人", "单据及附件共"]);
+        await assertSketchSignatureLabels(page, ["报销人：", "复核：", "批准："], "standard-a4-rb");
+        step.screenshots.push(
+          await capture(page, "按「标准粘贴单（报销人）」渲染的新建页：字段标签与右侧版式示意都随模板变化", { selector: ".form-panel" }),
+        );
+        const rbCreated = await fillAndCreate({
+          attachments: "2",
+          // 合计金额栏名与金额行是两行叠放，栏名必须在金额行上方且不相交（填入金额后断言）。
+          beforeSubmit: async () => {
+            totalGap = await assertTotalCellStacked(page, DEMO.amount);
+          },
+        });
+        await assertCreated(rbCreated.id, "standard-a4-rb", "standard-a4-rb");
+        const rbPreviewSub = (await page.locator(".preview-panel .panel-sub").first().innerText()).trim();
+        if (!rbPreviewSub.includes("标准粘贴单（报销人）")) {
+          throw new Error(`预览页未标明 standard-a4-rb 模板：${rbPreviewSub}`);
         }
-        for (const label of ["事由", "合计金额", "报销人", "单据及附件共"]) {
-          if ((await page.locator(".slip-form .field-label", { hasText: label }).count()) !== 1) {
-            throw new Error(`新建页字段标签未跟随新模板（缺少「${label}」）`);
+        step.screenshots.push(await capture(page, "按标准粘贴单（报销人）建单后的预览渲染", { selector: ".preview-panel" }));
+
+        // ② standard-a4-hw：标准版 + 经办人&证明人（有证明人、4 签字栏）。
+        await templateSelect.selectOption("standard-a4-hw");
+        await waitForTemplate(base, "standard-a4-hw");
+        await openNewForm();
+        if ((await page.getByPlaceholder("例如：李四").count()) !== 1) {
+          throw new Error("standard-a4-hw 的新建页应出现模板专有字段「证明人」");
+        }
+        await assertFieldLabels(["事由", "合计金额", "经办人", "单据及附件共"]);
+        await assertSketchSignatureLabels(page, ["经办人：", "证明人：", "复核：", "批准："], "standard-a4-hw");
+        step.screenshots.push(
+          await capture(page, "按「标准粘贴单（经办人+证明人）」渲染的新建页：出现「证明人」、签字区 4 栏", { selector: ".form-panel" }),
+        );
+        const hwCreated = await fillAndCreate({ attachments: "2", witness: "李四" });
+        await assertCreated(hwCreated.id, "standard-a4-hw", "standard-a4-hw");
+        const hwPreviewSub = (await page.locator(".preview-panel .panel-sub").first().innerText()).trim();
+        if (!hwPreviewSub.includes("标准粘贴单（经办人+证明人）")) {
+          throw new Error(`预览页未标明 standard-a4-hw 模板：${hwPreviewSub}`);
+        }
+        step.screenshots.push(await capture(page, "按标准粘贴单（经办人+证明人）建单后的预览渲染", { selector: ".preview-panel" }));
+
+        // ③ simple-a4-rb：简明版 + 报销人（无证明人、1 签字栏 + 附单据）。
+        await templateSelect.selectOption("simple-a4-rb");
+        await waitForTemplate(base, "simple-a4-rb");
+        await openNewForm();
+        await assertNoWitness();
+        await assertFieldLabels(["费用名称", "金额", "报销人", "附单据"]);
+        await assertSketchSignatureLabels(page, ["报销人："], "simple-a4-rb");
+        const simpleRbSketch = (await page.locator(".form-preview .sketch").textContent()) ?? "";
+        if (!simpleRbSketch.includes("附单据")) {
+          throw new Error("simple-a4-rb 的签字区应保留「附单据」");
+        }
+        step.screenshots.push(
+          await capture(page, "按「简明粘贴单（报销人）」渲染的新建页：签字区 1 栏并带附单据", { selector: ".form-panel" }),
+        );
+        const simpleRbCreated = await fillAndCreate({ attachments: "1" });
+        await assertCreated(simpleRbCreated.id, "simple-a4-rb", "simple-a4-rb");
+        const simpleRbPreviewSub = (await page.locator(".preview-panel .panel-sub").first().innerText()).trim();
+        if (!simpleRbPreviewSub.includes("简明粘贴单（报销人）")) {
+          throw new Error(`预览页未标明 simple-a4-rb 模板：${simpleRbPreviewSub}`);
+        }
+        step.screenshots.push(await capture(page, "按简明粘贴单（报销人）建单后的预览渲染", { selector: ".preview-panel" }));
+
+        // ④ 切回默认模板 simple-a4-hw；此前建的所有单子模板保持不变。
+        await templateSelect.selectOption(DEFAULT_TEMPLATE);
+        await waitForTemplate(base, DEFAULT_TEMPLATE);
+        for (const item of createdSlips) {
+          const stored = await fetchSlip(base, item.id);
+          if (stored.template_id !== item.templateId) {
+            throw new Error(`切回默认模板后旧单模板被改动：${item.id} 应为 ${item.templateId}，实际 ${stored.template_id}`);
           }
         }
-        await page.getByPlaceholder("例如：购买财务室办公用品一批（打印纸、文件夹）").fill(DEMO.summary);
-        await page.getByPlaceholder("例如：1234.56").fill(DEMO.amount);
-        await page.locator('.slip-form input[type="date"]').fill(slipDate);
-        await page.getByPlaceholder("例如：张三").fill(DEMO.handler);
-        await page.getByPlaceholder("例如：3").fill("2");
-        // R-1：合计金额栏名与金额行是两行叠放，栏名必须在金额行上方且不相交。
-        const totalGap = await assertTotalCellStacked(page, DEMO.amount);
         step.screenshots.push(
-          await capture(page, "按新模板渲染的新建页：字段标签与右侧版式示意都随模板变化", { selector: ".form-panel" }),
+          await capture(page, "顶栏「当前模板」切回「简明粘贴单（经办人+证明人）」", { selector: ".template-switch" }),
         );
-        await page.getByRole("button", { name: "生成并预览" }).click();
-        const scanRatio = await waitCanvasRendered(page, "canvas.pdf-page");
-        await assertNoErrorPanel(page);
-        switchedSlipId = (await page.locator(".preview-id").innerText()).trim();
-        const created = await fetchSlip(base, switchedSlipId);
-        if (created.template_id !== "scan1601-a4") {
-          throw new Error(`按新模板建的单应绑定 scan1601-a4，实际 ${created.template_id}`);
-        }
-        const previewSub = (await page.locator(".preview-panel .panel-sub").first().innerText()).trim();
-        if (!previewSub.includes("1601 版粘贴单（扫描版）")) {
-          throw new Error(`预览页未标明新模板：${previewSub}`);
-        }
-        step.screenshots.push(await capture(page, "按新模板建单后的预览渲染", { selector: ".preview-panel" }));
-
-        // 已建的单子永远按它自己的模板渲染：切换当前模板不影响此前的单子。
-        const earlier = await fetchSlip(base, desktopSlipId);
-        if (earlier.template_id !== "photo-a4") {
-          throw new Error(`切换当前模板不应改动已建单子的模板，${desktopSlipId} 变成了 ${earlier.template_id}`);
-        }
-
-        await templateSelect.selectOption("photo-a4");
-        await waitForTemplate(base, "photo-a4");
-        step.screenshots.push(
-          await capture(page, "顶栏「当前模板」切回「绿印粘贴单（照片版）」", { selector: ".template-switch" }),
-        );
-        return `当前模板 scan1601-a4 → photo-a4 均已保存到服务端；按 scan1601-a4 建单 ${switchedSlipId}（预览非白像素占比 ${scanRatio.toFixed(4)}；合计金额栏名与金额行基线间距 ${totalGap.toFixed(3)}mm），${desktopSlipId} 仍为 photo-a4`;
+        return `当前模板 standard-a4-rb → standard-a4-hw → simple-a4-rb → ${DEFAULT_TEMPLATE} 均已保存到服务端；建单 ${rbCreated.id}（standard-a4-rb，非白占比 ${rbCreated.ratio.toFixed(4)}）、${hwCreated.id}（standard-a4-hw，非白占比 ${hwCreated.ratio.toFixed(4)}）、${simpleRbCreated.id}（simple-a4-rb，非白占比 ${simpleRbCreated.ratio.toFixed(4)}）；合计金额栏名与金额行基线间距 ${totalGap.toFixed(3)}mm；${desktopSlipId} 仍为 ${DEFAULT_TEMPLATE}`;
       },
     );
 
@@ -614,7 +822,7 @@ async function main() {
     await runStep(
       {
         action: "/app 预览（pdf.js canvas 非白）",
-        expected: "重新进入预览后 canvas 正常渲染出粘贴单内容（非纯白），无错误面板；该单按它绑定的模板 photo-a4 渲染，当前模板已切回 photo-a4",
+        expected: `重新进入预览后 canvas 正常渲染出粘贴单内容（非纯白），无错误面板；该单按它绑定的模板 ${DEFAULT_TEMPLATE} 渲染，当前模板已切回 ${DEFAULT_TEMPLATE}`,
         player: "main",
         failurePage: () => page,
       },
@@ -630,19 +838,100 @@ async function main() {
           throw new Error(`canvas 数量为 ${count}（期望 1）`);
         }
         const current = await fetchCurrentTemplate(base);
-        if (current !== "photo-a4") {
-          throw new Error(`当前模板应为 photo-a4，实际 ${current}`);
+        if (current !== DEFAULT_TEMPLATE) {
+          throw new Error(`当前模板应为 ${DEFAULT_TEMPLATE}，实际 ${current}`);
         }
         const slip = await fetchSlip(base, desktopSlipId);
-        if (slip.template_id !== "photo-a4" || !slip.template_name.includes("绿印粘贴单")) {
-          throw new Error(`该单应按 photo-a4 渲染，实际 ${slip.template_id} / ${slip.template_name}`);
+        if (slip.template_id !== DEFAULT_TEMPLATE || !slip.template_name.includes("简明粘贴单")) {
+          throw new Error(`该单应按 ${DEFAULT_TEMPLATE} 渲染，实际 ${slip.template_id} / ${slip.template_name}`);
         }
-        step.screenshots.push(await capture(page, "绿印粘贴单（照片版）模板下的预览渲染", { selector: ".pdf-pages" }));
+        step.screenshots.push(await capture(page, "简明粘贴单（经办人+证明人）模板下的预览渲染", { selector: ".pdf-pages" }));
         return `canvas 正常渲染（非白像素占比 ${ratio.toFixed(4)}，数量 1），单据模板 ${slip.template_id}，当前模板 ${current}`;
       },
     );
 
-    // 5 resize 与返回重进。
+    // 5 预印颜色（设置 → PDF 采样 → 恢复默认）。
+    await runStep(
+      {
+        action: "预印颜色（配置生效与恢复）",
+        expected: `PUT /api/settings/print-color 把预印色改为 ${CUSTOM_PRINT_COLOR} 后 GET /api/settings/template 返回新色；重新打开预览 PDF，预印框线像素接近 ${CUSTOM_PRINT_COLOR} 且黑色文字仍在；恢复 ${DEFAULT_PRINT_COLOR} 后 GET 与预览像素均恢复默认绿`,
+        player: "main",
+        failurePage: () => page,
+      },
+      async (step) => {
+        if (!desktopSlipId) {
+          throw new Error("未创建粘贴单，无法验证预印颜色");
+        }
+        const settings = await fetchTemplateSettings(base);
+        if (settings.color !== DEFAULT_PRINT_COLOR) {
+          throw new Error(`初始预印色应为 ${DEFAULT_PRINT_COLOR}，实际 ${settings.color || "未下发"}`);
+        }
+        const baseline = await sampleCanvasInk(page, "canvas.pdf-page");
+        if (!baseline) {
+          throw new Error("未找到预览 PDF canvas，无法采样预印色");
+        }
+        const baselineThreshold = inkPixelThreshold(baseline);
+        if (baseline.greenPixels < baselineThreshold) {
+          throw new Error(`默认色预览中未采样到足够的预印绿像素（${baseline.greenPixels} < ${baselineThreshold}）`);
+        }
+        if (baseline.targetPixels >= baselineThreshold) {
+          throw new Error(`改色前预览不应出现 ${CUSTOM_PRINT_COLOR} 像素（${baseline.targetPixels}）`);
+        }
+
+        await setPrintColor(base, CUSTOM_PRINT_COLOR);
+        let changed = null;
+        let restored = null;
+        try {
+          const changedSettings = await fetchTemplateSettings(base);
+          if (changedSettings.color !== CUSTOM_PRINT_COLOR) {
+            throw new Error(`GET /api/settings/template 的 color 应为 ${CUSTOM_PRINT_COLOR}，实际 ${changedSettings.color}`);
+          }
+          await reopenSlip(page, desktopSlipId);
+          await waitCanvasRendered(page, "canvas.pdf-page");
+          changed = await sampleCanvasInk(page, "canvas.pdf-page");
+          if (!changed) {
+            throw new Error("改色后未找到预览 PDF canvas，无法采样预印色");
+          }
+          const changedThreshold = inkPixelThreshold(changed);
+          if (changed.targetPixels < changedThreshold) {
+            throw new Error(`改色后预览中 ${CUSTOM_PRINT_COLOR} 预印像素过少（${changed.targetPixels} < ${changedThreshold}）`);
+          }
+          if (changed.greenPixels >= changed.targetPixels * 0.1) {
+            throw new Error(`改色后预览中仍有过多默认绿像素（绿 ${changed.greenPixels} vs 新色 ${changed.targetPixels}）`);
+          }
+          if (changed.darkPixels < changedThreshold) {
+            throw new Error(`改色后预览中黑色文字像素过少（${changed.darkPixels} < ${changedThreshold}）`);
+          }
+          step.screenshots.push(
+            await capture(page, `预印色 ${CUSTOM_PRINT_COLOR} 下的 PDF 预览（框线变色、黑色文字仍在）`, { selector: ".pdf-pages" }),
+          );
+        } finally {
+          // 即使上面的断言失败也恢复默认色，避免后续步骤被脏状态干扰。
+          await setPrintColor(base, DEFAULT_PRINT_COLOR);
+          const restoredSettings = await fetchTemplateSettings(base);
+          if (restoredSettings.color !== DEFAULT_PRINT_COLOR) {
+            throw new Error(`恢复后 GET /api/settings/template 的 color 应为 ${DEFAULT_PRINT_COLOR}，实际 ${restoredSettings.color}`);
+          }
+          await reopenSlip(page, desktopSlipId);
+          await waitCanvasRendered(page, "canvas.pdf-page");
+          restored = await sampleCanvasInk(page, "canvas.pdf-page");
+          if (!restored) {
+            throw new Error("恢复默认色后未找到预览 PDF canvas，无法采样预印色");
+          }
+          const restoredThreshold = inkPixelThreshold(restored);
+          if (restored.greenPixels < restoredThreshold) {
+            throw new Error(`恢复默认色后预览中预印绿像素过少（${restored.greenPixels} < ${restoredThreshold}）`);
+          }
+          if (restored.targetPixels >= restoredThreshold) {
+            throw new Error(`恢复默认色后预览不应再有 ${CUSTOM_PRINT_COLOR} 像素（${restored.targetPixels}）`);
+          }
+          step.screenshots.push(await capture(page, `恢复默认预印色 ${DEFAULT_PRINT_COLOR} 后的 PDF 预览`, { selector: ".pdf-pages" }));
+        }
+        return `预印色 ${DEFAULT_PRINT_COLOR} → ${CUSTOM_PRINT_COLOR} → ${DEFAULT_PRINT_COLOR}：新色像素 ${baseline.targetPixels}→${changed.targetPixels}→${restored.targetPixels}，默认绿像素 ${baseline.greenPixels}→${changed.greenPixels}→${restored.greenPixels}，黑色文字像素 ${changed.darkPixels}`;
+      },
+    );
+
+    // 6 resize 与返回重进。
     await runStep(
       {
         action: "resize 与返回重进复渲染",
@@ -684,7 +973,7 @@ async function main() {
       },
     );
 
-    // 6 旧 API 全集合删除模拟。
+    // 7 旧 API 全集合删除模拟。
     await runStep(
       {
         action: "旧 API 全集合删除模拟（page + worker realm）",
@@ -742,7 +1031,7 @@ async function main() {
       },
     );
 
-    // 7 /m 手机页（独立录像）。
+    // 8 /m 手机页（独立录像）。
     mobileClockStart = Date.now();
     await runStep(
       {
@@ -785,7 +1074,7 @@ async function main() {
           throw new Error(`手机页不应出现模板选择控件：${templateControls.join(" | ")}`);
         }
         const header = (await mobilePage.locator(".app-header").innerText()).replace(/\s+/g, " ").trim();
-        if (!header.includes("绿印粘贴单")) {
+        if (!header.includes("简明粘贴单")) {
           throw new Error(`手机页未标明当前模板：${header}`);
         }
 
@@ -804,8 +1093,8 @@ async function main() {
         }
         const created = await createResp.json();
         const current = await fetchCurrentTemplate(base);
-        if (current !== "photo-a4") {
-          throw new Error(`当前模板应为 photo-a4，实际 ${current}`);
+        if (current !== DEFAULT_TEMPLATE) {
+          throw new Error(`当前模板应为 ${DEFAULT_TEMPLATE}，实际 ${current}`);
         }
         if (created.template_id !== current || created.source !== "mobile") {
           throw new Error(`手机建单应跟随当前模板：template_id=${created.template_id} source=${created.source}（当前 ${current}）`);
@@ -836,12 +1125,12 @@ async function main() {
       },
     );
 
-    // 8 手机页跟随模板变更（再填一张 / 提交失败自动重载 / 未声明 extra 丢弃）。
+    // 9 手机页跟随模板变更（再填一张 / 提交失败自动重载 / 未声明 extra 丢弃）。
     await runStep(
       {
         action: "/m 手机页跟随模板变更",
         expected:
-          "桌面切到 scan1601-a4 后，「再填一张」按新模板重建表单（无「证明人」）并能按新模板建单；桌面切回 photo-a4 而手机页未刷新时，提交被拒（400 field_required）后自动重载模板、保留已填公共字段、出现「证明人」与提示，补填后可建单；建单请求里模板未声明的 extra key 被丢弃、不落库",
+          "桌面切到 standard-a4-rb 后，「再填一张」按新模板重建表单（无「证明人」）并能按新模板建单；桌面切回 simple-a4-hw 而手机页未刷新时，提交被拒（400 field_required）后自动重载模板、保留已填公共字段、出现「证明人」与提示，补填后可建单；建单请求里模板未声明的 extra key 被丢弃、不落库",
         player: "mobile",
         failurePage: () => mobilePage,
       },
@@ -849,15 +1138,15 @@ async function main() {
         if (!mobilePage) {
           throw new Error("上一步未打开手机页，无法验证模板变更");
         }
-        // 手机页跟随模板变更 ①：桌面把当前模板切到 scan1601-a4，「再填一张」必须按新模板
+        // 手机页跟随模板变更 ①：桌面把当前模板切到 standard-a4-rb，「再填一张」必须按新模板
         // 重建表单（不再出现「证明人」），并能按新模板正常建单。
         const restartButton = mobilePage.getByRole("button", { name: "再填一张" });
-        await setCurrentTemplate(base, "scan1601-a4");
+        await setCurrentTemplate(base, "standard-a4-rb");
         await restartButton.click();
         await mobilePage.locator(".slip-form").waitFor({ state: "visible", timeout: 20000 });
-        const headerScan = (await mobilePage.locator(".app-header").innerText()).replace(/\s+/g, " ").trim();
-        if (!headerScan.includes("1601 版粘贴单")) {
-          throw new Error(`「再填一张」后页头未跟随新模板：${headerScan}`);
+        const headerRb = (await mobilePage.locator(".app-header").innerText()).replace(/\s+/g, " ").trim();
+        if (!headerRb.includes("标准粘贴单（报销人）")) {
+          throw new Error(`「再填一张」后页头未跟随新模板：${headerRb}`);
         }
         if ((await mobilePage.locator(mobileExtraFieldId("witness")).count()) !== 0) {
           throw new Error("「再填一张」后仍出现旧模板的「证明人」输入框");
@@ -869,35 +1158,35 @@ async function main() {
           attachments: "1",
         });
         step.screenshots.push(
-          await capture(mobilePage, "桌面切到 1601 版后「再填一张」：表单按新模板渲染，没有「证明人」", { selector: ".slip-form" }),
+          await capture(mobilePage, "桌面切到标准粘贴单（报销人）后「再填一张」：表单按新模板渲染，没有「证明人」", { selector: ".slip-form" }),
         );
-        const [scanResp] = await Promise.all([
+        const [rbResp] = await Promise.all([
           mobilePage.waitForResponse(
             (resp) => resp.request().method() === "POST" && resp.url().endsWith("/api/slips"),
           ),
           mobilePage.getByRole("button", { name: "提交并生成 PDF" }).click(),
         ]);
-        if (scanResp.status() !== 201) {
-          throw new Error(`「再填一张」后按新模板建单失败：HTTP ${scanResp.status()}`);
+        if (rbResp.status() !== 201) {
+          throw new Error(`「再填一张」后按新模板建单失败：HTTP ${rbResp.status()}`);
         }
-        const scanCreated = await scanResp.json();
-        if (scanCreated.template_id !== "scan1601-a4") {
-          throw new Error(`「再填一张」后的单应绑定 scan1601-a4，实际 ${scanCreated.template_id}`);
+        const rbCreated = await rbResp.json();
+        if (rbCreated.template_id !== "standard-a4-rb") {
+          throw new Error(`「再填一张」后的单应绑定 standard-a4-rb，实际 ${rbCreated.template_id}`);
         }
         await mobilePage.locator(".slip-result").waitFor({ state: "visible", timeout: 20000 });
 
-        // 手机页跟随模板变更 ②：先让手机页停在 scan1601-a4 的表单上（此时桌面仍是
-        // scan1601-a4，「再填一张」重载到的也是它），再把桌面切回 photo-a4——
-        // 手机页不刷新，提交的就是过期模板的表单。服务端按 photo-a4 拒绝
+        // 手机页跟随模板变更 ②：先让手机页停在 standard-a4-rb 的表单上（此时桌面仍是
+        // standard-a4-rb，「再填一张」重载到的也是它），再把桌面切回 simple-a4-hw——
+        // 手机页不刷新，提交的就是过期模板的表单。服务端按 simple-a4-hw 拒绝
         // （缺 witness），页面应自动重载模板、保留已填公共字段、出现「证明人」
         // 输入框与一行提示，而不是只显示无从修正的错误。
         await restartButton.click();
         await mobilePage.locator(".slip-form").waitFor({ state: "visible", timeout: 20000 });
         const staleHeader = (await mobilePage.locator(".app-header").innerText()).replace(/\s+/g, " ").trim();
-        if (!staleHeader.includes("1601 版粘贴单") || (await mobilePage.locator(mobileExtraFieldId("witness")).count()) !== 0) {
-          throw new Error(`切换前手机页应为 scan1601-a4 的表单（无「证明人」）：${staleHeader}`);
+        if (!staleHeader.includes("标准粘贴单（报销人）") || (await mobilePage.locator(mobileExtraFieldId("witness")).count()) !== 0) {
+          throw new Error(`切换前手机页应为 standard-a4-rb 的表单（无「证明人」）：${staleHeader}`);
         }
-        await setCurrentTemplate(base, "photo-a4");
+        await setCurrentTemplate(base, DEFAULT_TEMPLATE);
         await fillMobileForm(mobilePage, {
           summary: "购买硒鼓与打印纸",
           amount: "128.00",
@@ -962,7 +1251,7 @@ async function main() {
           throw new Error(`重载模板后补填证明人再提交失败：HTTP ${retryResp.status()}`);
         }
         const retried = await retryResp.json();
-        if (retried.template_id !== "photo-a4" || retried.extra?.witness !== "周八") {
+        if (retried.template_id !== DEFAULT_TEMPLATE || retried.extra?.witness !== "周八") {
           throw new Error(`重载模板后建单结果不符：${JSON.stringify(retried)}`);
         }
         await mobilePage.locator(".slip-result").waitFor({ state: "visible", timeout: 20000 });
@@ -985,8 +1274,8 @@ async function main() {
           throw new Error(`携带多余 extra key 的建单应成功：HTTP ${undeclaredResp.status}`);
         }
         const undeclared = await undeclaredResp.json();
-        if (undeclared.template_id !== "photo-a4") {
-          throw new Error(`手机建单应跟随当前模板 photo-a4，实际 ${undeclared.template_id}`);
+        if (undeclared.template_id !== DEFAULT_TEMPLATE) {
+          throw new Error(`手机建单应跟随当前模板 ${DEFAULT_TEMPLATE}，实际 ${undeclared.template_id}`);
         }
         if (JSON.stringify(undeclared.extra) !== JSON.stringify({ witness: "郑十" })) {
           throw new Error(`未声明的 extra key 应被丢弃，响应 extra = ${JSON.stringify(undeclared.extra)}`);
@@ -999,11 +1288,11 @@ async function main() {
         if (pageErrors.mobile.length > 0) {
           throw new Error(`手机页出现页面异常：${pageErrors.mobile.join(" | ")}`);
         }
-        return `切到 scan1601-a4 后「再填一张」按新模板重建并建单 ${scanCreated.id}；切回 photo-a4 后提交被拒（400 field_required）→ 自动重载并保留公共字段，补填证明人后建单 ${retried.id}；未声明的 extra key（future_field）未落库；无页面异常`;
+        return `切到 standard-a4-rb 后「再填一张」按新模板重建并建单 ${rbCreated.id}；切回 ${DEFAULT_TEMPLATE} 后提交被拒（400 field_required）→ 自动重载并保留公共字段，补填证明人后建单 ${retried.id}；未声明的 extra key（future_field）未落库；无页面异常`;
       },
     );
 
-    // 9 摘要空白口径。
+    // 10 摘要空白口径。
     await runStep(
       {
         action: "摘要空白口径（桌面/手机/服务端一致）",
@@ -1038,7 +1327,7 @@ async function main() {
       },
     );
 
-    // 10 摘要长度上限同源。
+    // 11 摘要长度上限同源。
     await runStep(
       {
         action: "摘要长度上限同源（桌面/手机/服务端一致）",
@@ -1073,7 +1362,7 @@ async function main() {
       },
     );
 
-    // 11 姓名长度口径。
+    // 12 姓名长度口径。
     await runStep(
       {
         action: "姓名长度口径（桌面/手机/服务端一致）",
@@ -1115,7 +1404,7 @@ async function main() {
       },
     );
 
-    // 12 保存示例 PDF。
+    // 13 保存示例 PDF。
     await runStep(
       {
         action: "保存示例粘贴单 PDF",
@@ -1329,7 +1618,7 @@ async function main() {
     detail: step.actual,
   }));
   // 三处来源的页面异常并成一张合集：最后一步统一判定，退出码也只看这张合集
-  // （各步自己的判定照旧保留）。步骤 9–11 另开的 /m 页此前只采集不判定，
+  // （各步自己的判定照旧保留）。步骤 10–12 另开的 /m 页此前只采集不判定，
   // 靠这里兜住，否则那三步手机页上的未捕获异常会被漏放。
   const pageErrorSources = [
     ["主流程", pageErrors.main],

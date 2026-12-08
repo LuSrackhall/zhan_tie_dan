@@ -5,26 +5,29 @@
  *
  *  1. 产物静态检查：internal/webassets/dist 下全部 JS 的 `static{` 计数为 0
  *     （旧 WebKit 不认 ES2022 class static block，构建目标必须完成降级）；
- *  2. 桌面 /app 预览：打开一张粘贴单的全屏预览，canvas 实际渲染出内容（非纯白）；
- *  3. resize 复渲染：resize → 连续两次 resize → 返回列表再进入，
+ *  2. 模板注册表与 4 个变体：默认模板 simple-a4-hw，下拉恰有 4 项
+ *     （simple-a4-hw,simple-a4-rb,standard-a4-hw,standard-a4-rb，顺序固定），
+ *     逐一断言证明人字段与签字栏数（简明 hw 2 栏 / rb 1 栏，标准 hw 4 栏 / rb 3 栏）；
+ *  3. 桌面 /app 预览：打开一张粘贴单的全屏预览，canvas 实际渲染出内容（非纯白）；
+ *  4. resize 复渲染：resize → 连续两次 resize → 返回列表再进入，
  *     canvas 均正常且不出现错误态；
- *  4. 旧 API 删除模拟：page realm 与 worker realm 前置删除
+ *  5. 旧 API 删除模拟：page realm 与 worker realm 前置删除
  *     Safari 15 缺失 API 全集合（Promise.try / Promise.withResolvers /
  *     structuredClone / Object.hasOwn / Array.at / Array.findLast /
  *     DecompressionStream / OffscreenCanvas），/app 与 /m 预览仍须渲染。
  *     worker realm 的删除由脚本内置反向代理在 worker 产物响应前注入，
  *     页面用 Playwright init script 删除。
- *  5. 摘要空白口径：「甲 乙 丙 丁 戊」在桌面与手机端都显示
+ *  6. 摘要空白口径：「甲 乙 丙 丁 戊」在桌面与手机端都显示
  *     「有效 5 字」并禁用提交，6 个有效字放行；服务端对同一摘要返回
  *     400 summary_too_short。
- *  6. 摘要长度上限同源：上限由服务端接口下发，桌面端 121 个字被拦截，手机端
+ *  7. 摘要长度上限同源：上限由服务端接口下发，桌面端 121 个字被拦截，手机端
  *     按码点计数（121 个字计数显示 121/120、提交禁用），恰好 120 个字两端提示
  *     已达上限并可提交；服务端对 121 个字返回 400 field_too_long。
- *  7. 姓名长度口径：经办人「19 字 + 1 个内部空格 + 1 字」在手机端被本地拦截并
+ *  8. 姓名长度口径：经办人「19 字 + 1 个内部空格 + 1 字」在手机端被本地拦截并
  *     提示「最多 20 个字」、不发 POST，「20 字无空格」可建单；桌面端同一输入
  *     同样拦截；服务端对 21 个码点返回 400 field_too_long。
  *
- * 播种的粘贴单与手机表单都按「当前模板」（默认 photo-a4）填齐必填项：金额、
+ * 播种的粘贴单与手机表单都按「当前模板」（默认 simple-a4-hw）填齐必填项：金额、
  * 附件数与模板专有字段「证明人」缺一不可，摘要至少 6 个有效字。
  *
  * 另有对照模式 SMOKE_EXPECT_OLD_API_FAILURE=1：只跑旧 API 删除模拟并期望
@@ -90,10 +93,144 @@ const distDir = path.join(repoRoot, "internal", "webassets", "dist");
 const EXPECT_FAILURE = process.env.SMOKE_EXPECT_OLD_API_FAILURE === "1";
 const KEEP_TMP = process.env.SMOKE_KEEP === "1";
 
+/** 内置模板 ID（顺序即下拉框顺序）与各变体的证明人字段/签字栏期望。 */
+const TEMPLATE_IDS = ["simple-a4-hw", "simple-a4-rb", "standard-a4-hw", "standard-a4-rb"];
+const TEMPLATE_NAMES = [
+  "简明粘贴单（经办人+证明人）",
+  "简明粘贴单（报销人）",
+  "标准粘贴单（经办人+证明人）",
+  "标准粘贴单（报销人）",
+];
+const TEMPLATE_VARIANTS = {
+  "simple-a4-hw": { witness: true, signatureLabels: ["经办人：", "证明人："] },
+  "simple-a4-rb": { witness: false, signatureLabels: ["报销人："] },
+  "standard-a4-hw": { witness: true, signatureLabels: ["经办人：", "证明人：", "复核：", "批准："] },
+  "standard-a4-rb": { witness: false, signatureLabels: ["报销人：", "复核：", "批准："] },
+};
+
 const results = [];
 function record(name, ok, detail = "") {
   results.push({ name, ok, detail });
   console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? ` — ${detail}` : ""}`);
+}
+
+async function fetchTemplateSettings(baseUrl) {
+  const resp = await fetch(`${baseUrl}/api/settings/template`);
+  if (!resp.ok) {
+    throw new Error(`读取模板设置失败：HTTP ${resp.status}`);
+  }
+  return resp.json();
+}
+
+async function waitForTemplate(baseUrl, templateId, timeoutMs = 10000) {
+  const deadline = Date.now() + timeoutMs;
+  let last = "";
+  while (Date.now() < deadline) {
+    last = (await fetchTemplateSettings(baseUrl)).template ?? "";
+    if (last === templateId) {
+      return;
+    }
+    await delay(120);
+  }
+  throw new Error(`当前模板未在超时内变为 ${templateId}（当前 ${last || "未下发"}）`);
+}
+
+async function setCurrentTemplate(baseUrl, templateId) {
+  const resp = await fetch(`${baseUrl}/api/settings/template`, {
+    method: "PUT",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ template: templateId }),
+  });
+  if (!resp.ok) {
+    throw new Error(`切换当前模板到 ${templateId} 失败：HTTP ${resp.status} ${await resp.text()}`);
+  }
+  await waitForTemplate(baseUrl, templateId);
+}
+
+/** 读取新建页右侧版式示意里的签字栏标签（如「经办人：」「复核：」）。 */
+async function sketchSignatureLabels(page) {
+  return page.evaluate(() => {
+    const svg = document.querySelector(".form-preview .sketch");
+    if (!svg) {
+      return null;
+    }
+    const signatureLabels = new Set(["经办人：", "报销人：", "证明人：", "复核：", "批准："]);
+    return [...svg.querySelectorAll("text")]
+      .map((el) => (el.textContent ?? "").trim())
+      .filter((text) => signatureLabels.has(text));
+  });
+}
+
+/**
+ * 模板注册表与 4 个变体：接口与下拉框都恰有 4 个新模板（顺序固定），默认
+ * simple-a4-hw；逐模板打开新建页，断言「证明人」字段有无与签字栏数差异。
+ */
+async function checkTemplateVariants(browser, baseUrl) {
+  const settings = await fetchTemplateSettings(baseUrl);
+  const ids = (settings.templates ?? []).map((template) => template.id);
+  if (ids.join(",") !== TEMPLATE_IDS.join(",")) {
+    throw new Error(`内置模板应恰为 ${TEMPLATE_IDS.join(",")}（顺序固定），实际 ${ids.join(",") || "无"}`);
+  }
+  const names = (settings.templates ?? []).map((template) => template.name);
+  if (names.join(",") !== TEMPLATE_NAMES.join(",")) {
+    throw new Error(`内置模板显示名不符：${names.join(" / ") || "无"}`);
+  }
+  if (settings.template !== "simple-a4-hw") {
+    throw new Error(`默认模板应为 simple-a4-hw，实际 ${settings.template}`);
+  }
+  record("模板注册表 4 项且顺序正确", true, ids.join(","));
+  record("模板显示名 4 项正确", true, names.join(" / "));
+  record("默认模板 simple-a4-hw", true, settings.template);
+
+  const context = await browser.newContext({ viewport: { width: 1000, height: 700 } });
+  const page = await context.newPage();
+  const pageErrors = [];
+  page.on("pageerror", (err) => pageErrors.push(String(err)));
+  try {
+    await page.goto(`${baseUrl}/app/`, { waitUntil: "domcontentloaded" });
+    const select = page.locator(".template-switch");
+    await select.waitFor({ state: "visible", timeout: 20000 });
+    const optionIds = await select.locator("option").evaluateAll((options) =>
+      options.map((option) => option.getAttribute("data-template-id")),
+    );
+    if (optionIds.join(",") !== TEMPLATE_IDS.join(",")) {
+      throw new Error(`模板下拉框选项应为 ${TEMPLATE_IDS.join(",")}，实际 ${optionIds.join(",") || "无"}`);
+    }
+    record("模板下拉框 4 项且顺序正确", true, optionIds.join(","));
+
+    for (const templateId of TEMPLATE_IDS) {
+      const variant = TEMPLATE_VARIANTS[templateId];
+      await select.selectOption(templateId);
+      await waitForTemplate(baseUrl, templateId);
+      await page.locator(".app-nav button", { hasText: "粘贴单列表" }).click();
+      await page.locator(".list-panel").waitFor({ state: "visible", timeout: 10000 });
+      await page.locator(".app-nav button", { hasText: "新建粘贴单" }).click();
+      await page.locator(".slip-form").waitFor({ state: "visible", timeout: 10000 });
+      const witnessCount = await page.getByPlaceholder("例如：李四").count();
+      if (variant.witness !== (witnessCount === 1)) {
+        throw new Error(`模板 ${templateId} 的「证明人」字段应${variant.witness ? "存在" : "不存在"}，实际 ${witnessCount} 个`);
+      }
+      const labels = await sketchSignatureLabels(page);
+      if (!labels || labels.join(",") !== variant.signatureLabels.join(",")) {
+        throw new Error(
+          `模板 ${templateId} 的签字栏应 ${variant.signatureLabels.length} 栏（${variant.signatureLabels.join(" / ")}），实际 ${
+            labels ? `${labels.length} 栏（${labels.join(" / ") || "无"}）` : "未找到版式示意"
+          }`,
+        );
+      }
+      record(
+        `模板 ${templateId}：证明人字段${variant.witness ? "有" : "无"}、签字栏 ${variant.signatureLabels.length} 栏`,
+        true,
+        labels.join(" / "),
+      );
+    }
+
+    await setCurrentTemplate(baseUrl, "simple-a4-hw");
+    record("模板变体检查后恢复默认 simple-a4-hw", true);
+    record("模板变体检查无页面异常", pageErrors.length === 0, pageErrors.join(" | ") || "无 pageerror");
+  } finally {
+    await context.close();
+  }
 }
 
 /** 桌面 /app：打开全屏预览 → resize x2 → 返回列表再进入。 */
@@ -369,7 +506,7 @@ async function main() {
     server = await startServer(bin, workDir);
     console.log(`-- 服务已就绪：http://127.0.0.1:${server.port}`);
 
-    // 播种一张桌面粘贴单（列表默认只看有效单）。当前模板默认是 photo-a4：
+    // 播种一张桌面粘贴单（列表默认只看有效单）。当前模板默认是 simple-a4-hw：
     // 金额、附件数与模板专有字段「证明人」都是必填，摘要至少 6 个有效字。
     const seedResp = await fetch(`http://127.0.0.1:${server.port}/api/slips`, {
       method: "POST",
@@ -401,13 +538,16 @@ async function main() {
       return;
     }
 
-    // 1-3：桌面正常流程（预览渲染 + resize + 返回重进）。
+    // 2：模板注册表与 4 个变体（证明人字段与签字栏差异）。
+    await checkTemplateVariants(browser, baseUrl);
+
+    // 3-4：桌面正常流程（预览渲染 + resize + 返回重进）。
     await checkDesktopFlow(browser, baseUrl, seedSlip.id, {
       simulateOldApis: false,
       label: "/app",
     });
 
-    // 4：旧 API 删除模拟 —— /app 与 /m 都必须正常渲染。
+    // 5：旧 API 删除模拟 —— /app 与 /m 都必须正常渲染。
     const proxy = await startProxy(server.port, { patchWorker: true });
     try {
       const patchedBase = `http://127.0.0.1:${proxy.port}`;
@@ -427,11 +567,11 @@ async function main() {
       await proxy.close();
     }
 
-    // 5：摘要空白口径——桌面/手机/服务端三方一致。
+    // 6：摘要空白口径——桌面/手机/服务端三方一致。
     await checkSummaryWhitespace(browser, baseUrl);
-    // 6：摘要长度上限同源——桌面/手机/服务端读同一个接口值。
+    // 7：摘要长度上限同源——桌面/手机/服务端读同一个接口值。
     await checkSummaryMaxLength(browser, baseUrl);
-    // 7：姓名长度口径——手机端按码点计数，内部空白也算字。
+    // 8：姓名长度口径——手机端按码点计数，内部空白也算字。
     await checkNameLength(browser, baseUrl);
 
     finish(results.every((item) => item.ok));

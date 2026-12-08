@@ -3,13 +3,32 @@
 单位内部使用的原始凭证粘贴单工具：桌面端按模板生成、预览、打印 A4 横版粘贴单，
 手机扫码即可填单/下载 PDF，所有数据只存本机、不出内网，单文件绿色免安装。
 
-- 模板：内置「绿印粘贴单（照片版）」与「1601 版粘贴单（扫描版）」两个模板，
-  顶栏切换「当前模板」只影响之后新建的粘贴单，已建的单子永远按自己的模板打印；
-  字段印在纸上的名称可在「模板设置」里按模板修改；
+- 模板：内置 4 个模板——简明粘贴单与标准粘贴单，各有「经办人+证明人」与「报销人」
+  两种签名变体（默认「简明粘贴单（经办人+证明人）」）；顶栏切换「当前模板」只影响之后
+  新建的粘贴单，已建的单子永远按自己的模板打印；字段印在纸上的名称可在「模板设置」里
+  按模板修改，预印颜色可全局调整（默认 `#3F7F6E`，只作用于框线、栏名等预印元素，
+  录入内容保持黑色）；
 - 桌面端（Windows 为主，macOS 可用）：新建粘贴单、生成 PDF、打印或另存；
 - 手机端：与电脑同一局域网时扫码打开网页填单，无需安装 App；手机页不能选模板，
   建单跟随电脑端设定的当前模板；
 - 存储：SQLite 本地数据库，PDF 按记录实时重新生成。
+
+## 模板
+
+| 模板 ID | 显示名 | 版式 | 签字区（自左至右） |
+|---|---|---|---|
+| `simple-a4-hw` | 简明粘贴单（经办人+证明人） | 简明（默认） | 经办人、证明人（右侧「附单据 N 张」） |
+| `simple-a4-rb` | 简明粘贴单（报销人） | 简明 | 报销人（右侧「附单据 N 张」） |
+| `standard-a4-hw` | 标准粘贴单（经办人+证明人） | 标准 | 经办人、证明人、复核、批准 |
+| `standard-a4-rb` | 标准粘贴单（报销人） | 标准 | 报销人、复核、批准 |
+
+### 从 v0.5.x 升级
+
+- 数据库 schema v4 **不可降级**：升级前请备份整个 `data/` 目录。
+- 旧单模板自动重映射：`photo-a4` → `simple-a4-hw`、`scan1601-a4` → `standard-a4-rb`
+  （版式与签名人语义不变），旧单仍按各自模板渲染。
+- 旧配置里的 `print.style` / `print.template` / `print.labels` 旧模板键同样自动迁移；
+  新增 `print.color`（默认 `#3F7F6E`）。
 
 ## 下载
 
@@ -31,15 +50,15 @@ wails3 task build        # 产物在 bin/；Windows 也可用 scripts/build-wind
 依赖：Go 1.26+、Node.js 20.19+（Vite 8 要求）、gcc（Windows，CGO）或 Xcode Command
 Line Tools（macOS）、wails3 CLI（与 go.mod 中 wails 版本一致，当前 v3.0.0）。
 
-发布前冒烟：`cd frontend && npm run smoke:headless`（无头 Chromium 回归预览渲染、
-窗口 resize 复渲染与旧 WebKit 缺失 API 模拟；运行依赖见
-[验收清单](docs/acceptance-checklist.md) 的 H 节）。
+发布前冒烟：`cd frontend && npm run smoke:headless`（无头 Chromium 回归产物静态检查、
+4 模板变体与证明人字段/签字栏差异、预览渲染、窗口 resize 复渲染与旧 WebKit 缺失
+API 模拟；运行依赖见 [验收清单](docs/acceptance-checklist.md) 的 H 节）。
 
 发布前业务验收：`cd frontend && npm run acceptance:headless -- --browser=chromium`
 （macOS 可加 `--browser=webkit` 验证 WKWebView 形态）。脚本在真实 `-headless`
-服务上走完整业务路径，产出业务验收报告 HTML、两段过程录像、示例 PDF 与用户教程
-（默认写入 `acceptance-out/`，查看方式见验收清单 J 节）。CI 的三端 acceptance
-矩阵执行的就是同一份脚本。
+服务上走完整业务路径（14 步，含 4 模板切换与预印颜色步骤），产出业务验收报告 HTML、
+两段过程录像、示例 PDF 与用户教程（默认写入 `acceptance-out/`，查看方式见验收清单
+J 节）。CI 的三端 acceptance 矩阵执行的就是同一份脚本。
 
 ## 前端第三方库
 
@@ -89,7 +108,7 @@ Release 创建后，在 macOS 开发机执行发版核验（下载全部 6 个�
 的 `SHA256SUMS` 逐个重算），输出可直接粘贴进验收记录的结论：
 
 ```bash
-scripts/verify-release.sh v0.5.0   # 换成当前发版 tag
+scripts/verify-release.sh v0.6.0   # 换成当前发版 tag
 ```
 
 PR 与 main 的持续集成由 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 负责：
