@@ -869,20 +869,25 @@ func TestStandardColumnsAndPlacement(t *testing.T) {
 		}
 	}
 
-	// 金额（大写）：11 个单位字各在自己的格子里、贴格右部；大写字符紧邻其左、
-	// 同一基线；空数字只印单位。
+	// 金额（大写）：11 个单位字各在自己的格子里、固定在格内锚点；大写字符
+	// 右对齐紧邻其左、同一基线；空数字只印单位。
 	amountLabel := r.mustText(t, "金额（大写）")
 	if !inRect(amountLabel.Box, lay.AmountLabel, tol) {
 		t.Errorf("金额（大写）栏名越出标签格：%+v / %+v", amountLabel.Box, lay.AmountLabel)
 	}
+	digitFace := g.typed(standardDigitPt, canvas.FontRegular).FontFace
+	digitSlotW := textWidth(digitFace, "壹", 0)
 	for i, want := range rmb.Cells(123456) {
 		cell := lay.Cells[i]
 		unitTx := r.textIn(t, cell, rmb.CellUnits[i])
 		if !inRect(unitTx.Box, cell, tol) {
 			t.Errorf("单位字 %q 不在第 %d 格内：%+v / %+v", rmb.CellUnits[i], i, unitTx.Box, cell)
 		}
-		if !near(unitTx.Box.X1, cell.Right()-standardUnitPadRight) {
-			t.Errorf("第 %d 格单位字 %q 应贴格右部（右边距 %.1fmm）：%+v / %+v", i, rmb.CellUnits[i], standardUnitPadRight, unitTx.Box, cell)
+		if wantUnitX := cell.CenterX() + (digitSlotW+standardDigitGap)/2; !near(unitTx.Box.X0, wantUnitX) {
+			t.Errorf("第 %d 格单位字 %q 应固定在左缘 %.2fmm：%+v / %+v", i, rmb.CellUnits[i], wantUnitX, unitTx.Box, cell)
+		}
+		if !near(unitTx.Pt, standardUnitPt) {
+			t.Errorf("第 %d 格单位字 %q 字号 = %.2fpt，期望 %.2fpt", i, rmb.CellUnits[i], unitTx.Pt, standardUnitPt)
 		}
 		got := r.typedTextsIn(cell)
 		switch {
@@ -893,6 +898,9 @@ func TestStandardColumnsAndPlacement(t *testing.T) {
 		case want != "":
 			if got[0].Text != want {
 				t.Errorf("第 %d 格（%q）的大写是 %q，期望 %q", i, rmb.CellUnits[i], got[0].Text, want)
+			}
+			if !near(got[0].Pt, standardDigitPt) {
+				t.Errorf("第 %d 格的大写 %q 字号 = %.2fpt，期望 %.2fpt", i, want, got[0].Pt, standardDigitPt)
 			}
 			if !inRect(got[0].Box, cell, tol) {
 				t.Errorf("第 %d 格的大写 %q 越出格子：%+v / %+v", i, want, got[0].Box, cell)
@@ -945,6 +953,98 @@ func TestStandardColumnsAndPlacement(t *testing.T) {
 	assertSignature(t, sigLines[0], lay.Sigs[0], &handlerLabel, &handler, lay.SignBaseline)
 	for i, label := range []recordedText{reviewLabel, approveLabel} {
 		assertSignature(t, sigLines[i+1], lay.Sigs[i+1], &label, nil, lay.SignBaseline)
+	}
+}
+
+// TestStandardAmountUnitAnchorFixed 锁定金额行大写格的放大字号与固定单位锚点：
+// 数字 16pt、单位 12pt、间距 1.0mm；单位字左缘固定在格中心 + (16pt 全角数字
+// 槽宽 + 间距)/2，空格与有数字格的单位横向位置一致；数字右对齐至单位左侧、
+// 同一基线、不越格；字形高度体现放大（数字 > 单位 > 正文 11pt）。
+func TestStandardAmountUnitAnchorFixed(t *testing.T) {
+	g := testGenerator(t)
+	lay := newStandardLayout(3)
+	r := record(t, g, fullSlip(template.StandardA4RB))
+
+	if standardDigitPt != 16.0 {
+		t.Fatalf("standardDigitPt = %v，期望 16pt", standardDigitPt)
+	}
+	if standardUnitPt != 12.0 {
+		t.Fatalf("standardUnitPt = %v，期望 12pt", standardUnitPt)
+	}
+	if standardDigitGap != 1.0 {
+		t.Fatalf("standardDigitGap = %v，期望 1.0mm", standardDigitGap)
+	}
+	digitFace := g.typed(standardDigitPt, canvas.FontRegular).FontFace
+	digitSlotW := textWidth(digitFace, "壹", 0)
+
+	cells := rmb.Cells(123456)
+	if cells[0] != "" || cells[5] == "" {
+		t.Fatalf("测试数据应同时包含空格与有数字格，实际 %#v", cells)
+	}
+	body := r.typedTextsIn(lay.ReasonText)
+	if len(body) == 0 {
+		t.Fatal("事由格内应有正文行，用作字号基准")
+	}
+	bodyH := body[0].Box.Y1 - body[0].Box.Y0
+
+	var firstUnitX float64
+	seenEmpty, seenFilled := false, false
+	for i, want := range cells {
+		cell := lay.Cells[i]
+		unitTx := r.textIn(t, cell, rmb.CellUnits[i])
+		if !inRect(unitTx.Box, cell, tol) {
+			t.Errorf("单位字 %q 越出第 %d 格：%+v / %+v", rmb.CellUnits[i], i, unitTx.Box, cell)
+		}
+		if !near(unitTx.Pt, standardUnitPt) {
+			t.Errorf("第 %d 格单位字字号 = %.2fpt，期望 %.2fpt", i, unitTx.Pt, standardUnitPt)
+		}
+		wantUnitX := cell.CenterX() + (digitSlotW+standardDigitGap)/2
+		if !near(unitTx.Box.X0, wantUnitX) {
+			t.Errorf("第 %d 格单位字 %q 应固定在左缘 %.3fmm：%+v", i, rmb.CellUnits[i], wantUnitX, unitTx.Box)
+		}
+		if i == 0 {
+			firstUnitX = unitTx.Box.X0 - cell.X
+		} else if !near(unitTx.Box.X0-cell.X, firstUnitX) {
+			t.Errorf("第 %d 格单位字相对格位 %.3fmm 与第 0 格 %.3fmm 不一致", i, unitTx.Box.X0-cell.X, firstUnitX)
+		}
+		unitH := unitTx.Box.Y1 - unitTx.Box.Y0
+		if unitH <= bodyH {
+			t.Errorf("第 %d 格单位字字形高 %.3fmm 未体现放大（正文 %.3fmm）", i, unitH, bodyH)
+		}
+
+		got := r.typedTextsIn(cell)
+		if want == "" {
+			seenEmpty = true
+			if len(got) != 0 {
+				t.Errorf("第 %d 格（%q）应留空，却印了 %q", i, rmb.CellUnits[i], textOf(got))
+			}
+			continue
+		}
+		seenFilled = true
+		if len(got) != 1 || got[0].Text != want {
+			t.Errorf("第 %d 格（%q）应印大写 %q，实际 %q", i, rmb.CellUnits[i], want, textOf(got))
+			continue
+		}
+		digit := got[0]
+		if !near(digit.Pt, standardDigitPt) {
+			t.Errorf("第 %d 格数字字号 = %.2fpt，期望 %.2fpt", i, digit.Pt, standardDigitPt)
+		}
+		digitH := digit.Box.Y1 - digit.Box.Y0
+		if digitH <= unitH {
+			t.Errorf("第 %d 格数字字形高 %.3fmm 应大于单位字 %.3fmm", i, digitH, unitH)
+		}
+		if !inRect(digit.Box, cell, tol) {
+			t.Errorf("第 %d 格数字 %q 越出格子：%+v / %+v", i, want, digit.Box, cell)
+		}
+		if !near(digit.Box.X1, unitTx.Box.X0-standardDigitGap) {
+			t.Errorf("第 %d 格数字 %q 右缘应距单位字左缘 %.1fmm：digit.X1=%.3f unit.X0=%.3f", i, want, standardDigitGap, digit.Box.X1, unitTx.Box.X0)
+		}
+		if !near(digit.Baseline, unitTx.Baseline) {
+			t.Errorf("第 %d 格数字 %q 应与单位字同一基线：digit=%.3f unit=%.3f", i, want, digit.Baseline, unitTx.Baseline)
+		}
+	}
+	if !seenEmpty || !seenFilled {
+		t.Fatalf("未覆盖空格/有数字两种情形：empty=%v filled=%v", seenEmpty, seenFilled)
 	}
 }
 

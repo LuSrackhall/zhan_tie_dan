@@ -11,8 +11,8 @@ import (
 
 // 标准版（standard-a4-hw / standard-a4-rb）的版式常量（mm / pt）。版式按
 // 1601 版扫描件重做：大幅粘贴区之下是「事由」行，再之下是金额行——左侧
-// 「金额（大写）」标签格、中间 11 个单位小格（单位字预印在格内右部，黑色
-// 大写字符紧邻其左、同一基线横向排列）、右侧「合计金额 ￥ 小写 元」；
+// 「金额（大写）」标签格、中间 11 个单位小格（单位字预印在格内固定锚点，黑色
+// 大写字符右对齐紧邻其左、同一基线横向排列）、右侧「合计金额 ￥ 小写 元」；
 // 表格外下方是签字区（rb 三栏 / hw 四栏）。
 const (
 	standardMarginX = 12.0
@@ -23,13 +23,12 @@ const (
 	standardTotalW  = 62.0 // 「合计金额」格宽度
 	standardReasonH = 16.0 // 事由行（摘要两行）
 	standardAmountH = 20.0 // 金额行
-	standardUnitPt  = 8.5  // 单位小格里的预印单位字
-	standardDigitPt = 12.0 // 单位小格里的黑色大写数字
+	standardUnitPt  = 12.0 // 单位小格里的预印单位字（与正文字号相当）
+	standardDigitPt = 16.0 // 单位小格里的黑色大写数字（明显大于正文）
 
-	// standardUnitPadRight 是单位字右缘到格右缘的距离；standardDigitGap 是
-	// 数字右缘到单位字左缘的间距。单位字位置固定，不随数字有无变化。
-	standardUnitPadRight = 0.8
-	standardDigitGap     = 0.2
+	// standardDigitGap 是数字右缘到单位字左缘的间距。单位字左缘固定在
+	// 格中心 + (16pt 全角数字槽宽 + 间距)/2，不随格内有无数字变化。
+	standardDigitGap = 1.0
 
 	standardTitlePt       = 20.0
 	standardTitleLS       = 3.0
@@ -160,8 +159,8 @@ func (g *Generator) standardReason(ctx *canvas.Context, lay standardLayout, labe
 	drawTypedBlock(ctx, g.typed(typedPt, canvas.FontRegular), slip.Summary, lay.ReasonText)
 }
 
-// standardAmount 画金额行：标签格、11 个单位小格（预印单位字在格内右部、
-// 黑色大写数字紧邻其左、同一基线垂直居中）、右侧合计金额（预印「￥」「元」
+// standardAmount 画金额行：标签格、11 个单位小格（预印单位字在格内固定锚点、
+// 黑色大写数字右对齐紧邻其左、同一基线垂直居中）、右侧合计金额（预印「￥」「元」
 // 夹黑色小写）。单位字位置固定，空数字只印单位。
 func (g *Generator) standardAmount(ctx *canvas.Context, lay standardLayout, labels map[string]string, slip Slip) {
 	label := g.pre(labelPt, canvas.FontRegular)
@@ -176,13 +175,13 @@ func (g *Generator) standardAmount(ctx *canvas.Context, lay standardLayout, labe
 	}
 	ascentMax := math.Max(ascent(num.FontFace), ascent(unit.FontFace))
 	descentMax := math.Max(descent(num.FontFace), descent(unit.FontFace))
+	digitSlotW := textWidth(num.FontFace, "壹", 0)
 	for i, cell := range lay.Cells {
 		baseline := cell.CenterY() - (ascentMax-descentMax)/2
-		unitRight := cell.Right() - standardUnitPadRight
-		unitLeft := unitRight - textWidth(unit.FontFace, rmb.CellUnits[i], 0)
-		drawPreText(ctx, unit, rmb.CellUnits[i], unitRight, baseline, 0, canvas.Right)
+		unitX := cell.CenterX() + (digitSlotW+standardDigitGap)/2
+		drawPreText(ctx, unit, rmb.CellUnits[i], unitX, baseline, 0, canvas.Left)
 		if chars[i] != "" {
-			drawTypedText(ctx, num, chars[i], unitLeft-standardDigitGap, baseline, 0, canvas.Right)
+			drawTypedText(ctx, num, chars[i], unitX-standardDigitGap, baseline, 0, canvas.Right)
 		}
 	}
 
