@@ -12,6 +12,10 @@ import { useTemplateSettings } from "../templates";
 
 type State = "loading" | "ready" | "no-lan" | "error";
 
+const emit = defineEmits<{
+  (e: "back"): void;
+}>();
+
 const { current, refresh: refreshTemplate } = useTemplateSettings();
 
 const state = ref<State>("loading");
@@ -132,6 +136,7 @@ onBeforeUnmount(() => {
       <header class="mobile-entry-head">
         <h2>手机扫码填单</h2>
         <div class="mobile-entry-actions">
+          <button type="button" class="btn" @click="emit('back')">返回列表</button>
           <button type="button" class="btn" :disabled="state === 'loading'" @click="refreshAll">
             {{ state === "loading" ? "生成中…" : "刷新二维码" }}
           </button>

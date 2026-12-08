@@ -6,6 +6,7 @@ import SlipRow from "../components/SlipRow.vue";
 
 const emit = defineEmits<{
   (e: "new"): void;
+  (e: "mobile"): void;
   (e: "open", slip: Slip): void;
 }>();
 
@@ -223,6 +224,7 @@ onBeforeUnmount(() => {
       <div class="list-title">
         <h2>粘贴单列表</h2>
         <p class="panel-sub">{{ filterHint }}</p>
+        <span class="list-hint">单击选中预览，双击打开</span>
       </div>
       <div class="list-toolbar">
         <div class="filter-tabs" role="group" aria-label="按状态筛选">
@@ -239,6 +241,7 @@ onBeforeUnmount(() => {
           </button>
         </div>
         <span v-if="state === 'ready'" class="list-count">共 {{ slips.length }} 张</span>
+        <button type="button" class="btn" @click="emit('mobile')">手机填单</button>
         <button type="button" class="btn btn-primary" @click="emit('new')">新建粘贴单</button>
       </div>
     </header>
@@ -263,8 +266,9 @@ onBeforeUnmount(() => {
         <div v-else-if="slips.length === 0" class="state-panel">
           <template v-if="filter === 'active'">
             <p class="state-title">当前没有有效粘贴单</p>
-            <p>点击右上角「新建粘贴单」录入第一张；已作废的记录可在「已作废」中查看。</p>
+            <p>点击右上角「新建粘贴单」录入第一张，或点「手机填单」用手机扫码填写；已作废的记录可在「已作废」中查看。</p>
             <div class="state-actions">
+              <button type="button" class="btn" @click="emit('mobile')">手机填单</button>
               <button type="button" class="btn btn-primary" @click="emit('new')">新建粘贴单</button>
             </div>
           </template>
@@ -274,8 +278,9 @@ onBeforeUnmount(() => {
           </template>
           <template v-else>
             <p class="state-title">还没有粘贴单</p>
-            <p>点击右上角「新建粘贴单」录入第一张。</p>
+            <p>点击右上角「新建粘贴单」录入第一张，或点「手机填单」扫码填写。</p>
             <div class="state-actions">
+              <button type="button" class="btn" @click="emit('mobile')">手机填单</button>
               <button type="button" class="btn btn-primary" @click="emit('new')">新建粘贴单</button>
             </div>
           </template>

@@ -68,9 +68,7 @@ onMounted(() => {
     <AppHeader
       :active="view.name"
       @list="showList"
-      @form="showForm"
       @settings="showSettings"
-      @mobile="showMobile"
       @data="showData"
     />
 
@@ -79,6 +77,7 @@ onMounted(() => {
         v-if="view.name === 'list'"
         :key="listVersion"
         @new="showForm"
+        @mobile="showMobile"
         @open="showPreview"
       />
       <NewSlipForm
@@ -93,7 +92,7 @@ onMounted(() => {
         @again="showForm"
       />
       <TemplateSettings v-else-if="view.name === 'settings'" />
-      <MobileEntry v-else-if="view.name === 'mobile'" />
+      <MobileEntry v-else-if="view.name === 'mobile'" @back="showList" />
       <DataSafety v-else-if="view.name === 'data'" />
     </main>
   </div>
