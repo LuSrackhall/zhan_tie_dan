@@ -1,0 +1,226 @@
+package pdfgen
+
+import (
+	"math"
+
+	"github.com/tdewolff/canvas"
+
+	"github.com/LuSrackhall/zhan_tie_dan/internal/rmb"
+	"github.com/LuSrackhall/zhan_tie_dan/internal/template"
+)
+
+// 标准版（standard-a4-hw / standard-a4-rb）的版式常量（mm / pt）。版式按
+// 1601 版扫描件重做：大幅粘贴区之下是「事由」行，再之下是金额行——左侧
+// 「金额（大写）」标签格、中间 11 个单位小格（单位字预印在格内右部，黑色
+// 大写字符紧邻其左、同一基线横向排列）、右侧「合计金额 ￥ 小写 元」；
+// 表格外下方是签字区（rb 三栏 / hw 四栏）。
+const (
+	standardMarginX = 12.0
+	standardFormY   = 26.0
+	standardFormH   = 148.0
+
+	standardLabelW  = 30.0 // 「事由」「金额（大写）」标签格宽度
+	standardTotalW  = 62.0 // 「合计金额」格宽度
+	standardReasonH = 16.0 // 事由行（摘要两行）
+	standardAmountH = 20.0 // 金额行
+	standardUnitPt  = 8.5  // 单位小格里的预印单位字
+	standardDigitPt = 12.0 // 单位小格里的黑色大写数字
+
+	// standardUnitPadRight 是单位字右缘到格右缘的距离；standardDigitGap 是
+	// 数字右缘到单位字左缘的间距。单位字位置固定，不随数字有无变化。
+	standardUnitPadRight = 0.8
+	standardDigitGap     = 0.2
+
+	standardTitlePt       = 20.0
+	standardTitleLS       = 3.0
+	standardTitleBaseline = 194.5
+	standardSubBaseline   = 187.5 // 英文副标题基线
+	standardSubPt         = 8.0
+	standardSubLS         = 0.5
+	standardDateGap       = 6.5 // 日期行基线在表格上边线之上多少
+	standardSignGapY      = 9.0 // 签字区基线在表格下边线之下多少
+
+	// standardDateLabelMaxW 是日期标签位的宽度（mm）：标签（含冒号）超出时截断为
+	// 省略号。labelPt 的全角字宽实测 3.88mm，最长合法覆盖（template.MaxLabelRunes
+	// = 8 个字 + 全角冒号）宽 34.93mm，标签位取 36mm 留有余量——合法标签不会被截断。
+	standardDateLabelMaxW = 36.0
+)
+
+// standardLayout 是标准版的全部版式几何（mm）。
+type standardLayout struct {
+	Form  Rect // 表格外框
+	Paste Rect // 粘贴区
+
+	Reason      Rect // 事由整行
+	ReasonLabel Rect // 「事由」标签格
+	ReasonText  Rect // 摘要格
+
+	AmountLabel Rect                     // 「金额（大写）」标签格
+	Cells       [len(rmb.CellUnits)]Rect // 11 个单位小格，与 rmb.CellUnits 对齐
+	Total       Rect                     // 「合计金额」格
+
+	DateBaseline float64
+	SignBaseline float64
+	Sigs         []Rect // 签字栏位（基线见 SignBaseline），数量随变体为 3 或 4
+}
+
+// newStandardLayout 计算标准版的版式几何。sigCount 是签字栏数：rb 变体 3
+// （报销人、复核、批准），hw 变体 4（经办人、证明人、复核、批准），各栏等宽。
+func newStandardLayout(sigCount int) standardLayout {
+	form := Rect{X: standardMarginX, Y: standardFormY, W: PageW - 2*standardMarginX, H: standardFormH}
+	reasonY := form.Y + standardAmountH
+	pasteY := reasonY + standardReasonH
+	cellsX := form.X + standardLabelW
+	totalX := form.Right() - standardTotalW
+	cellW := (totalX - cellsX) / float64(len(rmb.CellUnits))
+	signBaseline := form.Y - standardSignGapY
+	colW := form.W / float64(sigCount)
+
+	lay := standardLayout{
+		Form:  form,
+		Paste: Rect{X: form.X, Y: pasteY, W: form.W, H: form.Top() - pasteY},
+
+		Reason:      Rect{X: form.X, Y: reasonY, W: form.W, H: standardReasonH},
+		ReasonLabel: Rect{X: form.X, Y: reasonY, W: standardLabelW, H: standardReasonH},
+		ReasonText:  Rect{X: cellsX, Y: reasonY, W: form.Right() - cellsX, H: standardReasonH},
+
+		AmountLabel: Rect{X: form.X, Y: form.Y, W: standardLabelW, H: standardAmountH},
+		Total:       Rect{X: totalX, Y: form.Y, W: standardTotalW, H: standardAmountH},
+
+		DateBaseline: form.Top() + standardDateGap,
+		SignBaseline: signBaseline,
+	}
+	for i := range lay.Cells {
+		lay.Cells[i] = Rect{X: cellsX + float64(i)*cellW, Y: form.Y, W: cellW, H: standardAmountH}
+	}
+	for i := 0; i < sigCount; i++ {
+		lay.Sigs = append(lay.Sigs, Rect{X: form.X + float64(i)*colW, Y: signBaseline, W: colW})
+	}
+	return lay
+}
+
+func init() {
+	drawers[template.StandardA4HW] = drawStandard
+	drawers[template.StandardA4RB] = drawStandard
+}
+
+// drawStandard 绘制标准版整页。两个模板 ID 共用绘制器：witness 字段是否
+// 存在决定签字区是四栏（经办人+证明人+复核+批准）还是三栏（报销人+复核+批准）。
+func drawStandard(g *Generator, slip Slip) *canvas.Canvas {
+	c := canvas.New(PageW, PageH)
+	ctx := canvas.NewContext(c)
+	tmpl, _ := template.Get(slip.TemplateID)
+	sigCount := 3
+	if _, ok := template.Field(tmpl, template.FieldWitness); ok {
+		sigCount = 4
+	}
+	lay := newStandardLayout(sigCount)
+	labels := resolvedLabels(slip.TemplateID, slip.Labels)
+
+	g.standardFrame(ctx, lay)
+	g.standardHeader(ctx, lay, labels, slip)
+	g.standardReason(ctx, lay, labels, slip)
+	g.standardAmount(ctx, lay, labels, slip)
+	g.standardSignatures(ctx, lay, tmpl, labels, slip)
+	return c
+}
+
+// standardFrame 画表格框线：全部是预印色。
+func (g *Generator) standardFrame(ctx *canvas.Context, lay standardLayout) {
+	g.preRect(ctx, lay.Form, StrokeHeavy)
+	g.preRule(ctx, StrokeHeavy, lay.Form.X, lay.Paste.Y, lay.Form.Right(), lay.Paste.Y)
+	g.preRule(ctx, StrokeLight, lay.Form.X, lay.Reason.Y, lay.Form.Right(), lay.Reason.Y)
+
+	g.preRule(ctx, StrokeLight, lay.ReasonLabel.Right(), lay.Reason.Y, lay.ReasonLabel.Right(), lay.Paste.Y)
+	g.preRule(ctx, StrokeLight, lay.AmountLabel.Right(), lay.Form.Y, lay.AmountLabel.Right(), lay.Reason.Y)
+	g.preRule(ctx, StrokeLight, lay.Total.X, lay.Form.Y, lay.Total.X, lay.Reason.Y)
+	for i := 0; i < len(lay.Cells)-1; i++ {
+		x := lay.Cells[i].Right()
+		g.preRule(ctx, StrokeLight, x, lay.Form.Y, x, lay.Reason.Y)
+	}
+}
+
+// standardHeader 画居中标题、英文副标题，以及日期行（左「<日期标签>： 年 月 日」、
+// 右「单据及附件共 N 页」）。日期标签取 labels（覆盖优先，否则模板默认），
+// 与其它栏名同一条解析路径；标签过长时截断为省略号且不越出标签位。
+func (g *Generator) standardHeader(ctx *canvas.Context, lay standardLayout, labels map[string]string, slip Slip) {
+	g.drawTitle(ctx, "原始凭证粘贴单", PageW/2, standardTitleBaseline, standardTitlePt, standardTitleLS)
+	drawPreText(ctx, g.preLatin(standardSubPt), "PASTE THE ORIGINAL RECEIPT", PageW/2, standardSubBaseline, standardSubLS, canvas.Center)
+
+	label := g.pre(labelPt, canvas.FontRegular)
+	x := lay.Form.X + drawDateLabel(ctx, label, labels[template.FieldDate], lay.Form.X, lay.DateBaseline, standardDateLabelMaxW, canvas.Left) + sigGap
+	g.drawDateSlots(ctx, x, lay.DateBaseline, slip.Date)
+	g.drawAttachmentCount(ctx, lay.Form.Right(), lay.DateBaseline, labels[template.FieldAttachments], attachmentUnit(slip.TemplateID), slip.Attachments)
+}
+
+// standardReason 画「事由」行：预印栏名 + 黑色摘要（按字折行，不越格）。
+func (g *Generator) standardReason(ctx *canvas.Context, lay standardLayout, labels map[string]string, slip Slip) {
+	label := g.pre(labelPt, canvas.FontRegular)
+	g.drawCellLabel(ctx, labels[template.FieldSummary], lay.ReasonLabel, centerBaseline(label.FontFace, lay.ReasonLabel), 1.0)
+	drawTypedBlock(ctx, g.typed(typedPt, canvas.FontRegular), slip.Summary, lay.ReasonText)
+}
+
+// standardAmount 画金额行：标签格、11 个单位小格（预印单位字在格内右部、
+// 黑色大写数字紧邻其左、同一基线垂直居中）、右侧合计金额（预印「￥」「元」
+// 夹黑色小写）。单位字位置固定，空数字只印单位。
+func (g *Generator) standardAmount(ctx *canvas.Context, lay standardLayout, labels map[string]string, slip Slip) {
+	label := g.pre(labelPt, canvas.FontRegular)
+	unit := g.pre(standardUnitPt, canvas.FontRegular)
+	num := g.typed(standardDigitPt, canvas.FontRegular)
+
+	g.drawCellLabel(ctx, "金额（大写）", lay.AmountLabel, centerBaseline(label.FontFace, lay.AmountLabel), 0)
+
+	var chars [len(rmb.CellUnits)]string
+	if slip.AmountCents != nil {
+		chars = rmb.Cells(*slip.AmountCents)
+	}
+	ascentMax := math.Max(ascent(num.FontFace), ascent(unit.FontFace))
+	descentMax := math.Max(descent(num.FontFace), descent(unit.FontFace))
+	for i, cell := range lay.Cells {
+		baseline := cell.CenterY() - (ascentMax-descentMax)/2
+		unitRight := cell.Right() - standardUnitPadRight
+		unitLeft := unitRight - textWidth(unit.FontFace, rmb.CellUnits[i], 0)
+		drawPreText(ctx, unit, rmb.CellUnits[i], unitRight, baseline, 0, canvas.Right)
+		if chars[i] != "" {
+			drawTypedText(ctx, num, chars[i], unitLeft-standardDigitGap, baseline, 0, canvas.Right)
+		}
+	}
+
+	baselines := stackBaselines(lay.Total, label.FontFace, label.FontFace)
+	g.drawCellLabel(ctx, labels[template.FieldAmount], lay.Total, baselines[0], 0.6)
+	g.drawAmountLine(ctx, lay.Total.CenterX(), baselines[1], slip.AmountCents)
+}
+
+// drawAmountLine 以 centerX 为中心画「￥ 小写 元」：￥ 与元是预印色，数字是动态黑；
+// cents 为 nil 时数字位置留出空位供手写。
+func (g *Generator) drawAmountLine(ctx *canvas.Context, centerX, baseline float64, cents *int64) {
+	sym := g.pre(labelPt, canvas.FontRegular)
+	num := g.typed(labelPt, canvas.FontRegular)
+
+	text := ""
+	if cents != nil {
+		text = formatAmount(*cents)
+	}
+	slot := max(countSlot, textWidth(num.FontFace, text, 0))
+	yenW, yuanW := textWidth(sym.FontFace, "￥", 0), textWidth(sym.FontFace, "元", 0)
+	numX := centerX - (yenW+sigGap+slot+sigGap+yuanW)/2 + yenW + sigGap
+
+	drawPreText(ctx, sym, "￥", numX-sigGap-yenW, baseline, 0, canvas.Left)
+	if text != "" {
+		drawTypedText(ctx, num, text, numX, baseline, 0, canvas.Left)
+	}
+	drawPreText(ctx, sym, "元", numX+slot+sigGap, baseline, 0, canvas.Left)
+}
+
+// standardSignatures 画表格外下方的签字栏：报销人（标签 + 姓名 + 签字线）、
+// 复核与批准（只有标签与签字线）；hw 变体在报销人之后插入证明人一栏。
+func (g *Generator) standardSignatures(ctx *canvas.Context, lay standardLayout, tmpl template.Template, labels map[string]string, slip Slip) {
+	g.drawSignature(ctx, lay.Sigs[0].X, lay.SignBaseline, lay.Sigs[0].W, labels[template.FieldHandler], slip.Handler)
+	idx := 1
+	if _, ok := template.Field(tmpl, template.FieldWitness); ok {
+		g.drawSignature(ctx, lay.Sigs[idx].X, lay.SignBaseline, lay.Sigs[idx].W, labels[template.FieldWitness], slip.Extra[template.FieldWitness])
+		idx++
+	}
+	g.drawSignature(ctx, lay.Sigs[idx].X, lay.SignBaseline, lay.Sigs[idx].W, "复核", "")
+	g.drawSignature(ctx, lay.Sigs[idx+1].X, lay.SignBaseline, lay.Sigs[idx+1].W, "批准", "")
+}

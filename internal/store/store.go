@@ -110,6 +110,13 @@ var migrations = [][]string{
 		`ALTER TABLE slips ADD COLUMN extra TEXT NOT NULL DEFAULT '{}'`,
 		`CREATE INDEX IF NOT EXISTS idx_slips_template_id ON slips(template_id)`,
 	},
+	{
+		// v4：模板 ID 改名。旧模板按签名人语义重映射：照片版（经办人+证明人）
+		// → simple-a4-hw，1601 版（报销人）→ standard-a4-rb。只改数据，
+		// 不改 v3 的列定义与默认值。
+		`UPDATE slips SET template_id = 'simple-a4-hw' WHERE template_id = 'photo-a4'`,
+		`UPDATE slips SET template_id = 'standard-a4-rb' WHERE template_id = 'scan1601-a4'`,
+	},
 }
 
 // migrate 应用尚未执行的迁移；重复打开同一库不会重复建表。

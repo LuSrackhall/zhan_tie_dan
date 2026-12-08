@@ -16,7 +16,7 @@ func validDraft() Draft {
 	attachments := 3
 	slipDate := time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC)
 	return Draft{
-		TemplateID:  template.PhotoA4,
+		TemplateID:  template.SimpleA4HW,
 		Summary:     "购买办公用品",
 		Handler:     "张三",
 		Source:      SourceDesktop,
@@ -27,7 +27,7 @@ func validDraft() Draft {
 	}
 }
 
-// withTemplate 把草稿切到指定模板；photo-a4 的专有字段 witness 在其他模板下
+// withTemplate 把草稿切到指定模板；simple-a4-hw 的专有字段 witness 在其他模板下
 // 是未知 key，Normalize 时被丢弃（见 TestNormalizeDropsUndeclaredExtraKeys）。
 func withTemplate(d Draft, id string) Draft {
 	d.TemplateID = id
@@ -45,20 +45,20 @@ func TestNormalizeDropsUndeclaredExtraKeys(t *testing.T) {
 		want       map[string]string
 	}{
 		{
-			name:       "photo-a4 保留 witness",
-			templateID: template.PhotoA4,
+			name:       "simple-a4-hw 保留 witness",
+			templateID: template.SimpleA4HW,
 			extra:      map[string]string{template.FieldWitness: " 李四 "},
 			want:       map[string]string{template.FieldWitness: "李四"},
 		},
 		{
-			name:       "photo-a4 丢弃未知 key",
-			templateID: template.PhotoA4,
+			name:       "simple-a4-hw 丢弃未知 key",
+			templateID: template.SimpleA4HW,
 			extra:      map[string]string{template.FieldWitness: "李四", "future_field": "x"},
 			want:       map[string]string{template.FieldWitness: "李四"},
 		},
 		{
-			name:       "scan1601-a4 丢弃 witness",
-			templateID: template.Scan1601A4,
+			name:       "standard-a4-rb 丢弃 witness",
+			templateID: template.StandardA4RB,
 			extra:      map[string]string{template.FieldWitness: "李四"},
 			want:       nil,
 		},
@@ -96,11 +96,11 @@ var coreKeys = []string{
 // 有两个来源、绕过顶层的长度校验，并让单据响应随请求体膨胀。顶层值不受影响。
 func TestNormalizeDropsCoreExtraKeys(t *testing.T) {
 	huge := strings.Repeat("字", 200_000)
-	for _, templateID := range []string{template.PhotoA4, template.Scan1601A4} {
-		// scan1601-a4 不声明 witness：专有字段按模板而定，核心 key 的丢弃
+	for _, templateID := range []string{template.SimpleA4HW, template.StandardA4RB} {
+		// standard-a4-rb 不声明 witness：专有字段按模板而定，核心 key 的丢弃
 		// 规则与模板无关。
 		wantExtra := map[string]string{template.FieldWitness: "李四"}
-		if templateID == template.Scan1601A4 {
+		if templateID == template.StandardA4RB {
 			wantExtra = nil
 		}
 		for _, key := range coreKeys {
@@ -128,9 +128,9 @@ func TestNormalizeDropsCoreExtraKeys(t *testing.T) {
 		}
 	}
 
-	// 只带核心 key 时 Extra 归零（nil），建单照常通过（scan1601-a4 无必填专有字段）。
+	// 只带核心 key 时 Extra 归零（nil），建单照常通过（standard-a4-rb 无必填专有字段）。
 	d := validDraft()
-	d.TemplateID = template.Scan1601A4
+	d.TemplateID = template.StandardA4RB
 	d.Extra = map[string]string{template.FieldSummary: huge, template.FieldHandler: "王五"}
 	n := d.Normalize()
 	if n.Extra != nil {
@@ -187,7 +187,7 @@ func TestDraftNormalizeAndValidate(t *testing.T) {
 	attachments := 2
 	slipDate := time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC)
 	d := Draft{
-		TemplateID:  "  " + template.PhotoA4 + "  ",
+		TemplateID:  "  " + template.SimpleA4HW + "  ",
 		Summary:     "  购买办公用品  ",
 		Handler:     " 张三 ",
 		Source:      " Desktop ",
@@ -197,7 +197,7 @@ func TestDraftNormalizeAndValidate(t *testing.T) {
 		Extra:       map[string]string{template.FieldWitness: "  李四  ", template.FieldSummary: "   "},
 	}
 	n := d.Normalize()
-	if n.TemplateID != template.PhotoA4 || n.Summary != "购买办公用品" || n.Handler != "张三" || n.Source != SourceDesktop {
+	if n.TemplateID != template.SimpleA4HW || n.Summary != "购买办公用品" || n.Handler != "张三" || n.Source != SourceDesktop {
 		t.Fatalf("Normalize() = %+v，期望修剪空白且来源转小写", n)
 	}
 	if n.AmountCents != d.AmountCents || n.SlipDate != d.SlipDate || n.Attachments != d.Attachments {
@@ -297,7 +297,7 @@ func TestDraftValidateAmountBoundaries(t *testing.T) {
 }
 
 // TestDraftValidateAcceptsBoundaries 锁定各范围的两端：金额 1 分与上限、
-// 附件数 0 与上限、证明人与经办人恰好 20 字、scan1601-a4 不要求 witness。
+// 附件数 0 与上限、证明人与经办人恰好 20 字、standard-a4-rb 不要求 witness。
 func TestDraftValidateAcceptsBoundaries(t *testing.T) {
 	minAmount := int64(1)
 	maxAmount := AmountMaxCents
@@ -318,12 +318,12 @@ func TestDraftValidateAcceptsBoundaries(t *testing.T) {
 		}},
 		{"摘要 120 字", func(d *Draft) { d.Summary = strings.Repeat("摘", SummaryMaxRunes) }},
 		{"无日期（store 补当天）", func(d *Draft) { d.SlipDate = nil }},
-		{"scan1601-a4 无 witness", func(d *Draft) {
-			d.TemplateID = template.Scan1601A4
+		{"standard-a4-rb 无 witness", func(d *Draft) {
+			d.TemplateID = template.StandardA4RB
 			d.Extra = nil
 		}},
-		{"scan1601-a4 携带 witness（建单时丢弃）", func(d *Draft) {
-			d.TemplateID = template.Scan1601A4
+		{"standard-a4-rb 携带 witness（建单时丢弃）", func(d *Draft) {
+			d.TemplateID = template.StandardA4RB
 			d.Extra = map[string]string{template.FieldWitness: "李四"}
 		}},
 		{"未知专有 key（建单时丢弃）", func(d *Draft) {

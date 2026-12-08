@@ -36,14 +36,19 @@ const (
 	FieldWitness     = "witness"
 )
 
-// 内置模板 ID。
+// 内置模板 ID。四个模板 = 两种版式（简明 / 标准）× 两种签名人组合
+// （经办人+证明人 / 报销人）。
 const (
-	// PhotoA4 是绿印粘贴单（照片版），也是默认模板与旧数据的归属模板。
-	PhotoA4 = "photo-a4"
-	// Scan1601A4 是 1601 版粘贴单（扫描版）。
-	Scan1601A4 = "scan1601-a4"
+	// SimpleA4HW 是简明粘贴单（经办人+证明人），也是默认模板。
+	SimpleA4HW = "simple-a4-hw"
+	// SimpleA4RB 是简明粘贴单（报销人）。
+	SimpleA4RB = "simple-a4-rb"
+	// StandardA4HW 是标准粘贴单（经办人+证明人）。
+	StandardA4HW = "standard-a4-hw"
+	// StandardA4RB 是标准粘贴单（报销人）。
+	StandardA4RB = "standard-a4-rb"
 	// DefaultID 是未配置当前模板时使用的模板。
-	DefaultID = PhotoA4
+	DefaultID = SimpleA4HW
 )
 
 // MaxLabelRunes 是标签覆盖的长度上限（去除首尾空白后的字符数）。
@@ -79,11 +84,12 @@ type Template struct {
 	Fields []FieldDef
 }
 
-// registry 是内置模板表；模板不可由用户增删。
+// registry 是内置模板表；模板不可由用户增删。顺序即 UI 顺序：
+// 简明（经办人+证明人）→ 简明（报销人）→ 标准（经办人+证明人）→ 标准（报销人）。
 var registry = []Template{
 	{
-		ID:   PhotoA4,
-		Name: "绿印粘贴单（照片版）",
+		ID:   SimpleA4HW,
+		Name: "简明粘贴单（经办人+证明人）",
 		Fields: []FieldDef{
 			{Key: FieldDate, Kind: KindDate, Label: "日期", Required: true, Core: true},
 			{Key: FieldSummary, Kind: KindSummary, Label: "费用名称", Required: true, Core: true},
@@ -94,8 +100,31 @@ var registry = []Template{
 		},
 	},
 	{
-		ID:   Scan1601A4,
-		Name: "1601 版粘贴单（扫描版）",
+		ID:   SimpleA4RB,
+		Name: "简明粘贴单（报销人）",
+		Fields: []FieldDef{
+			{Key: FieldDate, Kind: KindDate, Label: "日期", Required: true, Core: true},
+			{Key: FieldSummary, Kind: KindSummary, Label: "费用名称", Required: true, Core: true},
+			{Key: FieldAmount, Kind: KindAmount, Label: "金额", Required: true, Core: true},
+			{Key: FieldHandler, Kind: KindText, Label: "报销人", Required: true, Core: true},
+			{Key: FieldAttachments, Kind: KindCount, Label: "附单据", Required: true, Core: true, Unit: "张"},
+		},
+	},
+	{
+		ID:   StandardA4HW,
+		Name: "标准粘贴单（经办人+证明人）",
+		Fields: []FieldDef{
+			{Key: FieldDate, Kind: KindDate, Label: "日期", Required: true, Core: true},
+			{Key: FieldSummary, Kind: KindSummary, Label: "事由", Required: true, Core: true},
+			{Key: FieldAmount, Kind: KindAmount, Label: "合计金额", Required: true, Core: true},
+			{Key: FieldHandler, Kind: KindText, Label: "经办人", Required: true, Core: true},
+			{Key: FieldAttachments, Kind: KindCount, Label: "单据及附件共", Required: true, Core: true, Unit: "页"},
+			{Key: FieldWitness, Kind: KindText, Label: "证明人", Required: true},
+		},
+	},
+	{
+		ID:   StandardA4RB,
+		Name: "标准粘贴单（报销人）",
 		Fields: []FieldDef{
 			{Key: FieldDate, Kind: KindDate, Label: "日期", Required: true, Core: true},
 			{Key: FieldSummary, Kind: KindSummary, Label: "事由", Required: true, Core: true},
@@ -125,7 +154,7 @@ func All() []Template {
 	return out
 }
 
-// Default 返回默认模板（photo-a4）。
+// Default 返回默认模板（simple-a4-hw）。
 func Default() Template {
 	t, _ := Get(DefaultID)
 	return t

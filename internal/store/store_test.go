@@ -67,11 +67,11 @@ func TestWALEnabled(t *testing.T) {
 	}
 }
 
-// TestMigrateV1ToV3KeepsOldRows 手工构造一个 v1 库（v1 schema + 一行旧数据，
+// TestMigrateV1ToCurrentKeepsOldRows 手工构造一个 v1 库（v1 schema + 一行旧数据，
 // user_version=1），再经 OpenFile 升级到当前版本：旧行必须可读、v2 的新字段
-// 为 NULL、v3 的旧行归 photo-a4 且附件数为 NULL、extra 为空，
-// user_version 记录为当前迁移数，且新数据可以携带全部字段。
-func TestMigrateV1ToV3KeepsOldRows(t *testing.T) {
+// 为 NULL、v3 的旧行归 photo-a4 且附件数为 NULL、extra 为空，v4 再重映射为
+// simple-a4-hw；user_version 记录为当前迁移数，且新数据可以携带全部字段。
+func TestMigrateV1ToCurrentKeepsOldRows(t *testing.T) {
 	path := filepath.Join(t.TempDir(), DBFileName)
 	ctx := context.Background()
 
@@ -107,8 +107,8 @@ func TestMigrateV1ToV3KeepsOldRows(t *testing.T) {
 		t.Fatalf("升级打开: %v", err)
 	}
 	t.Cleanup(func() { s.Close() })
-	if got, want := schemaVersion(t, s), len(migrations); got != want || got != 3 {
-		t.Fatalf("升级后 user_version = %d，期望 %d（v3）", got, want)
+	if got, want := schemaVersion(t, s), len(migrations); got != want || got != 4 {
+		t.Fatalf("升级后 user_version = %d，期望 %d（v4）", got, want)
 	}
 
 	old, err := s.GetSlip(ctx, oldID)
@@ -121,7 +121,7 @@ func TestMigrateV1ToV3KeepsOldRows(t *testing.T) {
 	if old.AmountCents != nil || old.SlipDate != nil {
 		t.Fatalf("旧行新字段应为 NULL，实际 AmountCents=%v SlipDate=%v", old.AmountCents, old.SlipDate)
 	}
-	if old.TemplateID != template.PhotoA4 {
+	if old.TemplateID != template.SimpleA4HW {
 		t.Fatalf("旧行应归 photo-a4，实际 %q", old.TemplateID)
 	}
 	if old.Attachments != nil {
@@ -140,7 +140,7 @@ func TestMigrateV1ToV3KeepsOldRows(t *testing.T) {
 	amount := int64(999)
 	attachments := 5
 	newSlip, err := s.CreateSlip(ctx, slip.Draft{
-		TemplateID:  template.PhotoA4,
+		TemplateID:  template.SimpleA4HW,
 		Summary:     "新数据粘贴单",
 		Handler:     "李四",
 		Source:      slip.SourceMobile,
@@ -153,15 +153,16 @@ func TestMigrateV1ToV3KeepsOldRows(t *testing.T) {
 	}
 	if newSlip.AmountCents == nil || *newSlip.AmountCents != amount || newSlip.SlipDate == nil ||
 		newSlip.Attachments == nil || *newSlip.Attachments != attachments ||
-		newSlip.TemplateID != template.PhotoA4 || newSlip.Extra[template.FieldWitness] != "王五" {
+		newSlip.TemplateID != template.SimpleA4HW || newSlip.Extra[template.FieldWitness] != "王五" {
 		t.Fatalf("升级后新单字段异常：%+v", newSlip)
 	}
 }
 
-// TestMigrateV2ToV3KeepsOldRows 构造一个真实的 v2 库（v1 + v2 迁移、一行
-// 带金额与日期的旧单、user_version=2），升级到 v3：旧单归 photo-a4、附件数
-// NULL、extra "{}"、金额与日期不变、摘要不被改写，仍可作废。
-func TestMigrateV2ToV3KeepsOldRows(t *testing.T) {
+// TestMigrateV2ToV4KeepsOldRows 构造一个真实的 v2 库（v1 + v2 迁移、一行
+// 带金额与日期的旧单、user_version=2），升级到当前版本：v3 先归 photo-a4，
+// v4 再重映射为 simple-a4-hw；附件数 NULL、extra "{}"、金额与日期不变、
+// 摘要不被改写，仍可作废。
+func TestMigrateV2ToV4KeepsOldRows(t *testing.T) {
 	path := filepath.Join(t.TempDir(), DBFileName)
 	ctx := context.Background()
 
@@ -201,8 +202,8 @@ func TestMigrateV2ToV3KeepsOldRows(t *testing.T) {
 		t.Fatalf("升级打开: %v", err)
 	}
 	t.Cleanup(func() { s.Close() })
-	if got := schemaVersion(t, s); got != 3 {
-		t.Fatalf("升级后 user_version = %d，期望 3", got)
+	if got := schemaVersion(t, s); got != 4 {
+		t.Fatalf("升级后 user_version = %d，期望 4", got)
 	}
 
 	// v3 的列与索引都在。
@@ -224,8 +225,8 @@ func TestMigrateV2ToV3KeepsOldRows(t *testing.T) {
 	if err != nil {
 		t.Fatalf("读取旧行: %v", err)
 	}
-	if old.TemplateID != template.PhotoA4 {
-		t.Fatalf("旧行模板 = %q，期望 %q", old.TemplateID, template.PhotoA4)
+	if old.TemplateID != template.SimpleA4HW {
+		t.Fatalf("旧行模板 = %q，期望 %q", old.TemplateID, template.SimpleA4HW)
 	}
 	if old.Attachments != nil {
 		t.Fatalf("旧行附件数应为 NULL，实际 %d", *old.Attachments)
@@ -253,7 +254,7 @@ func TestMigrateV2ToV3KeepsOldRows(t *testing.T) {
 	if err != nil {
 		t.Fatalf("读取摘要过短的旧行: %v", err)
 	}
-	if short.Summary != "买纸" || short.TemplateID != template.PhotoA4 || short.AmountCents != nil {
+	if short.Summary != "买纸" || short.TemplateID != template.SimpleA4HW || short.AmountCents != nil {
 		t.Fatalf("摘要过短的旧行被改动：%+v", short)
 	}
 	if _, err := s.VoidSlip(ctx, shortID); err != nil {
@@ -272,11 +273,91 @@ func TestMigrateV2ToV3KeepsOldRows(t *testing.T) {
 		t.Fatalf("再次打开: %v", err)
 	}
 	t.Cleanup(func() { again.Close() })
-	if got := schemaVersion(t, again); got != 3 {
-		t.Fatalf("再次打开后 user_version = %d，期望 3", got)
+	if got := schemaVersion(t, again); got != 4 {
+		t.Fatalf("再次打开后 user_version = %d，期望 4", got)
 	}
-	if got, err := again.GetSlip(ctx, oldID); err != nil || got.TemplateID != template.PhotoA4 {
+	if got, err := again.GetSlip(ctx, oldID); err != nil || got.TemplateID != template.SimpleA4HW {
 		t.Fatalf("再次打开后读取旧行 = %+v, %v", got, err)
+	}
+}
+
+// TestMigrateV3ToV4RemapsTemplateIDs 构造一个 v3 库（v1+v2+v3 迁移、两张
+// 旧模板 ID 的单据、user_version=3），升级到 v4：photo-a4 → simple-a4-hw、
+// scan1601-a4 → standard-a4-rb，其余列不变；v3 的列定义与默认值保持历史原样。
+func TestMigrateV3ToV4RemapsTemplateIDs(t *testing.T) {
+	path := filepath.Join(t.TempDir(), DBFileName)
+	ctx := context.Background()
+
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatalf("打开 v3 库: %v", err)
+	}
+	for _, v := range []int{0, 1, 2} {
+		for _, stmt := range migrations[v] {
+			if _, err := db.Exec(stmt); err != nil {
+				db.Close()
+				t.Fatalf("建立 v%d schema: %v", v+1, err)
+			}
+		}
+	}
+	createdMs := time.Date(2026, 3, 3, 9, 0, 0, 0, time.UTC).UnixMilli()
+	if _, err := db.Exec(
+		`INSERT INTO slips(id, template_id, summary, handler, source, status, created_at, updated_at, voided_at, amount_cents, slip_date, attachments, extra)
+		 VALUES(?, 'photo-a4', '照片版旧单', '张三', 'desktop', 'active', ?, ?, NULL, 123456, '2026-03-01', 2, '{"witness":"李四"}'),
+		        (?, 'scan1601-a4', '1601版旧单', '王五', 'mobile', 'active', ?, ?, NULL, 654321, '2026-03-02', 5, '{}')`,
+		"PS-20260303-0001", createdMs, createdMs,
+		"PS-20260303-0002", createdMs, createdMs); err != nil {
+		db.Close()
+		t.Fatalf("写入 v3 旧数据: %v", err)
+	}
+	if _, err := db.Exec("PRAGMA user_version = 3"); err != nil {
+		db.Close()
+		t.Fatalf("标记 v3 版本: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("关闭 v3 库: %v", err)
+	}
+
+	s, err := OpenFile(path)
+	if err != nil {
+		t.Fatalf("升级打开: %v", err)
+	}
+	t.Cleanup(func() { s.Close() })
+	if got := schemaVersion(t, s); got != 4 {
+		t.Fatalf("升级后 user_version = %d，期望 4", got)
+	}
+
+	photo, err := s.GetSlip(ctx, "PS-20260303-0001")
+	if err != nil {
+		t.Fatalf("读取照片版旧单: %v", err)
+	}
+	if photo.TemplateID != template.SimpleA4HW {
+		t.Fatalf("照片版旧单模板 = %q，期望 %q", photo.TemplateID, template.SimpleA4HW)
+	}
+	if photo.Summary != "照片版旧单" || photo.Handler != "张三" || photo.Attachments == nil || *photo.Attachments != 2 ||
+		photo.AmountCents == nil || *photo.AmountCents != 123456 || photo.Extra[template.FieldWitness] != "李四" {
+		t.Fatalf("照片版旧单其余列被改动：%+v", photo)
+	}
+
+	scan, err := s.GetSlip(ctx, "PS-20260303-0002")
+	if err != nil {
+		t.Fatalf("读取 1601 版旧单: %v", err)
+	}
+	if scan.TemplateID != template.StandardA4RB {
+		t.Fatalf("1601 版旧单模板 = %q，期望 %q", scan.TemplateID, template.StandardA4RB)
+	}
+	if scan.Summary != "1601版旧单" || scan.Handler != "王五" || scan.Attachments == nil || *scan.Attachments != 5 ||
+		scan.AmountCents == nil || *scan.AmountCents != 654321 || len(scan.Extra) != 0 {
+		t.Fatalf("1601 版旧单其余列被改动：%+v", scan)
+	}
+
+	// v3 的列定义保持历史原样：template_id 的 DEFAULT 仍是 photo-a4。
+	var dflt sql.NullString
+	if err := s.db.QueryRow(`SELECT dflt_value FROM pragma_table_info('slips') WHERE name = 'template_id'`).Scan(&dflt); err != nil {
+		t.Fatalf("读取 template_id 默认值: %v", err)
+	}
+	if !dflt.Valid || !strings.Contains(dflt.String, "photo-a4") {
+		t.Fatalf("v3 的 template_id 默认值被改动：%q", dflt.String)
 	}
 }
 

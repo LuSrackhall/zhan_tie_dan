@@ -26,34 +26,45 @@ const (
 
 	labelShrinkStep = 0.25 // 栏名缩字号每档的步长（pt）：11pt → 7.5pt 共 14 档
 
-	sigGap      = 1.5  // 签字栏内标签、姓名、签字线之间的水平间距
+	sigGap      = 1.5  // 签字栏内标签与签字线之间的水平间距
 	sigHandArea = 25.0 // 姓名右侧至少留给手写签字的宽度
 	sigLineDrop = 1.0  // 签字线在文字基线下方的距离
+	sigNameRise = 0.9  // 签名姓名基线在签字线上方的高度
+	sigNamePadX = 2.0  // 签名姓名左端在线起点右侧的距离
+	sigNamePadR = 4.0  // 姓名可用宽度除手写区外再预留的右侧余量
 	dateSlotGap = 1.0  // 日期数字与它右侧单位字的间距
 	countSlot   = 9.0  // 附件数数字格位的固定宽度（放得下 4 位数，也够手写）
 	stackGap    = 1.4  // 同一格内上下两行文字之间的间距
 )
 
-// preprintedFace 与 typedFace 把两类字体面在类型上分开：预印内容（栏名、标题、
-// 单位字、提示、英文副标签）只能拿到 preprintedFace，动态录入内容只能拿到
-// typedFace，颜色在工厂里就定了，绘制器里没有「传错颜色」的写法。
+// preprintedFace、typedFace 与 signatureFace 把三类字体面在类型上分开：
+// 预印内容（栏名、标题、单位字、提示、英文副标签）只能拿到 preprintedFace，
+// 动态录入内容只能拿到 typedFace，签名姓名只能拿到 signatureFace——颜色在
+// 工厂里就定了，绘制器里没有「传错颜色」的写法。
 type preprintedFace struct{ *canvas.FontFace }
 
 type typedFace struct{ *canvas.FontFace }
 
-// pre 返回预印内容的字体面（InkPreprinted）。
+type signatureFace struct{ *canvas.FontFace }
+
+// pre 返回预印内容的字体面（Generator 的预印墨色）。
 func (g *Generator) pre(pt float64, style canvas.FontStyle) preprintedFace {
-	return preprintedFace{g.family.Face(pt, InkPreprinted, style)}
+	return preprintedFace{g.family.Face(pt, g.ink, style)}
 }
 
-// preLatin 返回英文副标签用的预印字体面（InkPreprinted）。
+// preLatin 返回英文副标签用的预印字体面（Generator 的预印墨色）。
 func (g *Generator) preLatin(pt float64) preprintedFace {
-	return preprintedFace{g.latin().Face(pt, InkPreprinted, canvas.FontRegular)}
+	return preprintedFace{g.latin().Face(pt, g.ink, canvas.FontRegular)}
 }
 
 // typed 返回动态录入内容的字体面（InkTyped）。
 func (g *Generator) typed(pt float64, style canvas.FontStyle) typedFace {
 	return typedFace{g.family.Face(pt, InkTyped, style)}
+}
+
+// sig 返回签名姓名的字体面（固定 InkSignatureName）。
+func (g *Generator) sig(pt float64, style canvas.FontStyle) signatureFace {
+	return signatureFace{g.family.Face(pt, InkSignatureName, style)}
 }
 
 // drawPreText 画一行预印文字；drawTypedText 画一行动态文字。
@@ -65,13 +76,13 @@ func drawTypedText(ctx *canvas.Context, face typedFace, s string, x, baseline, l
 	return drawText(ctx, face.FontFace, s, x, baseline, letterSpacing, align)
 }
 
-// preRect、preRule 画预印绿框线。绘制器里的线只有这一种颜色。
-func preRect(ctx *canvas.Context, r Rect, width float64) {
-	strokePath(ctx, InkPreprinted, width, r.X, r.Y, canvas.Rectangle(r.W, r.H))
+// preRect、preRule 画预印色框线。绘制器里的线只有这一种颜色。
+func (g *Generator) preRect(ctx *canvas.Context, r Rect, width float64) {
+	strokePath(ctx, g.ink, width, r.X, r.Y, canvas.Rectangle(r.W, r.H))
 }
 
-func preRule(ctx *canvas.Context, width, x1, y1, x2, y2 float64) {
-	strokeLine(ctx, InkPreprinted, width, x1, y1, x2, y2)
+func (g *Generator) preRule(ctx *canvas.Context, width, x1, y1, x2, y2 float64) {
+	strokeLine(ctx, g.ink, width, x1, y1, x2, y2)
 }
 
 // attachmentUnit 返回模板的附件数单位（张 / 页）；模板未注册时退回「张」。
@@ -169,19 +180,26 @@ func (g *Generator) drawTitle(ctx *canvas.Context, s string, centerX, baseline, 
 }
 
 // drawSignature 在基线 baseline 上、从 x 起宽 w 的栏位里画一个签字栏：
-// 绿色「标签：」+ 黑色姓名 + 绿色签字线。姓名右侧到栏位右边至少留
-// sigHandArea 供手写签字；姓名过长时截断为省略号，手写区不被挤掉。
-// 没有姓名（复核、批准）时签字线紧跟标签。签字线止于栏位右边，不越出栏位。
+// 预印色「标签：」后紧跟签字线，签字线延伸到栏位右缘；机器姓名用固定的
+// 浅灰（InkSignatureName）印在线上方、线的左段，右侧保留至少 sigHandArea
+// 供手写签字；姓名过长时截断为省略号，手写区不被挤掉。没有姓名（复核、
+// 批准）时只画标签与线。
 func (g *Generator) drawSignature(ctx *canvas.Context, x, baseline, w float64, label, name string) {
 	labelFace := g.pre(labelPt, canvas.FontRegular)
-	nameFace := g.typed(labelPt, canvas.FontRegular)
+	nameFace := g.sig(labelPt, canvas.FontRegular)
 	right := x + w
+	lineY := baseline - sigLineDrop
 
-	x += drawPreText(ctx, labelFace, label+"：", x, baseline, 0, canvas.Left) + sigGap
-	if fitted := fitLine(nameFace.FontFace, name, right-sigHandArea-sigGap-x, 0); fitted != "" {
-		x += drawTypedText(ctx, nameFace, fitted, x, baseline, 0, canvas.Left) + sigGap
+	lineStart := x + drawPreText(ctx, labelFace, label+"：", x, baseline, 0, canvas.Left) + sigGap
+	if lineStart > right {
+		lineStart = right
 	}
-	preRule(ctx, StrokeLight, x, baseline-sigLineDrop, right, baseline-sigLineDrop)
+	// 姓名可用宽度 = 线宽 − 手写区 − 右侧余量。
+	maxNameW := (right - lineStart) - sigHandArea - sigNamePadR
+	if fitted := fitLine(nameFace.FontFace, name, maxNameW, 0); fitted != "" {
+		drawText(ctx, nameFace.FontFace, fitted, lineStart+sigNamePadX, lineY+sigNameRise, 0, canvas.Left)
+	}
+	g.preRule(ctx, StrokeLight, lineStart, lineY, right, lineY)
 }
 
 // drawAttachmentCount 右对齐印「标签 N 单位」：标签与单位是预印绿，数字是动态黑。

@@ -1,5 +1,5 @@
 // Settings 承载可在运行时修改并持久化到 config.json 的应用设置：
-// 当前模板与按模板保存的标签覆盖。
+// 当前模板、预印颜色与按模板保存的标签覆盖。
 package config
 
 import (
@@ -32,16 +32,21 @@ type Settings struct {
 	mu       sync.Mutex
 	port     int                          // 配置文件缺失时重建用的 HTTP 端口
 	template string                       // 当前模板
+	color    string                       // 预印墨色（#RRGGBB）
 	labels   map[string]map[string]string // 模板 ID → 字段 key → 标签覆盖
 	path     string                       // config.json 路径（Config.FilePath）
 }
 
-// NewSettings 从加载好的 Config 构建设置存储；模板非法时回退默认模板
-// （Load 已做严格校验，这里只防御手工构造的 Config）。
+// NewSettings 从加载好的 Config 构建设置存储；模板非法时回退默认模板，
+// 颜色非法时回退默认色（Load 已做严格校验，这里只防御手工构造的 Config）。
 func NewSettings(cfg Config) *Settings {
 	current := cfg.Print.Template
 	if !template.Valid(current) {
 		current = DefaultTemplate
+	}
+	color, err := ParseColor(cfg.Print.Color)
+	if err != nil {
+		color = DefaultPrintColor
 	}
 	labels := make(map[string]map[string]string, len(cfg.Print.Labels))
 	for id, overrides := range cfg.Print.Labels {
@@ -54,7 +59,7 @@ func NewSettings(cfg Config) *Settings {
 		}
 		labels[id] = copied
 	}
-	return &Settings{port: cfg.HTTP.Port, template: current, labels: labels, path: cfg.FilePath}
+	return &Settings{port: cfg.HTTP.Port, template: current, color: color, labels: labels, path: cfg.FilePath}
 }
 
 // Template 返回当前模板 ID。
@@ -64,18 +69,41 @@ func (s *Settings) Template() string {
 	return s.template
 }
 
+// Color 返回当前预印墨色（#RRGGBB）。
+func (s *Settings) Color() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.color
+}
+
 // SetTemplate 校验并持久化当前模板：先原子写回 config.json，成功后才更新
 // 内存值；写回失败时设置保持不变，调用方可以放心重试。
 func (s *Settings) SetTemplate(id string) error {
 	if !template.Valid(id) {
-		return fmt.Errorf("%w：%q（可选 %s / %s）", ErrInvalidTemplate, id, TemplatePhoto, TemplateScan1601)
+		return fmt.Errorf("%w：%q（可选 %s）", ErrInvalidTemplate, id, templateChoices)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.persistLocked(id, s.labels); err != nil {
+	if err := s.persistLocked(id, s.labels, s.color); err != nil {
 		return err
 	}
 	s.template = id
+	return nil
+}
+
+// SetColor 校验并持久化预印颜色：先原子写回 config.json，成功后才更新
+// 内存值；写回失败时设置保持不变。
+func (s *Settings) SetColor(color string) error {
+	normalized, err := ParseColor(color)
+	if err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.persistLocked(s.template, s.labels, normalized); err != nil {
+		return err
+	}
+	s.color = normalized
 	return nil
 }
 
@@ -94,7 +122,7 @@ func (s *Settings) Labels(templateID string) map[string]string {
 func (s *Settings) SetLabels(templateID string, labels map[string]string) error {
 	tmpl, ok := template.Get(templateID)
 	if !ok {
-		return fmt.Errorf("%w：%q（可选 %s / %s）", ErrInvalidTemplate, templateID, TemplatePhoto, TemplateScan1601)
+		return fmt.Errorf("%w：%q（可选 %s）", ErrInvalidTemplate, templateID, templateChoices)
 	}
 	clean := make(map[string]string, len(labels))
 	for key, label := range labels {
@@ -119,19 +147,19 @@ func (s *Settings) SetLabels(templateID string, labels map[string]string) error 
 	if len(clean) > 0 {
 		next[templateID] = clean
 	}
-	if err := s.persistLocked(s.template, next); err != nil {
+	if err := s.persistLocked(s.template, next, s.color); err != nil {
 		return err
 	}
 	s.labels = next
 	return nil
 }
 
-// persistLocked 把当前模板与标签覆盖写回 config.json：保留文件中的其他
+// persistLocked 把当前模板、预印颜色与标签覆盖写回 config.json：保留文件中的其他
 // 字段（含「//」注释与手工调整的端口），写入同目录临时文件后 rename 原子
 // 替换。旧版的 print.style 键在写回时删除——迁移完成后不再保留旧键，
 // 避免新版本读回时与 print.template 冲突。文件不存在时按默认结构重建
 // （http.port 取当前配置端口）。
-func (s *Settings) persistLocked(current string, labels map[string]map[string]string) error {
+func (s *Settings) persistLocked(current string, labels map[string]map[string]string, color string) error {
 	if s.path == "" {
 		return fmt.Errorf("%w，无法保存设置", ErrNoConfigPath)
 	}
@@ -154,6 +182,7 @@ func (s *Settings) persistLocked(current string, labels map[string]map[string]st
 		print = map[string]any{}
 	}
 	print["template"] = current
+	print["color"] = color
 	delete(print, "style")
 	if len(labels) > 0 {
 		out := make(map[string]any, len(labels))

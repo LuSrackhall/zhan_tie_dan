@@ -57,8 +57,8 @@ func TestCreateSlip(t *testing.T) {
 	if got.CreatedAt.Location() != time.UTC || got.CreatedAt.Nanosecond()%int(time.Millisecond) != 0 {
 		t.Fatalf("created_at = %v, want UTC with millisecond precision", got.CreatedAt)
 	}
-	if got.TemplateID != template.PhotoA4 || got.TemplateName != "绿印粘贴单（照片版）" {
-		t.Fatalf("template = %q/%q，期望 photo-a4", got.TemplateID, got.TemplateName)
+	if got.TemplateID != template.SimpleA4HW || got.TemplateName != "简明粘贴单（经办人+证明人）" {
+		t.Fatalf("template = %q/%q，期望 simple-a4-hw", got.TemplateID, got.TemplateName)
 	}
 	if got.Attachments == nil || *got.Attachments != 2 {
 		t.Fatalf("attachments = %v，期望 2", got.Attachments)
@@ -80,15 +80,15 @@ func TestCreateSlip(t *testing.T) {
 // 定义，标签已应用覆盖；列表接口同样返回模板信息。
 func TestSlipJSONCarriesTemplateFields(t *testing.T) {
 	env := newTestEnv(t)
-	// 覆盖 photo-a4 的经办人标签。
-	rec := env.do(newJSONPut("/api/settings/template-labels", `{"template":"photo-a4","labels":{"handler":"报销人"}}`, loopbackAddr))
+	// 覆盖 simple-a4-hw 的经办人标签。
+	rec := env.do(newJSONPut("/api/settings/template-labels", `{"template":"simple-a4-hw","labels":{"handler":"报销人"}}`, loopbackAddr))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("PUT labels status = %d, body = %s", rec.Code, rec.Body.String())
 	}
 
 	created := env.createSlip("购买办公用品", "张三", "desktop", loopbackAddr)
 	if len(created.Fields) != 6 {
-		t.Fatalf("photo-a4 fields 数量 = %d，期望 6（公共 5 + witness）", len(created.Fields))
+		t.Fatalf("simple-a4-hw fields 数量 = %d，期望 6（公共 5 + witness）", len(created.Fields))
 	}
 	byKey := map[string]fieldJSON{}
 	for _, f := range created.Fields {
@@ -116,12 +116,12 @@ func TestSlipJSONCarriesTemplateFields(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.TemplateID != template.PhotoA4 || got.TemplateName == "" || len(got.Fields) != 6 {
+	if got.TemplateID != template.SimpleA4HW || got.TemplateName == "" || len(got.Fields) != 6 {
 		t.Fatalf("回读缺少模板信息：%+v", got)
 	}
 
 	listed := listSlips(t, env, "", loopbackAddr)
-	if len(listed) != 1 || listed[0].TemplateID != template.PhotoA4 || len(listed[0].Fields) != 6 ||
+	if len(listed) != 1 || listed[0].TemplateID != template.SimpleA4HW || len(listed[0].Fields) != 6 ||
 		listed[0].Extra[template.FieldWitness] != "李四" {
 		t.Fatalf("列表缺少模板信息：%+v", listed)
 	}
@@ -204,7 +204,7 @@ func TestCreateSlipZeroAttachments(t *testing.T) {
 // 建单请求携带任意 template_id 时，服务端一律按当前模板落库。
 func TestCreateSlipMobileIgnoresTemplateID(t *testing.T) {
 	env := newTestEnv(t)
-	for _, id := range []string{template.Scan1601A4, template.PhotoA4, "green-a4", "classic-a4", "任意值"} {
+	for _, id := range []string{template.StandardA4RB, template.SimpleA4HW, "green-a4", "classic-a4", "任意值"} {
 		body := `{"summary":"购买办公用品","handler":"张三","source":"mobile","amount_cents":100,` +
 			`"attachments":1,"extra":{"witness":"李四"},"template_id":"` + id + `"}`
 		rec := env.postSlip(body, lanAddr)
@@ -215,24 +215,24 @@ func TestCreateSlipMobileIgnoresTemplateID(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 			t.Fatal(err)
 		}
-		if got.TemplateID != template.PhotoA4 {
-			t.Fatalf("template_id=%q 落库为 %q，期望当前模板 %q", id, got.TemplateID, template.PhotoA4)
+		if got.TemplateID != template.SimpleA4HW {
+			t.Fatalf("template_id=%q 落库为 %q，期望当前模板 %q", id, got.TemplateID, template.SimpleA4HW)
 		}
 		stored, err := env.store.GetSlip(context.Background(), got.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if stored.TemplateID != template.PhotoA4 {
-			t.Fatalf("库内模板 = %q，期望 %q", stored.TemplateID, template.PhotoA4)
+		if stored.TemplateID != template.SimpleA4HW {
+			t.Fatalf("库内模板 = %q，期望 %q", stored.TemplateID, template.SimpleA4HW)
 		}
 	}
 
-	// 当前模板切到 scan1601-a4 后，手机端跟随切换，且不再要求 witness。
-	rec := env.do(newJSONPut("/api/settings/template", `{"template":"scan1601-a4"}`, loopbackAddr))
+	// 当前模板切到 standard-a4-rb 后，手机端跟随切换，且不再要求 witness。
+	rec := env.do(newJSONPut("/api/settings/template", `{"template":"standard-a4-rb"}`, loopbackAddr))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("PUT template status = %d, body = %s", rec.Code, rec.Body.String())
 	}
-	body := `{"summary":"购买办公用品","handler":"张三","source":"mobile","amount_cents":100,"attachments":1,"template_id":"photo-a4"}`
+	body := `{"summary":"购买办公用品","handler":"张三","source":"mobile","amount_cents":100,"attachments":1,"template_id":"simple-a4-hw"}`
 	rec = env.postSlip(body, lanAddr)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
@@ -241,19 +241,19 @@ func TestCreateSlipMobileIgnoresTemplateID(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.TemplateID != template.Scan1601A4 || len(got.Fields) != 5 {
+	if got.TemplateID != template.StandardA4RB || len(got.Fields) != 5 {
 		t.Fatalf("手机端未跟随当前模板：%+v", got)
 	}
 }
 
 // TestCreateSlipDropsUndeclaredExtraKeys 建单只保留该模板声明的专有字段：
-// 手机页按旧模板（photo-a4）提交而桌面已切到 scan1601-a4 时，多余的 witness
+// 手机页按旧模板（simple-a4-hw）提交而桌面已切到 standard-a4-rb 时，多余的 witness
 // 被丢弃、不写入 extra；桌面端携带的未知 key 同样不落库。响应与库内一致。
 func TestCreateSlipDropsUndeclaredExtraKeys(t *testing.T) {
 	env := newTestEnv(t)
 
-	// 当前模板切到 scan1601-a4；手机端按旧模板提交 witness。
-	if rec := env.do(newJSONPut("/api/settings/template", `{"template":"scan1601-a4"}`, loopbackAddr)); rec.Code != http.StatusOK {
+	// 当前模板切到 standard-a4-rb；手机端按旧模板提交 witness。
+	if rec := env.do(newJSONPut("/api/settings/template", `{"template":"standard-a4-rb"}`, loopbackAddr)); rec.Code != http.StatusOK {
 		t.Fatalf("PUT template status = %d, body = %s", rec.Code, rec.Body.String())
 	}
 	stale := `{"summary":"购买办公用品","handler":"张三","source":"mobile","amount_cents":100,` +
@@ -266,8 +266,8 @@ func TestCreateSlipDropsUndeclaredExtraKeys(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.TemplateID != template.Scan1601A4 || len(got.Extra) != 0 {
-		t.Fatalf("手机端按旧模板提交：template=%s extra=%v，期望 scan1601-a4 且 extra 为空", got.TemplateID, got.Extra)
+	if got.TemplateID != template.StandardA4RB || len(got.Extra) != 0 {
+		t.Fatalf("手机端按旧模板提交：template=%s extra=%v，期望 standard-a4-rb 且 extra 为空", got.TemplateID, got.Extra)
 	}
 	stored, err := env.store.GetSlip(context.Background(), got.ID)
 	if err != nil {
@@ -277,9 +277,9 @@ func TestCreateSlipDropsUndeclaredExtraKeys(t *testing.T) {
 		t.Fatalf("库内 extra = %v，期望未声明的 key 不落库", stored.Extra)
 	}
 
-	// 桌面端显式 photo-a4：保留 witness，丢弃未知 key。
+	// 桌面端显式 simple-a4-hw：保留 witness，丢弃未知 key。
 	desktop := `{"summary":"购买办公用品","handler":"张三","source":"desktop","amount_cents":100,` +
-		`"attachments":1,"template_id":"photo-a4","extra":{"witness":"李四","future_field":"x"}}`
+		`"attachments":1,"template_id":"simple-a4-hw","extra":{"witness":"李四","future_field":"x"}}`
 	rec = env.postSlip(desktop, loopbackAddr)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
@@ -351,11 +351,11 @@ func TestCreateSlipDropsCoreExtraKeys(t *testing.T) {
 		})
 	}
 
-	// scan1601-a4 没有专有字段：五个核心 key 加 witness 全部丢弃，extra 为空。
+	// standard-a4-rb 没有专有字段：五个核心 key 加 witness 全部丢弃，extra 为空。
 	// 五个值各 20 万字会超过 1 MiB 的请求体上限（body_too_large），这里用
 	// 20 万字的 summary 复现评审里的膨胀场景，其余用短值。
-	t.Run("scan1601-a4 全部丢弃", func(t *testing.T) {
-		body := `{"summary":"购买办公用品","handler":"张三","source":"desktop","template_id":"scan1601-a4",` +
+	t.Run("standard-a4-rb 全部丢弃", func(t *testing.T) {
+		body := `{"summary":"购买办公用品","handler":"张三","source":"desktop","template_id":"standard-a4-rb",` +
 			`"slip_date":"2026-12-03","amount_cents":100,"attachments":2,"extra":{"witness":"李四","date":"2026-01-01",` +
 			`"summary":"` + huge + `","amount":"999","handler":"王五","attachments":"9"}}`
 		rec := env.postSlip(body, loopbackAddr)
@@ -369,8 +369,8 @@ func TestCreateSlipDropsCoreExtraKeys(t *testing.T) {
 		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 			t.Fatal(err)
 		}
-		if got.TemplateID != template.Scan1601A4 || len(got.Extra) != 0 {
-			t.Fatalf("template = %s extra = %v，期望 scan1601-a4 且 extra 为空", got.TemplateID, got.Extra)
+		if got.TemplateID != template.StandardA4RB || len(got.Extra) != 0 {
+			t.Fatalf("template = %s extra = %v，期望 standard-a4-rb 且 extra 为空", got.TemplateID, got.Extra)
 		}
 		if got.Summary != "购买办公用品" || got.Handler != "张三" ||
 			got.AmountCents == nil || *got.AmountCents != 100 ||
@@ -442,15 +442,15 @@ func TestCreateSlipHandlerMaxLength(t *testing.T) {
 func TestCreateSlipDesktopTemplate(t *testing.T) {
 	env := newTestEnv(t)
 
-	// 省略 → 当前模板（默认 photo-a4）。
+	// 省略 → 当前模板（默认 simple-a4-hw）。
 	omitted := env.createSlipBody(validBody(""), loopbackAddr)
-	if omitted.TemplateID != template.PhotoA4 {
-		t.Fatalf("省略 template_id 时 = %q，期望当前模板 %q", omitted.TemplateID, template.PhotoA4)
+	if omitted.TemplateID != template.SimpleA4HW {
+		t.Fatalf("省略 template_id 时 = %q，期望当前模板 %q", omitted.TemplateID, template.SimpleA4HW)
 	}
 
 	// 显式指定已注册模板 → 按指定落库（桌面允许为历史单补建）。
 	body := `{"summary":"购买办公用品","handler":"张三","source":"desktop","amount_cents":100,` +
-		`"attachments":1,"template_id":"scan1601-a4"}`
+		`"attachments":1,"template_id":"standard-a4-rb"}`
 	rec := env.postSlip(body, loopbackAddr)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
@@ -459,7 +459,7 @@ func TestCreateSlipDesktopTemplate(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &explicit); err != nil {
 		t.Fatal(err)
 	}
-	if explicit.TemplateID != template.Scan1601A4 || explicit.TemplateName != "1601 版粘贴单（扫描版）" || len(explicit.Fields) != 5 {
+	if explicit.TemplateID != template.StandardA4RB || explicit.TemplateName != "标准粘贴单（报销人）" || len(explicit.Fields) != 5 {
 		t.Fatalf("桌面端显式模板未生效：%+v", explicit)
 	}
 
@@ -486,7 +486,7 @@ func TestCreateSlipDesktopTemplate(t *testing.T) {
 func TestSlipKeepsItsTemplateAfterSwitch(t *testing.T) {
 	env := newTestEnv(t)
 	photo := env.createSlip("购买办公用品", "张三", "desktop", loopbackAddr)
-	if rec := env.do(newJSONPut("/api/settings/template", `{"template":"scan1601-a4"}`, loopbackAddr)); rec.Code != http.StatusOK {
+	if rec := env.do(newJSONPut("/api/settings/template", `{"template":"standard-a4-rb"}`, loopbackAddr)); rec.Code != http.StatusOK {
 		t.Fatalf("PUT template status = %d, body = %s", rec.Code, rec.Body.String())
 	}
 
@@ -495,15 +495,15 @@ func TestSlipKeepsItsTemplateAfterSwitch(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.TemplateID != template.PhotoA4 || len(got.Fields) != 6 {
+	if got.TemplateID != template.SimpleA4HW || len(got.Fields) != 6 {
 		t.Fatalf("切换后旧单模板被改写：%+v", got)
 	}
 	rec = env.do(newRequest(http.MethodGet, "/api/slips/"+photo.ID+"/pdf", "", lanAddr))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("pdf status = %d, body = %s", rec.Code, rec.Body.String())
 	}
-	if env.pdf.last.TemplateID != template.PhotoA4 {
-		t.Fatalf("渲染器模板 = %q，期望旧单自己的 %q", env.pdf.last.TemplateID, template.PhotoA4)
+	if env.pdf.last.TemplateID != template.SimpleA4HW {
+		t.Fatalf("渲染器模板 = %q，期望旧单自己的 %q", env.pdf.last.TemplateID, template.SimpleA4HW)
 	}
 }
 
@@ -797,7 +797,7 @@ func TestSlipPDF(t *testing.T) {
 	}
 	// 渲染器收到的正是落库的模板、摘要/经办人、附件数与专有字段。
 	last := env.pdf.last
-	if last.TemplateID != template.PhotoA4 || last.Summary != "购买办公用品" || last.Handler != "经办人" {
+	if last.TemplateID != template.SimpleA4HW || last.Summary != "购买办公用品" || last.Handler != "经办人" {
 		t.Fatalf("renderer input = %+v", last)
 	}
 	if last.Attachments == nil || *last.Attachments != 2 || last.Extra[template.FieldWitness] != "李四" {
@@ -828,27 +828,27 @@ func TestSlipPDF(t *testing.T) {
 func TestSlipPDFInjectsLabelOverrides(t *testing.T) {
 	env := newTestEnv(t)
 
-	// 桌面端建单可指定模板：photo-a4 与 scan1601-a4 各一张。
+	// 桌面端建单可指定模板：simple-a4-hw 与 standard-a4-rb 各一张。
 	photo := env.createSlipBody(
 		`{"summary":"购买办公用品","handler":"张三","source":"desktop","amount_cents":123456,"attachments":2,"extra":{"witness":"李四"}}`,
 		loopbackAddr)
 	scan := env.createSlipBody(
-		`{"summary":"购买办公用品","handler":"张三","source":"desktop","template_id":"scan1601-a4","amount_cents":123456,"attachments":2}`,
+		`{"summary":"购买办公用品","handler":"张三","source":"desktop","template_id":"standard-a4-rb","amount_cents":123456,"attachments":2}`,
 		loopbackAddr)
-	if photo.TemplateID != template.PhotoA4 || scan.TemplateID != template.Scan1601A4 {
-		t.Fatalf("建单模板 = %q / %q，期望 photo-a4 / scan1601-a4", photo.TemplateID, scan.TemplateID)
+	if photo.TemplateID != template.SimpleA4HW || scan.TemplateID != template.StandardA4RB {
+		t.Fatalf("建单模板 = %q / %q，期望 simple-a4-hw / standard-a4-rb", photo.TemplateID, scan.TemplateID)
 	}
 
 	// 两模板各写一份含 date 的覆盖表。
 	rec := env.do(newJSONPut("/api/settings/template-labels",
-		`{"template":"photo-a4","labels":{"handler":"报销人","witness":"核证人","date":"填单日期"}}`, loopbackAddr))
+		`{"template":"simple-a4-hw","labels":{"handler":"报销人","witness":"核证人","date":"填单日期"}}`, loopbackAddr))
 	if rec.Code != http.StatusOK {
-		t.Fatalf("PUT labels(photo-a4) status = %d, body = %s", rec.Code, rec.Body.String())
+		t.Fatalf("PUT labels(simple-a4-hw) status = %d, body = %s", rec.Code, rec.Body.String())
 	}
 	rec = env.do(newJSONPut("/api/settings/template-labels",
-		`{"template":"scan1601-a4","labels":{"handler":"负责人","date":"填单日期"}}`, loopbackAddr))
+		`{"template":"standard-a4-rb","labels":{"handler":"负责人","date":"填单日期"}}`, loopbackAddr))
 	if rec.Code != http.StatusOK {
-		t.Fatalf("PUT labels(scan1601-a4) status = %d, body = %s", rec.Code, rec.Body.String())
+		t.Fatalf("PUT labels(standard-a4-rb) status = %d, body = %s", rec.Code, rec.Body.String())
 	}
 
 	for _, c := range []struct {
@@ -857,12 +857,12 @@ func TestSlipPDFInjectsLabelOverrides(t *testing.T) {
 		want  map[string]string
 		bound string
 	}{
-		{"photo-a4", photo.ID, map[string]string{
+		{"simple-a4-hw", photo.ID, map[string]string{
 			template.FieldHandler: "报销人", template.FieldWitness: "核证人", template.FieldDate: "填单日期",
-		}, template.PhotoA4},
-		{"scan1601-a4", scan.ID, map[string]string{
+		}, template.SimpleA4HW},
+		{"standard-a4-rb", scan.ID, map[string]string{
 			template.FieldHandler: "负责人", template.FieldDate: "填单日期",
-		}, template.Scan1601A4},
+		}, template.StandardA4RB},
 	} {
 		rec = env.do(newRequest(http.MethodGet, "/api/slips/"+c.id+"/pdf", "", lanAddr))
 		if rec.Code != http.StatusOK {
@@ -898,13 +898,13 @@ func TestSlipPDFInjectsLabelOverrides(t *testing.T) {
 	}
 
 	// 清除覆盖后，渲染器不再收到任何覆盖。
-	for _, id := range []string{template.PhotoA4, template.Scan1601A4} {
+	for _, id := range []string{template.SimpleA4HW, template.StandardA4RB} {
 		rec = env.do(newJSONPut("/api/settings/template-labels", `{"template":"`+id+`","labels":{}}`, loopbackAddr))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("PUT labels(空, %s) status = %d, body = %s", id, rec.Code, rec.Body.String())
 		}
 	}
-	for _, c := range []struct{ name, id string }{{"photo-a4", photo.ID}, {"scan1601-a4", scan.ID}} {
+	for _, c := range []struct{ name, id string }{{"simple-a4-hw", photo.ID}, {"standard-a4-rb", scan.ID}} {
 		rec = env.do(newRequest(http.MethodGet, "/api/slips/"+c.id+"/pdf", "", lanAddr))
 		if rec.Code != http.StatusOK {
 			t.Fatalf("%s：pdf status = %d, body = %s", c.name, rec.Code, rec.Body.String())

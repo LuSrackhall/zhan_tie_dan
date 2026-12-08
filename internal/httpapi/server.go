@@ -119,6 +119,7 @@ func New(opts Options) *Server {
 	mux.Handle("GET /api/settings/template", s.adminOnly(http.HandlerFunc(s.handleGetTemplateSetting)))
 	mux.Handle("PUT /api/settings/template", s.adminOnly(http.HandlerFunc(s.handleSetTemplateSetting)))
 	mux.Handle("PUT /api/settings/template-labels", s.adminOnly(http.HandlerFunc(s.handleSetTemplateLabels)))
+	mux.Handle("PUT /api/settings/print-color", s.adminOnly(http.HandlerFunc(s.handleSetPrintColor)))
 	mux.Handle("GET /api/qrcode.png", s.adminOnly(http.HandlerFunc(s.handleQRCode)))
 	mux.Handle("GET /api/mobile-status", s.adminOnly(http.HandlerFunc(s.handleMobileStatus)))
 	// 其余 /api/ 路径统一返回 JSON 404，便于前端统一处理。
