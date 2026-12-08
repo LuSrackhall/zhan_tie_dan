@@ -158,6 +158,17 @@ export async function listSlips(status?: SlipStatus): Promise<Slip[]> {
   return body.slips ?? [];
 }
 
+/**
+ * 订阅粘贴单变更事件（GET /api/slips/events，SSE）。
+ * 事件只作为“该刷新列表了”的触发信号；返回的 EventSource 由调用方 close()。
+ * 连接出错时依赖浏览器自动重连，不需要手动重建。
+ */
+export function subscribeSlipEvents(onChange: () => void): EventSource {
+  const source = new EventSource("/api/slips/events");
+  source.addEventListener("slips-changed", onChange);
+  return source;
+}
+
 /** 作废粘贴单（管理类接口，仅本机可用）；重复作废返回 409 not_active。 */
 export function voidSlip(slip: Slip): Promise<Slip> {
   return requestJSON(`/api/slips/${encodeURIComponent(slip.id)}/void`, {

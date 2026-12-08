@@ -75,6 +75,7 @@ func TestAdminRoutesRejectForeignHost(t *testing.T) {
 
 	reqs := map[string]*http.Request{
 		"list":          newRequest(http.MethodGet, "/api/slips", "", loopbackAddr),
+		"slip-events":   newRequest(http.MethodGet, "/api/slips/events", "", loopbackAddr),
 		"qrcode":        newRequest(http.MethodGet, "/api/qrcode.png", "", loopbackAddr),
 		"mobile-status": newRequest(http.MethodGet, "/api/mobile-status", "", loopbackAddr),
 		"void":          newAdminPost("/api/slips/"+created.ID+"/void", loopbackAddr),

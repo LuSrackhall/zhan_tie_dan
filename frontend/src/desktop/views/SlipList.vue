@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { ApiError, checkHealth, listSlips, voidSlip, type Slip } from "../api";
+import { ApiError, checkHealth, listSlips, subscribeSlipEvents, voidSlip, type Slip } from "../api";
 import PreviewPane from "../components/PreviewPane.vue";
 import SlipRow from "../components/SlipRow.vue";
 
@@ -42,6 +42,12 @@ const actionError = ref("");
 
 const selected = computed(() => slips.value.find((slip) => slip.id === selectedId.value) ?? null);
 
+// SSE 事件流与后台刷新状态：事件连发时 debounce 合并，刷新期间只排队一次。
+let eventSource: EventSource | null = null;
+let refreshTimer: number | null = null;
+let refreshInFlight = false;
+let refreshQueued = false;
+
 const filterHint = computed(() => {
   switch (filter.value) {
     case "active":
@@ -70,6 +76,61 @@ async function load(): Promise<void> {
       err instanceof ApiError ? err.message : "加载失败，请稍后重试";
     state.value = "error";
   }
+}
+
+/**
+ * 后台刷新：收到 SSE 变更事件或窗口重新可见/聚焦时调用。
+ * 保持当前筛选与选中项，不切到 loading 态；选中的单子被作废
+ * （不再出现在当前筛选的新列表里）时安全落到第一张。
+ */
+async function refresh(): Promise<void> {
+  if (refreshInFlight) {
+    refreshQueued = true;
+    return;
+  }
+  refreshInFlight = true;
+  try {
+    const list = await listSlips(filter.value === "all" ? undefined : filter.value);
+    slips.value = list;
+    if (!list.some((slip) => slip.id === selectedId.value)) {
+      selectedId.value = list[0]?.id ?? "";
+    }
+    state.value = "ready";
+    errorText.value = "";
+  } catch {
+    // 后台刷新失败保持现有列表；EventSource 由浏览器自动重连，focus 兜底也会再试。
+  } finally {
+    refreshInFlight = false;
+    if (refreshQueued) {
+      refreshQueued = false;
+      void refresh();
+    }
+  }
+}
+
+/** 变更事件可能连发（如建单后紧接作废），debounce ~300ms 合并为一次刷新。 */
+function scheduleRefresh(delay = 300): void {
+  if (refreshTimer !== null) {
+    window.clearTimeout(refreshTimer);
+  }
+  refreshTimer = window.setTimeout(() => {
+    refreshTimer = null;
+    void refresh();
+  }, delay);
+}
+
+function onSlipsChanged(): void {
+  scheduleRefresh();
+}
+
+function onVisibilityChange(): void {
+  if (document.visibilityState === "visible") {
+    scheduleRefresh(0);
+  }
+}
+
+function onWindowFocus(): void {
+  scheduleRefresh(0);
 }
 
 function setFilter(next: Filter): void {
@@ -136,11 +197,23 @@ onMounted(() => {
   narrow.value = media.matches;
   media.addEventListener("change", onMediaChange);
   void load();
+  // 手机建单/作废后由服务端推送 slips-changed，列表无需用户切页即可更新。
+  eventSource = subscribeSlipEvents(onSlipsChanged);
+  document.addEventListener("visibilitychange", onVisibilityChange);
+  window.addEventListener("focus", onWindowFocus);
 });
 
 onBeforeUnmount(() => {
   media?.removeEventListener("change", onMediaChange);
   media = null;
+  if (refreshTimer !== null) {
+    window.clearTimeout(refreshTimer);
+    refreshTimer = null;
+  }
+  eventSource?.close();
+  eventSource = null;
+  document.removeEventListener("visibilitychange", onVisibilityChange);
+  window.removeEventListener("focus", onWindowFocus);
 });
 </script>
 

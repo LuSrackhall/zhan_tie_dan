@@ -22,7 +22,8 @@
  *     黑色文字仍在 → 恢复 #3F7F6E 并确认）
  *   6 resize 与返回重进复渲染
  *   7 旧 API 全集合删除模拟（page + worker realm，含 workerChunkServed 断言）
- *   8 /m 手机页建单与预览（无模板选择控件；建单跟随当前模板）
+ *   8 /m 手机页建单与预览（无模板选择控件；建单跟随当前模板；桌面列表
+ *     不切页、不操作桌面即在 10s 内自动出现该新行）
  *   9 /m 手机页跟随模板变更（再填一张按新模板重建；提交失败自动重载并保留
  *     已填公共字段；未声明的 extra key 不落库）
  *   10 摘要空白口径（桌面/手机「有效 5 字」并禁用提交，服务端 400）
@@ -1163,10 +1164,15 @@ async function main() {
       {
         action: "/m 手机页建单与预览",
         expected:
-          "手机页没有任何模板选择控件；表单按当前模板渲染并填写必填信息后提交，进入结果页（单号、生成时间、金额大写）且 PDF 正常渲染；建单响应与列表里的 template_id 等于当前模板",
+          "手机页没有任何模板选择控件；表单按当前模板渲染并填写必填信息后提交，进入结果页（单号、生成时间、金额大写）且 PDF 正常渲染；建单响应与列表里的 template_id 等于当前模板；桌面列表停在本页不切换、不操作，10s 内自动出现该新行",
         player: "mobile",
       },
       async (step) => {
+        // 桌面页停在列表页：本步同时验证手机建单后桌面列表自动刷新，
+        // 等待期间不切页、不点击、不触发任何桌面端交互。
+        await page.locator(".app-nav button", { hasText: "粘贴单列表" }).click();
+        await page.locator(".list-panel").waitFor({ state: "visible", timeout: 10000 });
+
         mobileContext = await browser.newContext({
           viewport: MOBILE_VIEWPORT,
           recordVideo: { dir: videoDirMobile, size: MOBILE_VIEWPORT },
@@ -1218,6 +1224,7 @@ async function main() {
           throw new Error(`手机建单失败：HTTP ${createResp.status()}`);
         }
         const created = await createResp.json();
+        const createdSeenAt = Date.now();
         const current = await fetchCurrentTemplate(base);
         if (current !== DEFAULT_TEMPLATE) {
           throw new Error(`当前模板应为 ${DEFAULT_TEMPLATE}，实际 ${current}`);
@@ -1229,6 +1236,20 @@ async function main() {
         if (listed.template_id !== current) {
           throw new Error(`列表里的手机单模板不符：${listed.template_id}（当前 ${current}）`);
         }
+
+        // 桌面列表（SSE 推送 + 300ms debounce）应在 10s 内自动出现新行；
+        // 这里只等待 DOM，不对桌面页做任何操作。
+        await page.locator(".slip-row", { hasText: created.id }).first().waitFor({ state: "visible", timeout: 10000 });
+        const liveElapsedMs = Date.now() - createdSeenAt;
+        const liveRowCount = await page.locator(".slip-row", { hasText: created.id }).count();
+        if (liveRowCount !== 1) {
+          throw new Error(`桌面列表里 ${created.id} 的行数为 ${liveRowCount}（期望恰好 1，事件驱动刷新不应产生重复行）`);
+        }
+        step.screenshots.push(
+          await capture(page, `手机建单后桌面列表自动出现新行 ${created.id}（${liveElapsedMs}ms，未切页、未操作桌面）`, {
+            selector: ".list-panel",
+          }),
+        );
 
         await mobilePage.locator(".slip-result").waitFor({ state: "visible", timeout: 20000 });
         const ratio = await waitCanvasRendered(mobilePage, ".paper canvas");
@@ -1247,7 +1268,7 @@ async function main() {
         if (pageErrors.mobile.length > 0) {
           throw new Error(`手机页出现页面异常：${pageErrors.mobile.join(" | ")}`);
         }
-        return `手机页无模板选择控件；建单 ${created.id} 的 template_id=${created.template_id}（等于当前模板），预览正常渲染（非白像素占比 ${ratio.toFixed(4)}），无页面异常`;
+        return `手机页无模板选择控件；建单 ${created.id} 的 template_id=${created.template_id}（等于当前模板），预览正常渲染（非白像素占比 ${ratio.toFixed(4)}）；桌面列表 ${liveElapsedMs}ms 自动出现新行（未切页），无页面异常`;
       },
     );
 

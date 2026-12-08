@@ -54,6 +54,9 @@ type Options struct {
 	// Assets 是前端构建产物根 FS（dist 结构）；nil 时使用嵌入式 webassets.Dist。
 	// 测试注入内存 FS，静态路由用例因此不依赖前端是否已构建。
 	Assets fs.FS
+	// SSEHeartbeat 是粘贴单事件流的心跳间隔；<=0 时使用默认 25s。
+	// 测试可缩短以快速断言心跳行为。
+	SSEHeartbeat time.Duration
 }
 
 // Server 包装 http.Server 与监听生命周期。
@@ -69,6 +72,8 @@ type Server struct {
 	lanIP               LANIPFunc
 	lanIPs              LANIPsFunc
 	http                *http.Server
+	// slipEvents 是粘贴单变更事件的进程内广播中心，供桌面列表 SSE 订阅。
+	slipEvents *slipEventHub
 	// mobileAccess 是最近一次非回环来源访问手机端路径的快照，
 	// 供 GET /api/mobile-status 展示（内存值，无需持久化）。
 	mobileAccess atomic.Pointer[mobileAccessRecord]
@@ -112,6 +117,7 @@ func New(opts Options) *Server {
 		writeDataDirPointer: writePointer,
 		lanIP:               lanIP,
 		lanIPs:              lanIPs,
+		slipEvents:          newSlipEventHub(opts.SSEHeartbeat),
 	}
 
 	mux := http.NewServeMux()
@@ -132,6 +138,8 @@ func New(opts Options) *Server {
 	mux.HandleFunc("GET /api/template/current", s.handleCurrentTemplate)
 	// 管理类接口，仅本机（桌面窗口）可访问。
 	mux.Handle("GET /api/slips", s.adminOnly(http.HandlerFunc(s.handleListSlips)))
+	// 粘贴单变更事件流（SSE），桌面列表据此实时刷新。
+	mux.Handle("GET /api/slips/events", s.adminOnly(http.HandlerFunc(s.handleSlipEvents)))
 	mux.Handle("POST /api/slips/{id}/void", s.adminOnly(http.HandlerFunc(s.handleVoidSlip)))
 	mux.Handle("POST /api/slips/{id}/print", s.adminOnly(http.HandlerFunc(s.handlePrintSlip)))
 	mux.Handle("POST /api/slips/{id}/save", s.adminOnly(http.HandlerFunc(s.handleSaveSlip)))
