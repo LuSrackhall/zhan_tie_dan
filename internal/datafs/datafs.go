@@ -39,6 +39,10 @@ var (
 	ErrImportStaged = errors.New("已有待应用的导入")
 	// ErrInvalidPath 表示目标数据目录不合法。
 	ErrInvalidPath = errors.New("数据目录无效")
+	// ErrNotWritable 表示目标数据目录或其父目录不可写。
+	ErrNotWritable = errors.New("数据目录不可写")
+	// ErrInvalidConfig 表示目标目录中的配置无法解析或校验失败。
+	ErrInvalidConfig = errors.New("数据目录中的配置无效")
 	// ErrInvalidDatabase 表示目标目录中的数据库无法读取。
 	ErrInvalidDatabase = errors.New("数据目录中的数据库无效")
 	// ErrDatabaseTooNew 表示目标目录中的数据库版本高于当前程序支持。

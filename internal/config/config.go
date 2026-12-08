@@ -30,6 +30,16 @@ const (
 	DefaultPrintColor = "#3F7F6E"
 )
 
+// 数据目录来源标识（GET /api/data/info 的 data_dir_source）。
+const (
+	// DataDirSourceEnv 表示由 ZTD_DATA_DIR 环境变量指定。
+	DataDirSourceEnv = "env"
+	// DataDirSourcePointer 表示由可执行文件同目录的指针文件指定。
+	DataDirSourcePointer = "pointer"
+	// DataDirSourceDefault 表示使用平台默认目录。
+	DataDirSourceDefault = "default"
+)
+
 // 模板标识（config.json 的 print.template 字段，取值来自 internal/template
 // 的注册表）。
 const (
@@ -108,6 +118,8 @@ type Config struct {
 	HTTP    HTTP
 	Print   Print
 	DataDir string
+	// DataDirSource 是数据目录来源：env、pointer 或 default。
+	DataDirSource string
 	// FilePath 是本次解析使用的配置文件路径（便于日志与排查）。
 	FilePath string
 }
@@ -164,7 +176,7 @@ const defaultFile = `{
 // scan1601-a4）与旧标签键会被映射为新模板 ID（文件本身在下次写回设置时才
 // 改写）；未知的 print.style 仍然报错。
 func Load() (Config, error) {
-	dir, err := defaultDataDir()
+	dir, source, err := resolveDataDir()
 	if err != nil {
 		return Config{}, err
 	}
@@ -208,10 +220,11 @@ func Load() (Config, error) {
 	}
 
 	return Config{
-		HTTP:     HTTP{Port: port},
-		Print:    Print{Template: current, Color: color, Labels: labels},
-		DataDir:  dir,
-		FilePath: path,
+		HTTP:          HTTP{Port: port},
+		Print:         Print{Template: current, Color: color, Labels: labels},
+		DataDir:       dir,
+		DataDirSource: source,
+		FilePath:      path,
 	}, nil
 }
 
@@ -375,26 +388,33 @@ var executablePath = os.Executable
 // DataDir 解析当前数据目录（优先级：ZTD_DATA_DIR > 可执行文件同目录的
 // 指针文件 > 平台默认），不读取 config.json。
 func DataDir() (string, error) {
-	return defaultDataDir()
+	dir, _, err := resolveDataDir()
+	return dir, err
 }
 
-// defaultDataDir 按优先级给出数据目录：ZTD_DATA_DIR > 可执行文件同目录的
-// 指针文件 > Windows %LOCALAPPDATA%\ZhanTieDan / 其余平台（开发模式）./data。
-func defaultDataDir() (string, error) {
+// DataDirFromEnv 报告数据目录是否由 ZTD_DATA_DIR 环境变量指定（优先级最高）。
+func DataDirFromEnv() bool {
+	return os.Getenv("ZTD_DATA_DIR") != ""
+}
+
+// resolveDataDir 按优先级给出数据目录及其来源：ZTD_DATA_DIR > 可执行文件
+// 同目录的指针文件 > Windows %LOCALAPPDATA%\ZhanTieDan / 其余平台
+// （开发模式）./data。
+func resolveDataDir() (string, string, error) {
 	if v := os.Getenv("ZTD_DATA_DIR"); v != "" {
-		return v, nil
+		return v, DataDirSourceEnv, nil
 	}
 	if dir, ok := pointerDataDir(); ok {
-		return dir, nil
+		return dir, DataDirSourcePointer, nil
 	}
 	if runtime.GOOS == "windows" {
 		base := os.Getenv("LOCALAPPDATA")
 		if base == "" {
-			return "", errors.New("Windows 下未找到 LOCALAPPDATA，无法确定数据目录")
+			return "", "", errors.New("Windows 下未找到 LOCALAPPDATA，无法确定数据目录")
 		}
-		return filepath.Join(base, "ZhanTieDan"), nil
+		return filepath.Join(base, "ZhanTieDan"), DataDirSourceDefault, nil
 	}
-	return "data", nil
+	return "data", DataDirSourceDefault, nil
 }
 
 // pointerDataDir 读取可执行文件同目录的数据目录指针文件。

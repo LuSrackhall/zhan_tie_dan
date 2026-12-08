@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -122,6 +123,9 @@ func TestDataInfo(t *testing.T) {
 	}
 	if info.DataDir != dir {
 		t.Fatalf("data_dir = %q, want %q", info.DataDir, dir)
+	}
+	if info.DataDirSource != config.DataDirSourceDefault {
+		t.Fatalf("data_dir_source = %q, want %q", info.DataDirSource, config.DataDirSourceDefault)
 	}
 	if info.SlipCount != 1 || info.VoidedCount != 1 {
 		t.Fatalf("counts = %d/%d, want 1/1", info.SlipCount, info.VoidedCount)
@@ -294,8 +298,12 @@ func TestDataChangeDir(t *testing.T) {
 }
 
 func TestDataChangeDirRejectsInvalid(t *testing.T) {
+	var wrote bool
 	env := newTestEnv(t, func(o *Options) {
-		o.DataDirPointer = func(string) error { return nil }
+		o.DataDirPointer = func(string) error {
+			wrote = true
+			return nil
+		}
 	})
 	filePath := filepath.Join(t.TempDir(), "file")
 	if err := os.WriteFile(filePath, []byte("x"), 0o600); err != nil {
@@ -303,6 +311,22 @@ func TestDataChangeDirRejectsInvalid(t *testing.T) {
 	}
 	rec := env.do(postJSON("/api/data/change-dir", fmt.Sprintf(`{"path":%q}`, filePath), loopbackAddr))
 	wantError(t, rec, http.StatusBadRequest, "invalid_path")
+
+	invalidConfig := t.TempDir()
+	if err := os.WriteFile(filepath.Join(invalidConfig, config.FileName),
+		[]byte(`{"print":{"template":"no-such-template"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rec = env.do(postJSON("/api/data/change-dir", fmt.Sprintf(`{"path":%q}`, invalidConfig), loopbackAddr))
+	wantError(t, rec, http.StatusBadRequest, "invalid_config")
+
+	corruptDB := t.TempDir()
+	if err := os.WriteFile(filepath.Join(corruptDB, store.DBFileName),
+		[]byte("this is not a sqlite database"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rec = env.do(postJSON("/api/data/change-dir", fmt.Sprintf(`{"path":%q}`, corruptDB), loopbackAddr))
+	wantError(t, rec, http.StatusBadRequest, "invalid_database")
 
 	tooNew := t.TempDir()
 	st, err := store.Open(tooNew)
@@ -322,6 +346,50 @@ func TestDataChangeDirRejectsInvalid(t *testing.T) {
 	db.Close()
 	rec = env.do(postJSON("/api/data/change-dir", fmt.Sprintf(`{"path":%q}`, tooNew), loopbackAddr))
 	wantError(t, rec, http.StatusBadRequest, "database_too_new")
+
+	if runtime.GOOS != "windows" && os.Geteuid() != 0 {
+		readOnly := t.TempDir()
+		t.Cleanup(func() { _ = os.Chmod(readOnly, 0o755) })
+		if err := os.Chmod(readOnly, 0o555); err != nil {
+			t.Fatal(err)
+		}
+		rec = env.do(postJSON("/api/data/change-dir", fmt.Sprintf(`{"path":%q}`, readOnly), loopbackAddr))
+		wantError(t, rec, http.StatusBadRequest, "not_writable")
+	}
+	if wrote {
+		t.Fatal("校验失败时不应写入数据目录指针")
+	}
+}
+
+func TestDataChangeDirRejectsEnvOverride(t *testing.T) {
+	var wrote bool
+	env := newTestEnv(t, func(o *Options) {
+		o.Config.DataDirSource = config.DataDirSourceEnv
+		o.DataDirPointer = func(string) error {
+			wrote = true
+			return nil
+		}
+	})
+	target := filepath.Join(t.TempDir(), "new-data")
+	rec := env.do(postJSON("/api/data/change-dir", fmt.Sprintf(`{"path":%q}`, target), loopbackAddr))
+	wantError(t, rec, http.StatusBadRequest, "env_override")
+	if wrote {
+		t.Fatal("环境变量覆盖时不应写入数据目录指针")
+	}
+
+	// 服务器配置未记录来源时，进程环境变量仍然优先。
+	t.Setenv("ZTD_DATA_DIR", t.TempDir())
+	env2 := newTestEnv(t, func(o *Options) {
+		o.DataDirPointer = func(string) error {
+			wrote = true
+			return nil
+		}
+	})
+	rec = env2.do(postJSON("/api/data/change-dir", fmt.Sprintf(`{"path":%q}`, target), loopbackAddr))
+	wantError(t, rec, http.StatusBadRequest, "env_override")
+	if wrote {
+		t.Fatal("ZTD_DATA_DIR 生效时不应写入数据目录指针")
+	}
 }
 
 func TestDataEndpointsAdminOnly(t *testing.T) {

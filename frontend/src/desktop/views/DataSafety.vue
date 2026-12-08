@@ -69,6 +69,19 @@ function formatBackupTime(value: string): string {
   )}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 }
 
+function dataDirSourceLabel(source: string): string {
+  switch (source) {
+    case "env":
+      return "环境变量 ZTD_DATA_DIR";
+    case "pointer":
+      return "指针文件";
+    case "default":
+      return "平台默认";
+    default:
+      return source === "" ? "未知" : source;
+  }
+}
+
 function errorMessage(err: unknown, fallback: string): string {
   return err instanceof ApiError ? err.message : fallback;
 }
@@ -306,6 +319,10 @@ onBeforeUnmount(() => {
             </dd>
           </div>
           <div class="data-info-item">
+            <dt>目录来源</dt>
+            <dd>{{ dataDirSourceLabel(info.data_dir_source) }}</dd>
+          </div>
+          <div class="data-info-item">
             <dt>数据库大小</dt>
             <dd>{{ formatBytes(info.db_bytes) }}</dd>
           </div>
@@ -408,6 +425,9 @@ onBeforeUnmount(() => {
           </p>
           <p class="panel-sub">
             空文件夹 = 新建一套数据（适合另一个单位）；已有数据的文件夹 = 接管使用。更换后重启应用生效。
+          </p>
+          <p v-if="info.data_dir_source === 'env'" class="field-tip">
+            当前目录由环境变量 ZTD_DATA_DIR 指定，更换数据目录不会生效。
           </p>
           <div class="data-block-actions">
             <button

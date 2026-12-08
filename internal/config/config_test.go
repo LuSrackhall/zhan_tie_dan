@@ -407,6 +407,9 @@ func TestDataDirPointerPriority(t *testing.T) {
 	if got != pointerDir {
 		t.Fatalf("DataDir = %q, want pointer dir %q", got, pointerDir)
 	}
+	if _, source, err := resolveDataDir(); err != nil || source != DataDirSourcePointer {
+		t.Fatalf("来源 = %q, err = %v, want %q", source, err, DataDirSourcePointer)
+	}
 
 	envDir := t.TempDir()
 	t.Setenv("ZTD_DATA_DIR", envDir)
@@ -416,6 +419,9 @@ func TestDataDirPointerPriority(t *testing.T) {
 	}
 	if got != envDir {
 		t.Fatalf("DataDir = %q, want env dir %q", got, envDir)
+	}
+	if _, source, err := resolveDataDir(); err != nil || source != DataDirSourceEnv {
+		t.Fatalf("来源 = %q, err = %v, want %q", source, err, DataDirSourceEnv)
 	}
 }
 
@@ -445,6 +451,9 @@ func TestDataDirPointerMissingFallsBack(t *testing.T) {
 	got, err := DataDir()
 	if err != nil {
 		t.Fatal(err)
+	}
+	if _, source, err := resolveDataDir(); err != nil || source != DataDirSourceDefault {
+		t.Fatalf("来源 = %q, err = %v, want %q", source, err, DataDirSourceDefault)
 	}
 	if runtime.GOOS == "windows" {
 		if !strings.HasSuffix(got, filepath.Join("ZhanTieDan")) {

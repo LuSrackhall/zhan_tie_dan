@@ -1587,7 +1587,7 @@ async function main() {
       {
         action: "数据安全（概况/导出/导入校验）",
         expected:
-          "「数据安全」页显示数据目录、数据库大小与单据数且与 GET /api/data/info 一致；GET /api/data/export 返回 PK 魔数 zip、Content-Disposition 为 zhan-tie-dan-backup-YYYYMMDD-HHmmss.zip，zip 含 manifest.json / zhan-tie-dan.db / config.json 且 manifest.format=zhan-tie-dan-backup-v1；POST /api/data/import 传损坏文件返回 400 invalid_backup",
+          "「数据安全」页显示数据目录、目录来源、数据库大小与单据数且与 GET /api/data/info 一致；GET /api/data/export 返回 PK 魔数 zip、Content-Disposition 为 zhan-tie-dan-backup-YYYYMMDD-HHmmss.zip，zip 含 manifest.json / zhan-tie-dan.db / config.json 且 manifest.format=zhan-tie-dan-backup-v1；POST /api/data/import 传损坏文件返回 400 invalid_backup",
         player: "main",
         failurePage: () => page,
       },
@@ -1600,6 +1600,9 @@ async function main() {
         if (typeof info.data_dir !== "string" || info.data_dir === "") {
           throw new Error(`GET /api/data/info 的 data_dir 为空：${JSON.stringify(info)}`);
         }
+        if (!["env", "pointer", "default"].includes(info.data_dir_source)) {
+          throw new Error(`GET /api/data/info 的 data_dir_source 应为 env/pointer/default，实际 ${JSON.stringify(info.data_dir_source)}`);
+        }
         if (!Number.isInteger(info.slip_count) || info.slip_count <= 0) {
           throw new Error(`GET /api/data/info 的 slip_count 应大于 0，实际 ${info.slip_count}`);
         }
@@ -1611,6 +1614,9 @@ async function main() {
           throw new Error(`数据安全页的数据目录应为 ${info.data_dir}，实际 ${dirPath}`);
         }
         const infoText = (await page.locator(".data-safety .data-info").innerText()).replace(/\s+/g, " ").trim();
+        if (!infoText.includes("目录来源")) {
+          throw new Error(`数据安全页应显示目录来源，实际：${infoText}`);
+        }
         const dbText = formatBytesText(info.db_bytes);
         if (!infoText.includes(`数据库大小 ${dbText}`)) {
           throw new Error(`数据安全页应显示数据库大小 ${dbText}，实际：${infoText}`);
