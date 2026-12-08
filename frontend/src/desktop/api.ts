@@ -240,3 +240,159 @@ export function setTemplateLabels(
     body: JSON.stringify({ template: templateId, labels }),
   });
 }
+
+/** 数据目录概况（GET /api/data/info）。 */
+export interface DataInfo {
+  /** 当前数据目录的绝对路径。 */
+  data_dir: string;
+  db_bytes: number;
+  config_bytes: number;
+  fonts_bytes: number;
+  total_bytes: number;
+  /** 有效粘贴单数。 */
+  slip_count: number;
+  /** 已作废粘贴单数。 */
+  voided_count: number;
+  schema_version: number;
+  /** 自动备份目录（<dataDir>/backups）。 */
+  backup_dir: string;
+  /** 上次自动备份时间（RFC3339）；没有时为空串。 */
+  last_backup_at: string;
+  /** 是否有待应用的导入暂存（重启后生效）。 */
+  pending_import: boolean;
+}
+
+/** 读取数据目录占用与单据概况（管理类接口，仅本机可用）。 */
+export function getDataInfo(): Promise<DataInfo> {
+  return requestJSON("/api/data/info");
+}
+
+/** 导出备份得到的 zip 内容与建议文件名。 */
+export interface BackupFile {
+  blob: Blob;
+  filename: string;
+}
+
+/** 从 Content-Disposition 中取文件名；缺失时用默认名。 */
+function backupFilename(disposition: string): string {
+  const match = /filename\*?=(?:UTF-8'')?"?([^";]+)"?/i.exec(disposition);
+  if (match && match[1] !== undefined) {
+    const raw = match[1].trim();
+    try {
+      return decodeURIComponent(raw);
+    } catch {
+      return raw;
+    }
+  }
+  return "zhan-tie-dan-backup.zip";
+}
+
+/** 下载 GET /api/data/export 的备份 zip（包含全部单据与设置）。 */
+export async function exportBackup(): Promise<BackupFile> {
+  let res: Response;
+  try {
+    res = await fetch("/api/data/export", { cache: "no-store" });
+  } catch {
+    throw new ApiError(0, "network_error", "无法连接本机服务，请确认应用正在运行");
+  }
+  if (!res.ok) {
+    await throwApiError(res);
+  }
+  return {
+    blob: await res.blob(),
+    filename: backupFilename(res.headers.get("Content-Disposition") ?? ""),
+  };
+}
+
+export interface SaveBackupResult {
+  saved: boolean;
+}
+
+/** 把导出的备份交给桌面保存对话框；saved=false 表示用户取消。 */
+export function saveBackupFile(filename: string, blob: Blob): Promise<SaveBackupResult> {
+  return requestJSON(`/api/data/save-backup?filename=${encodeURIComponent(filename)}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/zip" },
+    body: blob,
+  });
+}
+
+export interface PickResult {
+  path: string;
+  ok: boolean;
+}
+
+/** 弹出桌面目录选择对话框；ok=false 表示用户取消。 */
+export function pickDirectory(title: string): Promise<PickResult> {
+  return requestJSON("/api/data/pick-directory", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ title }),
+  });
+}
+
+/** 弹出桌面备份文件选择对话框；ok=false 表示用户取消。 */
+export function pickImportFile(): Promise<PickResult> {
+  return requestJSON("/api/data/pick-import-file", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: "{}",
+  });
+}
+
+export interface ImportResult {
+  staged: boolean;
+  restart_required: boolean;
+}
+
+/** 校验备份 zip 并写入导入暂存；重启应用后生效。 */
+export function importBackup(path: string): Promise<ImportResult> {
+  return requestJSON("/api/data/import", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path }),
+  });
+}
+
+export interface ChangeDataDirResult {
+  restart_required: boolean;
+}
+
+/** 切换数据目录（写指针文件）；重启应用后生效。 */
+export function changeDataDir(path: string): Promise<ChangeDataDirResult> {
+  return requestJSON("/api/data/change-dir", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path }),
+  });
+}
+
+/**
+ * 探测桌面原生动作是否可用。headless 服务对 save-backup 返回 503
+ * desktop_unavailable；桌面模式会因空请求体返回 400 invalid_request。
+ * 用空 body 探测不会弹出任何对话框或写文件。
+ */
+export async function probeDesktopActions(): Promise<boolean> {
+  try {
+    const res = await fetch("/api/data/save-backup", {
+      method: "POST",
+      headers: { "Content-Type": "application/zip" },
+      body: new Blob([]),
+      cache: "no-store",
+    });
+    if (res.ok) {
+      return true;
+    }
+    if (res.status === 503) {
+      return false;
+    }
+    try {
+      const body = (await res.json()) as ErrorBody;
+      return body.error !== "desktop_unavailable";
+    } catch {
+      return true;
+    }
+  } catch {
+    return false;
+  }
+}

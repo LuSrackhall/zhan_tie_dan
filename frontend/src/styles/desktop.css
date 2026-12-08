@@ -1419,6 +1419,125 @@ body,
   color: var(--ink);
 }
 
+/* ---------- 数据安全 ---------- */
+
+.data-safety {
+  overflow-y: auto;
+}
+
+.data-safety-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.data-safety-head > .btn {
+  flex: none;
+}
+
+.data-safety-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+  margin-top: 12px;
+}
+
+.data-info-grid {
+  margin: 10px 0 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 18px;
+}
+
+.data-info-item {
+  min-width: 0;
+}
+
+.data-info-item dt {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: 0.78rem;
+  letter-spacing: 0.04em;
+}
+
+.data-info-item dd {
+  margin: 2px 0 0;
+  font-size: 0.92rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.data-info-path {
+  grid-column: 1 / -1;
+}
+
+.data-info-path dd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.data-dir-path {
+  font-family: var(--font-mono);
+  font-size: 0.82rem;
+  word-break: break-all;
+}
+
+.data-backup-dir {
+  margin-top: 12px;
+  word-break: break-all;
+}
+
+.data-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.data-block-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+.data-confirm {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border: 1px solid rgb(138 90 18 / 35%);
+  border-radius: var(--radius-btn);
+  background: var(--warning-soft);
+}
+
+.data-confirm-title {
+  margin: 0 0 6px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.data-confirm-text {
+  margin: 0;
+  font-size: 0.85rem;
+  line-height: 1.6;
+  color: var(--ink-muted);
+  word-break: break-all;
+}
+
+@media (max-width: 1099px) {
+  .data-safety-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  .data-info-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 /* ---------- 窄屏：主从退化为单列（与 SlipList.vue 的 NARROW_QUERY 一致） ---------- */
 
 @media (max-width: 1099px) {

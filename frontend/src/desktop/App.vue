@@ -3,6 +3,7 @@ import { onMounted, ref, watch } from "vue";
 import AppHeader from "./components/AppHeader.vue";
 import type { Slip } from "./api";
 import { useTemplateSettings } from "./templates";
+import DataSafety from "./views/DataSafety.vue";
 import MobileEntry from "./views/MobileEntry.vue";
 import NewSlipForm from "./views/NewSlipForm.vue";
 import SlipList from "./views/SlipList.vue";
@@ -14,7 +15,8 @@ type View =
   | { name: "form" }
   | { name: "preview"; slip: Slip }
   | { name: "settings" }
-  | { name: "mobile" };
+  | { name: "mobile" }
+  | { name: "data" };
 
 const view = ref<View>({ name: "list" });
 // 列表页用 key 强制重建，保证从预览/新建返回时拿到最新数据。
@@ -51,6 +53,10 @@ function showMobile(): void {
   view.value = { name: "mobile" };
 }
 
+function showData(): void {
+  view.value = { name: "data" };
+}
+
 // 顶栏的模板切换与模板设置页共用同一份设置。
 onMounted(() => {
   void refresh();
@@ -65,6 +71,7 @@ onMounted(() => {
       @form="showForm"
       @settings="showSettings"
       @mobile="showMobile"
+      @data="showData"
     />
 
     <main class="app-main">
@@ -86,7 +93,8 @@ onMounted(() => {
         @again="showForm"
       />
       <TemplateSettings v-else-if="view.name === 'settings'" />
-      <MobileEntry v-else />
+      <MobileEntry v-else-if="view.name === 'mobile'" />
+      <DataSafety v-else-if="view.name === 'data'" />
     </main>
   </div>
 </template>

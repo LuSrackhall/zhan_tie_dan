@@ -3,12 +3,13 @@ import { ref } from "vue";
 import { ApiError } from "../api";
 import { useTemplateSettings } from "../templates";
 
-defineProps<{ active: "list" | "form" | "preview" | "settings" | "mobile" }>();
+defineProps<{ active: "list" | "form" | "preview" | "settings" | "mobile" | "data" }>();
 const emit = defineEmits<{
   (e: "list"): void;
   (e: "form"): void;
   (e: "settings"): void;
   (e: "mobile"): void;
+  (e: "data"): void;
 }>();
 
 const { settings, busy, switchTemplate } = useTemplateSettings();
@@ -84,6 +85,14 @@ async function onSwitch(event: Event): Promise<void> {
           @click="emit('mobile')"
         >
           手机填单
+        </button>
+        <button
+          type="button"
+          class="btn btn-tab"
+          :class="{ 'is-active': active === 'data' }"
+          @click="emit('data')"
+        >
+          数据安全
         </button>
         <button type="button" class="btn btn-primary" @click="emit('form')">新建粘贴单</button>
       </nav>
