@@ -49,12 +49,12 @@ type signatureFace struct{ *canvas.FontFace }
 
 // pre 返回预印内容的字体面（Generator 的预印墨色）。
 func (g *Generator) pre(pt float64, style canvas.FontStyle) preprintedFace {
-	return preprintedFace{g.family.Face(pt, g.ink, style)}
+	return preprintedFace{g.family.Face(pt, g.inkColor(), style)}
 }
 
 // preLatin 返回英文副标签用的预印字体面（Generator 的预印墨色）。
 func (g *Generator) preLatin(pt float64) preprintedFace {
-	return preprintedFace{g.latin().Face(pt, g.ink, canvas.FontRegular)}
+	return preprintedFace{g.latin().Face(pt, g.inkColor(), canvas.FontRegular)}
 }
 
 // typed 返回动态录入内容的字体面（InkTyped）。
@@ -78,11 +78,11 @@ func drawTypedText(ctx *canvas.Context, face typedFace, s string, x, baseline, l
 
 // preRect、preRule 画预印色框线。绘制器里的线只有这一种颜色。
 func (g *Generator) preRect(ctx *canvas.Context, r Rect, width float64) {
-	strokePath(ctx, g.ink, width, r.X, r.Y, canvas.Rectangle(r.W, r.H))
+	strokePath(ctx, g.inkColor(), width, r.X, r.Y, canvas.Rectangle(r.W, r.H))
 }
 
 func (g *Generator) preRule(ctx *canvas.Context, width, x1, y1, x2, y2 float64) {
-	strokeLine(ctx, g.ink, width, x1, y1, x2, y2)
+	strokeLine(ctx, g.inkColor(), width, x1, y1, x2, y2)
 }
 
 // attachmentUnit 返回模板的附件数单位（张 / 页）；模板未注册时退回「张」。

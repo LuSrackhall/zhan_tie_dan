@@ -590,6 +590,10 @@ func TestPrintColorSetting(t *testing.T) {
 	if got := decodeCurrentTemplate(t, env.do(newRequest(http.MethodGet, "/api/template/current", "", lanAddr)).Body.Bytes()).Color; got != "#8A5A2B" {
 		t.Fatalf("GET current color = %q，期望 #8A5A2B", got)
 	}
+	// 渲染器同步收到新墨色：预印色是运行时渲染设置，PUT 后立即生效。
+	if env.pdf.ink != "#8A5A2B" {
+		t.Fatalf("渲染器墨色 = %q，期望 #8A5A2B", env.pdf.ink)
+	}
 
 	// 写回 config.json。
 	data, err := os.ReadFile(env.configPath)
@@ -614,6 +618,9 @@ func TestPrintColorSetting(t *testing.T) {
 	}
 	if got := env.srv.settings.Color(); got != "#8A5A2B" {
 		t.Fatalf("非法写入改动了颜色：%q", got)
+	}
+	if env.pdf.ink != "#8A5A2B" {
+		t.Fatalf("非法写入改动了渲染器墨色：%q", env.pdf.ink)
 	}
 
 	// 管理守卫：局域网来源与恶意 Host 都拒绝。

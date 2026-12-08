@@ -21,10 +21,11 @@ import (
 	"github.com/LuSrackhall/zhan_tie_dan/internal/webassets"
 )
 
-// PDFRenderer 按粘贴单绑定的模板渲染 PDF。生产装配注入 *pdfgen.Generator，
-// 测试可替换。
+// PDFRenderer 按粘贴单绑定的模板渲染 PDF，并支持运行时更新预印墨色。
+// 生产装配注入 *pdfgen.Generator，测试可替换。
 type PDFRenderer interface {
 	RenderPDF(pdfgen.Slip) ([]byte, error)
+	SetInk(string) error
 }
 
 // LANIPFunc 返回手机入口使用的局域网 IPv4。

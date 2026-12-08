@@ -77,7 +77,9 @@ type Generator struct {
 	family *canvas.FontFamily
 	spec   FontSpec
 	// ink 是预印墨色；零值 Generator 不可用于绘制，New 总会填入默认色。
-	ink color.RGBA
+	// 运行时可通过 SetInk 更新，读写由 inkMu 保护（HTTP 设置接口与渲染并发）。
+	inkMu sync.RWMutex
+	ink   color.RGBA
 	// latinOnce 延迟解析英文标签用的拉丁字体族：只有首次需要绘制或探测
 	// 英文时才做系统字体查找，其余模板的启动/渲染不承担该开销。
 	latinOnce   sync.Once
@@ -103,6 +105,26 @@ func New(opts Options) (*Generator, error) {
 
 // FontSpec 返回本次实例解析到的字体文件信息。
 func (g *Generator) FontSpec() FontSpec { return g.spec }
+
+// SetInk 更新预印墨色（#RRGGBB）。之后的渲染使用新墨色；非法值返回错误
+// 且保持原墨色不变。预印色是渲染设置，不改变已生成 PDF 或单据数据。
+func (g *Generator) SetInk(hexColor string) error {
+	ink, err := parseInk(hexColor)
+	if err != nil {
+		return err
+	}
+	g.inkMu.Lock()
+	g.ink = ink
+	g.inkMu.Unlock()
+	return nil
+}
+
+// inkColor 返回当前预印墨色（并发安全）。
+func (g *Generator) inkColor() color.RGBA {
+	g.inkMu.RLock()
+	defer g.inkMu.RUnlock()
+	return g.ink
+}
 
 // MissingGlyphs 返回 slip 的文本与版式固定文字中，当前字体缺字的字符。
 // 探测串覆盖：版式固定文字（cjkProbe）、摘要、经办人、专有字段值、标签覆盖值、

@@ -133,12 +133,19 @@ func (s *Server) handleSetPrintColor(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSONBody(w, r, &req) {
 		return
 	}
-	if _, err := config.ParseColor(req.Color); err != nil {
+	normalized, err := config.ParseColor(req.Color)
+	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid_color", err.Error())
 		return
 	}
-	if err := s.settings.SetColor(req.Color); err != nil {
+	if err := s.settings.SetColor(normalized); err != nil {
 		s.logger.Error("保存预印颜色失败", "error", err)
+		writeError(w, http.StatusInternalServerError, "settings_save_failed", "保存预印颜色失败")
+		return
+	}
+	// 生成器在启动时固定墨色，这里同步更新，让之后的渲染立即使用新色。
+	if err := s.pdf.SetInk(normalized); err != nil {
+		s.logger.Error("更新预印墨色失败", "error", err)
 		writeError(w, http.StatusInternalServerError, "settings_save_failed", "保存预印颜色失败")
 		return
 	}

@@ -1422,6 +1422,28 @@ func TestCustomInkColors(t *testing.T) {
 	assertColors(t, "custom-ink", "描边", colors.strokes, rgbOf(custom))
 }
 
+// TestSetInkUpdatesSubsequentRenders 运行时更新预印墨色：之后的渲染立即使用
+// 新色；非法值被拒绝且保持原色。
+func TestSetInkUpdatesSubsequentRenders(t *testing.T) {
+	g := testGenerator(t)
+	if err := g.SetInk("#8A5A2B"); err != nil {
+		t.Fatalf("SetInk: %v", err)
+	}
+	custom := canvas.Hex("#8A5A2B")
+	r := record(t, g, fullSlip(template.SimpleA4HW))
+	if tx := r.mustText(t, "原始凭证粘贴单"); tx.Ink != custom {
+		t.Errorf("SetInk 后标题墨色 = %#v，期望 %#v", tx.Ink, custom)
+	}
+
+	if err := g.SetInk("red"); err == nil {
+		t.Fatal("非法墨色应让 SetInk 返回错误")
+	}
+	r = record(t, g, fullSlip(template.SimpleA4HW))
+	if tx := r.mustText(t, "原始凭证粘贴单"); tx.Ink != custom {
+		t.Errorf("非法 SetInk 后标题墨色 = %#v，期望保持 %#v", tx.Ink, custom)
+	}
+}
+
 func parseFloat(t *testing.T, s string) float64 {
 	t.Helper()
 	v, err := strconv.ParseFloat(s, 64)

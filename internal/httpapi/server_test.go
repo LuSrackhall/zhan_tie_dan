@@ -23,12 +23,14 @@ const (
 	lanAddr      = "192.168.1.20:40000"
 )
 
-// stubPDF 是 PDFRenderer 的测试替身，记录最近一次渲染输入。
+// stubPDF 是 PDFRenderer 的测试替身，记录最近一次渲染输入与最近设置的墨色。
 type stubPDF struct {
-	body  []byte
-	err   error
-	calls int
-	last  pdfgen.Slip
+	body      []byte
+	err       error
+	calls     int
+	last      pdfgen.Slip
+	ink       string
+	setInkErr error
 }
 
 func (p *stubPDF) RenderPDF(sl pdfgen.Slip) ([]byte, error) {
@@ -38,6 +40,14 @@ func (p *stubPDF) RenderPDF(sl pdfgen.Slip) ([]byte, error) {
 		return nil, p.err
 	}
 	return p.body, nil
+}
+
+func (p *stubPDF) SetInk(ink string) error {
+	if p.setInkErr != nil {
+		return p.setInkErr
+	}
+	p.ink = ink
+	return nil
 }
 
 // testEnv 汇总一个装配好的测试服务。
