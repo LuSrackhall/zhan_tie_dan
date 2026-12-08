@@ -92,7 +92,7 @@ func TestMobileStatusInitiallyEmpty(t *testing.T) {
 // 下载 PDF、/m 入口）都会刷新「最近一次手机访问」。
 func TestMobileStatusRecordsNonLoopback(t *testing.T) {
 	env := newTestEnv(t)
-	created := env.createSlip("事项", "甲", "mobile", lanAddr)
+	created := env.createSlip("购买办公用品", "甲", "mobile", lanAddr)
 
 	got := getMobileStatus(t, env)
 	if got.LastSeenAt == nil || got.RemoteIP == nil {
@@ -138,14 +138,14 @@ func TestMobileStatusRecordsNonLoopback(t *testing.T) {
 // 路径都不产生/刷新记录。
 func TestMobileStatusIgnoresLoopbackAndNonMobilePaths(t *testing.T) {
 	env := newTestEnv(t)
-	env.createSlip("事项", "甲", "mobile", lanAddr)
+	env.createSlip("购买办公用品", "甲", "mobile", lanAddr)
 	before := getMobileStatus(t, env)
 	if before.LastSeenAt == nil {
 		t.Fatalf("前置记录缺失: %+v", before)
 	}
 
 	env.do(newRequest(http.MethodGet, "/m/", "", loopbackAddr))
-	env.createSlip("事项", "乙", "desktop", loopbackAddr)
+	env.createSlip("购买办公用品", "乙", "desktop", loopbackAddr)
 	env.do(newRequest(http.MethodGet, "/healthz", "", "192.168.1.21:5555"))
 	env.do(newRequest(http.MethodGet, "/app/", "", "192.168.1.22:5555"))
 

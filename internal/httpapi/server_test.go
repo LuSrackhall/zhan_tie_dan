@@ -29,13 +29,11 @@ type stubPDF struct {
 	err   error
 	calls int
 	last  pdfgen.Slip
-	style pdfgen.Style
 }
 
-func (p *stubPDF) RenderPDF(sl pdfgen.Slip, style pdfgen.Style) ([]byte, error) {
+func (p *stubPDF) RenderPDF(sl pdfgen.Slip) ([]byte, error) {
 	p.calls++
 	p.last = sl
-	p.style = style
 	if p.err != nil {
 		return nil, p.err
 	}
@@ -64,7 +62,7 @@ func newTestEnv(t *testing.T, mutate ...func(*Options)) *testEnv {
 	dir := t.TempDir()
 	cfg := config.Config{
 		HTTP:     config.HTTP{Port: 6680},
-		Print:    config.Print{Style: config.PrintStyleGreen},
+		Print:    config.Print{Template: config.TemplatePhoto},
 		DataDir:  dir,
 		FilePath: filepath.Join(dir, config.FileName),
 	}
@@ -113,10 +111,13 @@ func newAdminPost(target, remote string) *http.Request {
 	return req
 }
 
-// createSlip 调用 POST /api/slips 并返回解析后的粘贴单。
+// createSlip 调用 POST /api/slips 建一张各字段都合法的粘贴单并返回解析结果
+// （photo-a4 当前模板；摘要至少 6 个有效字符）。
 func (e *testEnv) createSlip(summary, handler, source, remote string) slipJSON {
 	e.t.Helper()
-	body := fmt.Sprintf(`{"summary":%q,"handler":%q,"source":%q}`, summary, handler, source)
+	body := fmt.Sprintf(
+		`{"summary":%q,"handler":%q,"source":%q,"amount_cents":123456,"attachments":2,"extra":{"witness":"李四"}}`,
+		summary, handler, source)
 	return e.createSlipBody(body, remote)
 }
 

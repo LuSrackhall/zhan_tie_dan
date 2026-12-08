@@ -31,12 +31,16 @@ func (s *Server) trackMobileAccess(next http.Handler) http.Handler {
 }
 
 // isMobilePath 判断请求是否属于手机端路径：
-// /m/*、POST /api/slips、GET /api/slips/{id}、GET /api/slips/{id}/pdf。
+// /m/*、GET /api/template/current、POST /api/slips、GET /api/slips/{id}、
+// GET /api/slips/{id}/pdf。
 func isMobilePath(method, path string) bool {
 	if strings.HasPrefix(path, "/m/") {
 		return true
 	}
 	if method == http.MethodPost && path == "/api/slips" {
+		return true
+	}
+	if method == http.MethodGet && path == "/api/template/current" {
 		return true
 	}
 	if method != http.MethodGet {

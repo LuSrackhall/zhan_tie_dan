@@ -1,10 +1,14 @@
 # 粘贴单（ZhanTieDan）
 
-单位内部使用的原始凭证粘贴单工具：桌面端生成、预览、打印 A4 横版粘贴单，
+单位内部使用的原始凭证粘贴单工具：桌面端按模板生成、预览、打印 A4 横版粘贴单，
 手机扫码即可填单/下载 PDF，所有数据只存本机、不出内网，单文件绿色免安装。
 
+- 模板：内置「绿印粘贴单（照片版）」与「1601 版粘贴单（扫描版）」两个模板，
+  顶栏切换「当前模板」只影响之后新建的粘贴单，已建的单子永远按自己的模板打印；
+  字段印在纸上的名称可在「模板设置」里按模板修改；
 - 桌面端（Windows 为主，macOS 可用）：新建粘贴单、生成 PDF、打印或另存；
-- 手机端：与电脑同一局域网时扫码打开网页填单，无需安装 App；
+- 手机端：与电脑同一局域网时扫码打开网页填单，无需安装 App；手机页不能选模板，
+  建单跟随电脑端设定的当前模板；
 - 存储：SQLite 本地数据库，PDF 按记录实时重新生成。
 
 ## 下载
@@ -14,6 +18,9 @@
 
 - Windows 10/11（x64）：`zhan-tie-dan-<版本>-windows-amd64.zip`
 - macOS（Apple Silicon）：`zhan-tie-dan-<版本>-macos-arm64.zip`
+
+两个 zip 的根目录除平台二进制外都附带 `THIRD_PARTY_LICENSES.md`（随二进制分发的
+第三方组件的版本、许可类型与许可全文）。
 
 ## 构建
 
@@ -40,6 +47,14 @@ Line Tools（macOS）、wails3 CLI（与 go.mod 中 wails 版本一致，当前 
   6.5.438，Apache License 2.0）：桌面预览（/app）与手机预览（/m）共用同一
   依赖版本，由 Vite 打包进单二进制，不引入 CDN、保持离线可用。升级时改
   `frontend/package.json` 并跑一遍两端 PDF 预览回归。
+- 界面使用 [Vue](https://vuejs.org/)（npm 包 `vue` 3.5.46，MIT）。
+- 随二进制分发的全部第三方组件（前端与 Go 依赖）的许可汇总见仓库根目录的
+  [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md)；升级依赖后按该文件
+  顶部的「生成方式」重新生成。发布物不含 LGPL 组件：`canvas/text` 需要的
+  `textprocessing/fribidi` 由仓库内的自写替身
+  [`third_party/textprocessing-standin`](third_party/textprocessing-standin)
+  提供（基于 `golang.org/x/text/unicode/bidi`，BSD-3-Clause），上游 LGPL-2.1
+  的 textprocessing 不再链接进二进制。
 
 ## 文档
 
@@ -68,12 +83,13 @@ Release 资产共 6 个（验收证据链随版本发布）：
 解压验收包后双击「业务验收报告.html」即可离线查看逐步判定、过程截图与
 「▶ 看本步过程」录像跳转。
 
-Release 创建后，在 macOS 开发机执行发版核验（下载双平台资产 → zip 结构与
-二进制大小校验 → macOS 包内二进制 `codesign --verify --strict`），输出可
-直接粘贴进验收记录的结论：
+Release 创建后，在 macOS 开发机执行发版核验（下载全部 6 个资产 → zip 结构与
+二进制大小校验（程序包根目录 = 平台二进制 + `THIRD_PARTY_LICENSES.md`，不多不少，
+且许可汇总非空）→ macOS 包内二进制 `codesign --verify --strict` → 4 个验收/教程包
+的 `SHA256SUMS` 逐个重算），输出可直接粘贴进验收记录的结论：
 
 ```bash
-scripts/verify-release.sh v0.3.1   # 换成当前发版 tag
+scripts/verify-release.sh v0.5.0   # 换成当前发版 tag
 ```
 
 PR 与 main 的持续集成由 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 负责：

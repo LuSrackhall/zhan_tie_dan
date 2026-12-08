@@ -1,0 +1,677 @@
+// 粘贴单版式示意（SVG）：新建页右侧「所见即所得」缩略图与模板设置里的版式预览。
+//
+// 服务端没有「渲染未保存草稿」的接口（也不该为预览草稿开一个写入面），这里
+// 用与 internal/pdfgen/photo.go、scan.go 相同的毫米几何在前端画一张纸：预印
+// 层（框线、栏名、单位字、签字线、提示）用预印绿，录入内容用墨色，值随表单
+// 实时变化。几何常量与 Go 侧一一对应，Go 侧版式调整时这里必须同步。
+//
+// 坐标系：与 Go 侧一致，毫米、原点在纸张左下角、y 轴向上；SVG 的 y 轴向下，
+// 这里统一用 yUp() 把 Go 的 y 换算成 SVG 的 y。
+//
+// 字宽是近似值（中文字面宽 ≈ 字号、数字 ≈ 0.55 倍字号），因此示意图里文字的
+// 精确位置与真实 PDF 有零点几毫米的出入；框线、格位、签字线与颜色归属是准确的。
+
+import { upperYuan } from "../money";
+import type { FieldDef } from "./api";
+
+/** A4 横版纸张尺寸（mm），与 pdfgen.PageW / PageH 一致。 */
+export const PAGE_W = 297;
+export const PAGE_H = 210;
+
+/**
+ * 预印绿与 pdfgen.InkPreprinted 是同一个值（#3F7F6E）。动态内容墨色取设计
+ * token --ink（#1C2420），与 PDF 的 InkTyped（纯黑 #000000）不同：示意偏柔和，
+ * 纸面以 PDF 为准。
+ */
+const PRE = "#3F7F6E";
+const TYPED = "#1C2420";
+
+const MM_PER_PT = 25.4 / 72;
+/** 栏名与签字标签字号（pt），对应 pdfgen 的 labelPt。 */
+const LABEL_PT = 11;
+/** 窄栏位放不下时栏名可缩到的最小字号（pt），对应 pdfgen 的 labelMinPt。 */
+const LABEL_MIN_PT = 7.5;
+/** 栏名缩字号每档的步长（pt），对应 pdfgen 的 labelShrinkStep。 */
+const LABEL_SHRINK_STEP = 0.25;
+/** 动态内容字号（pt），对应 pdfgen 的 typedPt。 */
+const TYPED_PT = 11;
+/** 动态文本行高（字号倍数），对应 lineMul。 */
+const LINE_MUL = 1.6;
+const LABEL_MM = LABEL_PT * MM_PER_PT;
+const TYPED_MM = TYPED_PT * MM_PER_PT;
+/** 字体面基线以上高度与基线以下深度占字号的比例（宋体/黑体的典型值）。 */
+const ASCENT_RATIO = 0.88;
+const DESCENT_RATIO = 0.12;
+const CELL_PAD_X = 2;
+const CELL_PAD_Y = 1.6;
+const TYPED_GAP = 1.2;
+const STACK_GAP = 1.4;
+const SIG_GAP = 1.5;
+const SIG_HAND_AREA = 25;
+const SIG_LINE_DROP = 1;
+const DATE_SLOT_GAP = 1;
+const COUNT_SLOT = 9;
+/** 日期标签位宽度（mm），对应 photoDateLabelMaxW / scanDateLabelMaxW。 */
+const DATE_LABEL_MAX_W = 36;
+
+const HEAVY = 0.35;
+const LIGHT = 0.26;
+
+export interface SketchValues {
+  summary?: string;
+  handler?: string;
+  witness?: string;
+  amountCents?: number | null;
+  date?: string;
+  attachments?: number | null;
+}
+
+export interface SketchLabels {
+  date: string;
+  summary: string;
+  amount: string;
+  handler: string;
+  attachments: string;
+  witness: string;
+}
+
+interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+interface Attrs {
+  [name: string]: string | number;
+}
+
+function rect(x: number, y: number, w: number, h: number): Rect {
+  return { x, y, w, h };
+}
+function top(r: Rect): number {
+  return r.y + r.h;
+}
+function right(r: Rect): number {
+  return r.x + r.w;
+}
+function centerX(r: Rect): number {
+  return r.x + r.w / 2;
+}
+function centerY(r: Rect): number {
+  return r.y + r.h / 2;
+}
+
+function escape(text: string): string {
+  return text.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+}
+
+function renderAttrs(attrs: Attrs): string {
+  return Object.entries(attrs)
+    .map(([name, value]) => `${name}="${escape(String(value))}"`)
+    .join(" ");
+}
+
+class Svg {
+  private readonly parts: string[] = [];
+
+  private add(tag: string, attrs: Attrs): void {
+    this.parts.push(`<${tag} ${renderAttrs(attrs)}/>`);
+  }
+
+  private text(text: string, attrs: Attrs): void {
+    this.parts.push(`<text ${renderAttrs(attrs)}>${escape(text)}</text>`);
+  }
+
+  line(x1: number, y1: number, x2: number, y2: number, width: number): void {
+    this.add("line", { x1, y1: yUp(y1), x2, y2: yUp(y2), stroke: PRE, "stroke-width": width });
+  }
+
+  frame(r: Rect, width: number): void {
+    this.add("rect", {
+      x: r.x,
+      y: yUp(top(r)),
+      width: r.w,
+      height: r.h,
+      fill: "none",
+      stroke: PRE,
+      "stroke-width": width,
+    });
+  }
+
+  /** 预印文字；x 为左端、右端（end）或中心（center）。 */
+  pre(
+    text: string,
+    x: number,
+    baseline: number,
+    opts: { center?: boolean; end?: boolean; size?: number; spacing?: number } = {},
+  ): void {
+    const attrs: Attrs = { x, y: yUp(baseline), "font-size": opts.size ?? LABEL_MM, fill: PRE };
+    if (opts.center) {
+      attrs["text-anchor"] = "middle";
+    } else if (opts.end) {
+      attrs["text-anchor"] = "end";
+    }
+    if (opts.spacing !== undefined && opts.spacing !== 0) {
+      attrs["letter-spacing"] = opts.spacing;
+    }
+    this.text(text, attrs);
+  }
+
+  /** 动态内容（墨色）。 */
+  typed(
+    text: string,
+    x: number,
+    baseline: number,
+    opts: { center?: boolean; end?: boolean; size?: number } = {},
+  ): void {
+    const attrs: Attrs = { x, y: yUp(baseline), "font-size": opts.size ?? TYPED_MM, fill: TYPED };
+    if (opts.center) {
+      attrs["text-anchor"] = "middle";
+    } else if (opts.end) {
+      attrs["text-anchor"] = "end";
+    }
+    this.text(text, attrs);
+  }
+
+  toString(): string {
+    return this.parts.join("");
+  }
+}
+
+/** Go 侧坐标（原点左下、y 向上）换算为 SVG 坐标（原点左上、y 向下）。 */
+function yUp(y: number): number {
+  return Math.round((PAGE_H - y) * 1000) / 1000;
+}
+
+/** 让 size 字号的文字在 r 里垂直居中的基线，对应 centerBaseline。 */
+function centerBaseline(r: Rect, size = LABEL_MM): number {
+  return centerY(r) - ((ASCENT_RATIO - DESCENT_RATIO) * size) / 2;
+}
+
+/**
+ * sizes 自上而下在 r 里整体垂直居中时各自的基线，对应 stackBaselines。
+ * 近似：Go 侧用真实字体度量，这里用字号比例。
+ */
+function stackBaselines(r: Rect, ...sizes: number[]): number[] {
+  let h = -STACK_GAP;
+  for (const size of sizes) {
+    h += (ASCENT_RATIO + DESCENT_RATIO) * size + STACK_GAP;
+  }
+  let baseline = centerY(r) + h / 2;
+  const out: number[] = [];
+  for (const size of sizes) {
+    baseline -= ASCENT_RATIO * size;
+    out.push(baseline);
+    baseline -= DESCENT_RATIO * size + STACK_GAP;
+  }
+  return out;
+}
+
+/** 排版宽度：逐字宽度之和，字距只计入字符之间（对应 spacedWidth）。 */
+function textWidth(text: string, size: number, spacing = 0): number {
+  let w = 0;
+  for (const ch of text) {
+    w += (ch.codePointAt(0) ?? 0) > 0x2e7f ? size : size * 0.55;
+  }
+  const n = [...text].length;
+  return spacing !== 0 && n > 1 ? w + spacing * (n - 1) : w;
+}
+
+/** 单行裁到 maxW 以内：超宽时逐字回退并补省略号；连一个字都放不下返回空串。 */
+function fitLine(text: string, maxW: number, size: number, spacing = 0): string {
+  if (text === "" || maxW <= 0) {
+    return "";
+  }
+  if (textWidth(text, size, spacing) <= maxW) {
+    return text;
+  }
+  const ellipsis = "…";
+  let out = text;
+  while (out !== "" && textWidth(out + ellipsis, size, spacing) > maxW) {
+    out = [...out].slice(0, -1).join("");
+  }
+  return out === "" ? "" : out + ellipsis;
+}
+
+/** 按字折行（保留显式换行）；返回的行都不超过 maxW。 */
+function wrapText(text: string, maxW: number, size: number): string[] {
+  const lines: string[] = [];
+  for (const para of text.replace(/\r\n/g, "\n").split("\n")) {
+    let cur = "";
+    let curW = 0;
+    for (const ch of para) {
+      const w = textWidth(ch, size);
+      if (cur !== "" && curW + w > maxW) {
+        lines.push(cur);
+        cur = "";
+        curW = 0;
+      }
+      cur += ch;
+      curW += w;
+    }
+    lines.push(cur);
+  }
+  while (lines.length > 0 && lines[lines.length - 1] === "") {
+    lines.pop();
+  }
+  return lines;
+}
+
+/** 折行结果裁到 maxLines 行；被截断时末行回退并补省略号。返回是否发生了截断。 */
+function clipLines(lines: string[], maxLines: number, maxW: number, size: number): { lines: string[]; clipped: boolean } {
+  if (lines.length <= maxLines) {
+    return { lines, clipped: false };
+  }
+  const clipped = lines.slice(0, maxLines);
+  clipped[maxLines - 1] = fitLine(clipped[maxLines - 1] + "…", maxW, size);
+  return { lines: clipped, clipped: true };
+}
+
+/** 在 r 里自上而下印动态文本块（对应 drawTypedBlock）；返回是否发生了截断。 */
+function drawTypedBlock(svg: Svg, text: string, r: Rect): boolean {
+  const trimmed = text.trim();
+  if (trimmed === "") {
+    return false;
+  }
+  const lineH = TYPED_MM * LINE_MUL;
+  const maxLines = Math.max(0, Math.floor((r.h - 2 * CELL_PAD_Y) / lineH + 1e-9));
+  if (maxLines < 1) {
+    return false;
+  }
+  const inner = r.w - 2 * CELL_PAD_X;
+  const wrapped = wrapText(trimmed, inner, TYPED_MM);
+  const { lines, clipped } = clipLines(wrapped, maxLines, inner, TYPED_MM);
+  let baseline = top(r) - CELL_PAD_Y - ASCENT_RATIO * TYPED_MM;
+  for (const line of lines) {
+    if (line !== "") {
+      svg.typed(line, r.x + CELL_PAD_X, baseline);
+    }
+    baseline -= lineH;
+  }
+  return clipped;
+}
+
+/** 签字栏：绿色「标签：」+ 墨色姓名 + 绿色签字线（对应 drawSignature）。 */
+function drawSignature(svg: Svg, x: number, baseline: number, w: number, label: string, name: string): void {
+  const end = x + w;
+  const labelText = `${label}：`;
+  svg.pre(labelText, x, baseline);
+  x += textWidth(labelText, LABEL_MM) + SIG_GAP;
+  const fitted = fitLine(name, end - SIG_HAND_AREA - SIG_GAP - x, TYPED_MM);
+  if (fitted !== "") {
+    svg.typed(fitted, x, baseline);
+    x += textWidth(fitted, TYPED_MM) + SIG_GAP;
+  }
+  svg.line(x, baseline - SIG_LINE_DROP, end, baseline - SIG_LINE_DROP, LIGHT);
+}
+
+/** 右对齐「标签 N 单位」：标签与单位预印绿，数字墨色并居中于固定格位。 */
+function drawAttachmentCount(
+  svg: Svg,
+  rightX: number,
+  baseline: number,
+  label: string,
+  unit: string,
+  n: number | null | undefined,
+): void {
+  const text = n === null || n === undefined ? "" : String(n);
+  const slot = Math.max(COUNT_SLOT, textWidth(text, TYPED_MM));
+  const unitX = rightX - textWidth(unit, LABEL_MM);
+  const numX = unitX - SIG_GAP - slot;
+  svg.pre(label, numX - SIG_GAP - textWidth(label, LABEL_MM), baseline);
+  if (text !== "") {
+    svg.typed(text, numX + slot / 2, baseline, { center: true });
+  }
+  svg.pre(unit, unitX, baseline);
+}
+
+const DATE_SLOTS: { unit: string; slot: number }[] = [
+  { unit: "年", slot: 13 },
+  { unit: "月", slot: 9 },
+  { unit: "日", slot: 9 },
+];
+
+/** 「年 月 日」式日期：单位字预印绿，数字墨色、右对齐贴近单位字。 */
+function drawDateSlots(svg: Svg, x: number, baseline: number, date: string | undefined): void {
+  const parts = (date ?? "").split("-");
+  const texts = [parts[0] ?? "", parts[1] ?? "", parts[2] ?? ""];
+  DATE_SLOTS.forEach((s, i) => {
+    const value = texts[i] ?? "";
+    if (value !== "") {
+      svg.typed(String(Number(value)), x + s.slot - DATE_SLOT_GAP, baseline, { end: true });
+    }
+    x += s.slot;
+    svg.pre(s.unit, x, baseline);
+    x += textWidth(s.unit, LABEL_MM);
+  });
+}
+
+/**
+ * 日期行的预印绿标签「<标签>：」。end 为 true 时 x 是标签右端（标签紧贴它右侧
+ * 的日期空位），否则 x 是左端。标签过长时截断为省略号且不越出 maxW，日期空位
+ * 不被挤动（对应 pdfgen.drawDateLabel）。
+ */
+function drawDateLabel(svg: Svg, label: string, x: number, baseline: number, maxW: number, end: boolean): void {
+  svg.pre(fitLine(`${label}：`, maxW, LABEL_MM), x, baseline, end ? { end: true } : {});
+}
+
+function dateSlotsWidth(): number {
+  return DATE_SLOTS.reduce((sum, s) => sum + s.slot + textWidth(s.unit, LABEL_MM), 0);
+}
+
+function formatAmount(cents: number): string {
+  const abs = Math.abs(Math.trunc(cents));
+  return `${cents < 0 ? "-" : ""}${Math.trunc(abs / 100)}.${String(abs % 100).padStart(2, "0")}`;
+}
+
+/**
+ * 单元格里的预印栏名：水平居中；垂直方向默认取格中心基线，传入 baseline 时
+ * 用传入的基线（例如合计金额格里与金额行叠放的上排基线）。放不下时依次降级，
+ * 与 pdfgen.drawCellLabel 同一规则：带字距放不下先去字距；LABEL_PT 仍放不下
+ * 就逐档缩小字号（每档 LABEL_SHRINK_STEP，最小 LABEL_MIN_PT）；缩到下限仍放不下
+ * 才截断为省略号。缩小后的字号只影响这一条标签，基线保持传入值不变。
+ */
+function drawCellLabel(svg: Svg, text: string, r: Rect, spacing: number, baseline = centerBaseline(r)): void {
+  const maxW = r.w - 2 * CELL_PAD_X;
+  const ls = textWidth(text, LABEL_MM, spacing) > maxW ? 0 : spacing;
+  let size = LABEL_MM;
+  while (size > LABEL_MIN_PT * MM_PER_PT && textWidth(text, size, ls) > maxW) {
+    size = Math.max(LABEL_MIN_PT * MM_PER_PT, size - LABEL_SHRINK_STEP * MM_PER_PT);
+  }
+  svg.pre(fitLine(text, maxW, size, ls), centerX(r), baseline, { center: true, spacing: ls, size });
+}
+
+function drawTitle(svg: Svg, baseline: number): void {
+  svg.pre("原始凭证粘贴单", PAGE_W / 2, baseline, {
+    center: true,
+    size: 20 * MM_PER_PT,
+    spacing: 3,
+  });
+}
+
+// ---------- 模板 A：photo-a4（与 photo.go 的常量一一对应） ----------
+
+const PHOTO = {
+  marginX: 12,
+  formY: 26,
+  formH: 154,
+  sideW: 62,
+  feeW: 32,
+  headH: 9,
+  dataH: 28,
+  labelH: 13,
+  upperH: 14,
+  upperPad: 3,
+  titleBaseline: 192,
+  dateGap: 5.5,
+  hintPt: 14,
+  hintSubPt: 9,
+  signGapY: 9,
+  sigW: 84,
+  sigGapX: 10,
+};
+
+function drawPhoto(svg: Svg, labels: SketchLabels, v: SketchValues, unit: string): boolean {
+  const c = PHOTO;
+  const form = rect(c.marginX, c.formY, PAGE_W - 2 * c.marginX, c.formH);
+  const sideX = right(form) - c.sideW;
+  const amountX = sideX + c.feeW;
+  const headY = top(form) - c.headH;
+  const dataY = headY - c.dataH;
+  const totalY = dataY - c.labelH;
+  const approvalY = totalY - c.labelH;
+  const paste = rect(form.x, form.y + c.upperH, sideX - form.x, form.h - c.upperH);
+  const upper = rect(form.x, form.y, sideX - form.x, c.upperH);
+  const feeHead = rect(sideX, headY, c.feeW, c.headH);
+  const amountHead = rect(amountX, headY, right(form) - amountX, c.headH);
+  const fee = rect(sideX, dataY, c.feeW, c.dataH);
+  const amount = rect(amountX, dataY, right(form) - amountX, c.dataH);
+  const total = rect(sideX, totalY, c.sideW, c.labelH);
+  const approval = rect(sideX, approvalY, c.sideW, c.labelH);
+
+  svg.frame(form, HEAVY);
+  svg.line(sideX, form.y, sideX, top(form), HEAVY);
+  svg.line(form.x, paste.y, sideX, paste.y, HEAVY);
+  svg.line(sideX, feeHead.y, right(form), feeHead.y, LIGHT);
+  svg.line(sideX, fee.y, right(form), fee.y, LIGHT);
+  svg.line(sideX, total.y, right(form), total.y, LIGHT);
+  svg.line(sideX, approval.y, right(form), approval.y, LIGHT);
+  svg.line(amount.x, fee.y, amount.x, top(form), LIGHT);
+
+  drawTitle(svg, c.titleBaseline);
+  // 日期空位右对齐于表格右缘；标签右对齐印在空位左侧（对应 photoHeader）。
+  const dateBaseline = top(form) + c.dateGap;
+  const slotsX = right(form) - dateSlotsWidth();
+  drawDateLabel(svg, labels.date, slotsX - SIG_GAP, dateBaseline, DATE_LABEL_MAX_W, true);
+  drawDateSlots(svg, slotsX, dateBaseline, v.date);
+
+  // 粘贴区提示：两行整体在粘贴区居中（对应 stackBaselines）。
+  const [hintBaseline = centerY(paste), subBaseline = centerY(paste)] = stackBaselines(
+    paste,
+    c.hintPt * MM_PER_PT,
+    c.hintSubPt * MM_PER_PT,
+  );
+  svg.pre("原始凭证粘贴处", centerX(paste), hintBaseline, {
+    center: true,
+    size: c.hintPt * MM_PER_PT,
+    spacing: 2,
+  });
+  svg.pre("发票、收据等按顺序从左至右粘贴", centerX(paste), subBaseline, {
+    center: true,
+    size: c.hintSubPt * MM_PER_PT,
+  });
+
+  drawCellLabel(svg, labels.summary, feeHead, 0.6);
+  drawCellLabel(svg, labels.amount, amountHead, 0.6);
+  const truncated = drawTypedBlock(svg, v.summary ?? "", fee);
+  if (v.amountCents !== null && v.amountCents !== undefined) {
+    const text = fitLine(formatAmount(v.amountCents), amount.w - 2 * CELL_PAD_X, TYPED_MM);
+    svg.typed(text, centerX(amount), centerBaseline(amount, TYPED_MM), { center: true });
+  }
+  drawCellLabel(svg, "合计", total, 1.5);
+  drawCellLabel(svg, "领导审批", approval, 1.0);
+
+  const upperBaseline = centerBaseline(upper);
+  let x = upper.x + c.upperPad;
+  const upperLabel = "合计人民币（大写）";
+  svg.pre(upperLabel, x, upperBaseline, { spacing: 0.5 });
+  x += textWidth(upperLabel, LABEL_MM, 0.5) + TYPED_GAP;
+  if (v.amountCents !== null && v.amountCents !== undefined) {
+    svg.typed(fitLine(upperYuan(v.amountCents), right(upper) - c.upperPad - x, TYPED_MM), x, upperBaseline);
+  }
+
+  const signBaseline = form.y - c.signGapY;
+  drawSignature(svg, form.x, signBaseline, c.sigW, labels.handler, v.handler ?? "");
+  drawSignature(svg, form.x + c.sigW + c.sigGapX, signBaseline, c.sigW, labels.witness, v.witness ?? "");
+  drawAttachmentCount(svg, right(form), signBaseline, labels.attachments, unit, v.attachments);
+  return truncated;
+}
+
+// ---------- 模板 B：scan1601-a4（与 scan.go 的常量一一对应） ----------
+
+const SCAN = {
+  marginX: 12,
+  formY: 26,
+  formH: 148,
+  labelW: 30,
+  totalW: 62,
+  reasonH: 16,
+  amountH: 20,
+  unitPt: 9,
+  titleBaseline: 194.5,
+  subBaseline: 187.5,
+  subPt: 8,
+  dateGap: 6.5,
+  signGapY: 9,
+};
+
+const CELL_UNITS = ["亿", "仟", "佰", "拾", "万", "仟", "佰", "拾", "元", "角", "分"];
+const DIGITS = ["零", "壹", "贰", "叁", "肆", "伍", "陆", "柒", "捌", "玖"];
+const CELL_DIVISORS = [100_000_000, 10_000_000, 1_000_000, 100_000, 10_000, 1_000, 100, 10, 1];
+
+/** 与 rmb.Cells 同规则：把金额映射到 11 个单位格，空串表示该格留空。 */
+function amountCells(cents: number): string[] {
+  const cells: string[] = Array.from({ length: 11 }, () => "");
+  const digit = (n: number): string => DIGITS[n] ?? "";
+  if (cents <= 0) {
+    cells[8] = digit(0);
+    return cells;
+  }
+  const yuan = Math.trunc(cents / 100);
+  const jiao = Math.trunc(cents / 10) % 10;
+  const fen = cents % 10;
+  if (yuan === 0) {
+    cells[8] = digit(0);
+  } else {
+    let seen = false;
+    let zeroPending = false;
+    for (let i = 0; i < CELL_DIVISORS.length; i += 1) {
+      const d = Math.trunc(yuan / (CELL_DIVISORS[i] ?? 1)) % 10;
+      if (d === 0) {
+        if (seen) {
+          zeroPending = true;
+        }
+        continue;
+      }
+      if (zeroPending) {
+        cells[i - 1] = digit(0);
+        zeroPending = false;
+      }
+      cells[i] = digit(d);
+      seen = true;
+    }
+  }
+  if (jiao === 0 && fen === 0) {
+    // 整元：角分格留空。
+  } else if (fen === 0) {
+    cells[9] = digit(jiao);
+  } else if (jiao === 0) {
+    cells[9] = digit(0);
+    cells[10] = digit(fen);
+  } else {
+    cells[9] = digit(jiao);
+    cells[10] = digit(fen);
+  }
+  return cells;
+}
+
+function drawScan(svg: Svg, labels: SketchLabels, v: SketchValues, unit: string): boolean {
+  const c = SCAN;
+  const form = rect(c.marginX, c.formY, PAGE_W - 2 * c.marginX, c.formH);
+  const reasonY = form.y + c.amountH;
+  const pasteY = reasonY + c.reasonH;
+  const cellsX = form.x + c.labelW;
+  const totalX = right(form) - c.totalW;
+  const cellW = (totalX - cellsX) / CELL_UNITS.length;
+  const paste = rect(form.x, pasteY, form.w, top(form) - pasteY);
+  const reasonLabel = rect(form.x, reasonY, c.labelW, c.reasonH);
+  const reasonText = rect(cellsX, reasonY, right(form) - cellsX, c.reasonH);
+  const amountLabel = rect(form.x, form.y, c.labelW, c.amountH);
+  const total = rect(totalX, form.y, c.totalW, c.amountH);
+  const dateBaseline = top(form) + c.dateGap;
+  const signBaseline = form.y - c.signGapY;
+
+  svg.frame(form, HEAVY);
+  svg.line(form.x, paste.y, right(form), paste.y, HEAVY);
+  svg.line(form.x, reasonLabel.y, right(form), reasonLabel.y, LIGHT);
+  svg.line(right(reasonLabel), reasonLabel.y, right(reasonLabel), paste.y, LIGHT);
+  svg.line(right(amountLabel), form.y, right(amountLabel), reasonLabel.y, LIGHT);
+  svg.line(total.x, form.y, total.x, reasonLabel.y, LIGHT);
+  for (let i = 0; i < CELL_UNITS.length - 1; i += 1) {
+    const x = cellsX + (i + 1) * cellW;
+    svg.line(x, form.y, x, reasonLabel.y, LIGHT);
+  }
+
+  drawTitle(svg, c.titleBaseline);
+  svg.pre("PASTE THE ORIGINAL RECEIPT", PAGE_W / 2, c.subBaseline, {
+    center: true,
+    size: c.subPt * MM_PER_PT,
+    spacing: 0.5,
+  });
+  const dateLabel = fitLine(`${labels.date}：`, DATE_LABEL_MAX_W, LABEL_MM);
+  svg.pre(dateLabel, form.x, dateBaseline);
+  drawDateSlots(svg, form.x + textWidth(dateLabel, LABEL_MM) + SIG_GAP, dateBaseline, v.date);
+  drawAttachmentCount(svg, right(form), dateBaseline, labels.attachments, unit, v.attachments);
+
+  drawCellLabel(svg, labels.summary, reasonLabel, 1.0);
+  const truncated = drawTypedBlock(svg, v.summary ?? "", reasonText);
+
+  drawCellLabel(svg, "金额（大写）", amountLabel, 0);
+  const unitSize = c.unitPt * MM_PER_PT;
+  const chars =
+    v.amountCents === null || v.amountCents === undefined
+      ? Array.from({ length: CELL_UNITS.length }, () => "")
+      : amountCells(v.amountCents);
+  CELL_UNITS.forEach((u, i) => {
+    const cell = rect(cellsX + i * cellW, form.y, cellW, c.amountH);
+    // 动态大写字符在上、预印单位字在下，整体在格内居中（对应 stackBaselines）。
+    const [typedBaseline = centerY(cell), unitBaseline = centerY(cell)] = stackBaselines(
+      cell,
+      TYPED_MM,
+      unitSize,
+    );
+    svg.typed(chars[i] ?? "", centerX(cell), typedBaseline, { center: true });
+    svg.pre(u, centerX(cell), unitBaseline, { center: true, size: unitSize });
+  });
+
+  const [totalLabelBaseline = centerY(total), totalAmountBaseline = centerY(total)] = stackBaselines(
+    total,
+    LABEL_MM,
+    LABEL_MM,
+  );
+  // 栏名在上、金额行在下，两行整体在格内居中（对应 scan.go 的 stackBaselines）。
+  drawCellLabel(svg, labels.amount, total, 0.6, totalLabelBaseline);
+  const text = v.amountCents === null || v.amountCents === undefined ? "" : formatAmount(v.amountCents);
+  const slot = Math.max(COUNT_SLOT, textWidth(text, LABEL_MM));
+  const yenW = textWidth("￥", LABEL_MM);
+  const yuanW = textWidth("元", LABEL_MM);
+  const numX = centerX(total) - (yenW + SIG_GAP + slot + SIG_GAP + yuanW) / 2 + yenW + SIG_GAP;
+  svg.pre("￥", numX - SIG_GAP - yenW, totalAmountBaseline);
+  if (text !== "") {
+    svg.typed(text, numX, totalAmountBaseline);
+  }
+  svg.pre("元", numX + slot + SIG_GAP, totalAmountBaseline);
+
+  const colW = form.w / 3;
+  drawSignature(svg, form.x, signBaseline, colW, labels.handler, v.handler ?? "");
+  drawSignature(svg, form.x + colW, signBaseline, colW, "复核", "");
+  drawSignature(svg, form.x + 2 * colW, signBaseline, colW, "批准", "");
+  return truncated;
+}
+
+export interface SketchResult {
+  /** SVG 片段（<svg> 内部内容），坐标系为毫米、viewBox 0 0 297 210。 */
+  svg: string;
+  /** 摘要超出纸面格位被截断（提示用户）。 */
+  truncated: boolean;
+}
+
+/**
+ * 画出某模板的整页示意。fields 是该模板的字段定义（标签已应用覆盖）；
+ * 值为空时对应位置留白，与服务端「缺值留空」一致。
+ */
+export function renderSlipSketch(
+  templateId: string,
+  fields: FieldDef[],
+  values: SketchValues,
+): SketchResult {
+  const labelOf = (key: string, fallback: string): string =>
+    fields.find((f) => f.key === key)?.label ?? fallback;
+  const labels: SketchLabels = {
+    date: labelOf("date", "日期"),
+    summary: labelOf("summary", "摘要"),
+    amount: labelOf("amount", "金额"),
+    handler: labelOf("handler", "经办人"),
+    attachments: labelOf("attachments", "附件"),
+    witness: labelOf("witness", "证明人"),
+  };
+  const unit = fields.find((f) => f.key === "attachments")?.unit ?? "张";
+
+  const svg = new Svg();
+  const truncated =
+    templateId === "scan1601-a4"
+      ? drawScan(svg, labels, values, unit)
+      : drawPhoto(svg, labels, values, unit);
+  return { svg: svg.toString(), truncated };
+}

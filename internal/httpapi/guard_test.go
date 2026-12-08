@@ -71,7 +71,7 @@ func TestIsAllowedAdminHost(t *testing.T) {
 func TestAdminRoutesRejectForeignHost(t *testing.T) {
 	fake := &fakeDesktop{canSave: true}
 	env := newTestEnv(t, func(o *Options) { o.Desktop = fake })
-	created := env.createSlip("事项", "甲", "desktop", loopbackAddr)
+	created := env.createSlip("购买办公用品", "甲", "desktop", loopbackAddr)
 
 	reqs := map[string]*http.Request{
 		"list":          newRequest(http.MethodGet, "/api/slips", "", loopbackAddr),

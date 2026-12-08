@@ -1,0 +1,1574 @@
+package pdfgen
+
+import (
+	"bytes"
+	"compress/zlib"
+	"image"
+	"image/color"
+	"io"
+	"math"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ledongthuc/pdf"
+	"github.com/tdewolff/canvas"
+
+	"github.com/LuSrackhall/zhan_tie_dan/internal/rmb"
+	"github.com/LuSrackhall/zhan_tie_dan/internal/template"
+)
+
+// 本文件是两模板的「关键事实」测试：用记录型渲染器把绘制器画出的每个文字与
+// 线条记下来，再断言版式几何、栏位存在、颜色归属（预印绿 / 动态黑）、折行
+// 不越格、金额大写逐格、缺值留空、标签覆盖。颜色断言落在「记录到的每个元素」
+// 与「真实 PDF 的内容流」上，而不是落在绘制器内部的字体面变量上。
+
+const tol = 1e-6
+
+// --- 记录型渲染器 ---
+
+// recordedText 是一条被画出的文字：内容、墨色、包围盒（mm）。带字距的文字在
+// 同一基线上逐字绘制，记录器把它们合并成一条。
+type recordedText struct {
+	Text string
+	Ink  color.RGBA
+	Box  canvas.Rect
+	Pt   float64
+}
+
+// recordedLine 是一条被画出的线段：墨色、线宽、端点（mm）。
+type recordedLine struct {
+	Ink   color.RGBA
+	Width float64
+	X1    float64
+	Y1    float64
+	X2    float64
+	Y2    float64
+}
+
+func (l recordedLine) horizontal() bool { return math.Abs(l.Y1-l.Y2) < 1e-6 }
+func (l recordedLine) vertical() bool   { return math.Abs(l.X1-l.X2) < 1e-6 }
+
+// recorder 实现 canvas.Renderer：把画布上的文字与线条原样记下来。
+type recorder struct {
+	texts []recordedText
+	lines []recordedLine
+}
+
+func (r *recorder) Size() (float64, float64) { return PageW, PageH }
+
+func (r *recorder) RenderImage(image.Image, canvas.Matrix) {}
+
+func (r *recorder) RenderText(text *canvas.Text, m canvas.Matrix) {
+	text.WalkSpans(func(x, y float64, span canvas.TextSpan) {
+		if !span.IsText() || span.Text == "" {
+			return
+		}
+		asc, desc := span.Face.Metrics().Ascent, span.Face.Metrics().Descent
+		box := canvas.Rect{X0: x, Y0: y - desc, X1: x + span.Width, Y1: y + asc}.Transform(m)
+		ink, pt := span.Face.Fill.Color, span.Face.Size/mmPerPt
+
+		// 带字距的文字是逐字画在同一基线上的：与上一条同墨色、同字号、基线
+		// 相同且首尾相接（或只差一个字距）时合并。字距不超过 3.5mm。
+		if n := len(r.texts); 0 < n {
+			last := &r.texts[n-1]
+			gap := box.X0 - last.Box.X1
+			if last.Ink == ink && last.Pt == pt && math.Abs(last.Box.Y0-box.Y0) < 1e-6 && -1e-6 <= gap && gap <= 3.5 {
+				last.Text += span.Text
+				last.Box.X1 = box.X1
+				return
+			}
+		}
+		r.texts = append(r.texts, recordedText{Text: span.Text, Ink: ink, Box: box, Pt: pt})
+	})
+}
+
+func (r *recorder) RenderPath(path *canvas.Path, style canvas.Style, m canvas.Matrix) {
+	if !style.HasStroke() || !style.Stroke.IsColor() {
+		return
+	}
+	data := path.Copy().Transform(m).Data()
+	// 路径数据里每条命令是「命令值 + 端点坐标」；一条线段的起点是它前一条
+	// 命令的端点，终点是它自己的端点。
+	for i := 0; i+3 < len(data); {
+		switch data[i] {
+		case canvas.MoveToCmd:
+			i += 4
+		case canvas.LineToCmd, canvas.CloseCmd:
+			if i-3 < 0 {
+				i += 4
+				continue
+			}
+			r.lines = append(r.lines, recordedLine{
+				Ink: style.Stroke.Color, Width: style.StrokeWidth,
+				X1: data[i-3], Y1: data[i-2], X2: data[i+1], Y2: data[i+2],
+			})
+			i += 4
+		default:
+			// 绘制器只画直线；出现曲线命令说明画了意料之外的东西。
+			r.lines = append(r.lines, recordedLine{Ink: color.RGBA{A: 1}, Width: math.NaN()})
+			return
+		}
+	}
+}
+
+// record 渲染一个模板并返回记录。
+func record(t *testing.T, g *Generator, slip Slip) *recorder {
+	t.Helper()
+	draw, ok := drawers[slip.TemplateID]
+	if !ok {
+		t.Fatalf("模板 %q 未注册绘制器", slip.TemplateID)
+	}
+	r := &recorder{}
+	draw(g, slip).RenderTo(r)
+	return r
+}
+
+// findText 返回内容恰为 text 的文字；找不到返回 nil。
+func (r *recorder) findText(text string) *recordedText {
+	for i := range r.texts {
+		if r.texts[i].Text == text {
+			return &r.texts[i]
+		}
+	}
+	return nil
+}
+
+// mustText 断言内容恰为 text 的文字存在并返回它。
+func (r *recorder) mustText(t *testing.T, text string) recordedText {
+	t.Helper()
+	got := r.findText(text)
+	if got == nil {
+		t.Fatalf("没有画出文字 %q；画出的文字：%q", text, r.allTexts())
+	}
+	return *got
+}
+
+// textIn 断言内容恰为 text、且中心落在 rect 内的文字存在并返回它（同一文字出现在
+// 多个格子里时按格子区分）。
+func (r *recorder) textIn(t *testing.T, rect Rect, text string) recordedText {
+	t.Helper()
+	for _, tx := range r.texts {
+		if tx.Text == text && rect.contains(centerX(tx.Box), centerY(tx.Box), tol) {
+			return tx
+		}
+	}
+	t.Fatalf("格 %+v 内没有文字 %q；画出的文字：%q", rect, text, r.allTexts())
+	return recordedText{}
+}
+
+// allTexts 列出画出的全部文字（按出现顺序，重复的合并），便于失败时定位。
+func (r *recorder) allTexts() []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, tx := range r.texts {
+		if !seen[tx.Text] {
+			seen[tx.Text] = true
+			out = append(out, tx.Text)
+		}
+	}
+	return out
+}
+
+// typedTexts 返回全部动态黑文字；preTexts 返回全部预印绿文字。
+func (r *recorder) typedTexts() []recordedText { return r.textsOf(InkTyped) }
+func (r *recorder) preTexts() []recordedText   { return r.textsOf(InkPreprinted) }
+
+func (r *recorder) textsOf(ink color.RGBA) []recordedText {
+	var out []recordedText
+	for _, tx := range r.texts {
+		if tx.Ink == ink {
+			out = append(out, tx)
+		}
+	}
+	return out
+}
+
+// typedTextsIn 返回中心落在 rect 内的动态文字，按行自上而下、行内自左而右排序。
+func (r *recorder) typedTextsIn(rect Rect) []recordedText {
+	var out []recordedText
+	for _, tx := range r.typedTexts() {
+		if rect.contains(centerX(tx.Box), centerY(tx.Box), tol) {
+			out = append(out, tx)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if math.Abs(out[i].Box.Y0-out[j].Box.Y0) > 1e-6 {
+			return out[i].Box.Y0 > out[j].Box.Y0
+		}
+		return out[i].Box.X0 < out[j].Box.X0
+	})
+	return out
+}
+
+// signatureLines 返回签字线：页面最下方的水平线，按 x 排序。
+func (r *recorder) signatureLines() []recordedLine {
+	lowest := math.Inf(1)
+	for _, ln := range r.lines {
+		if ln.horizontal() && ln.Y1 < lowest {
+			lowest = ln.Y1
+		}
+	}
+	var out []recordedLine
+	for _, ln := range r.lines {
+		if ln.horizontal() && near(ln.Y1, lowest) {
+			out = append(out, ln)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].X1 < out[j].X1 })
+	return out
+}
+
+// --- 小工具 ---
+
+func near(a, b float64) bool { return math.Abs(a-b) < 1e-6 }
+
+// centerX、centerY 返回包围盒的中心。
+func centerX(box canvas.Rect) float64 { return (box.X0 + box.X1) / 2 }
+func centerY(box canvas.Rect) float64 { return (box.Y0 + box.Y1) / 2 }
+
+// contains 报告点 (x, y) 是否落在 r 内（留 tol 容差）。
+func (r Rect) contains(x, y, tol float64) bool {
+	return r.X-tol <= x && x <= r.Right()+tol && r.Y-tol <= y && y <= r.Top()+tol
+}
+
+// inRect 报告 box 是否完全落在 r 内（留 tol 容差）。
+func inRect(box canvas.Rect, r Rect, tol float64) bool {
+	return r.X-tol <= box.X0 && box.X1 <= r.Right()+tol && r.Y-tol <= box.Y0 && box.Y1 <= r.Top()+tol
+}
+
+func textOf(lines []recordedText) []string {
+	out := make([]string, 0, len(lines))
+	for _, tx := range lines {
+		out = append(out, tx.Text)
+	}
+	return out
+}
+
+// fullSlip 是两模板测试共用的完整样张数据；emptySlip 是旧数据形态：金额、日期、
+// 附件数、证明人都未填。
+func fullSlip(id string) Slip {
+	amount := int64(123456) // 1234.56 元
+	attachments := 3
+	date := time.Date(2026, 12, 6, 0, 0, 0, 0, time.UTC)
+	return Slip{
+		TemplateID:  id,
+		Summary:     "购买财务室办公用品一批（打印纸、文件夹、硒鼓）",
+		Handler:     "王小明",
+		AmountCents: &amount,
+		Date:        &date,
+		Attachments: &attachments,
+		Extra:       map[string]string{template.FieldWitness: "李四"},
+	}
+}
+
+func emptySlip(id string) Slip {
+	return Slip{
+		TemplateID: id,
+		Summary:    "购买财务室办公用品一批（打印纸、文件夹、硒鼓）",
+		Handler:    "王小明",
+	}
+}
+
+var templateIDs = []string{template.PhotoA4, template.Scan1601A4}
+
+// --- 颜色铁律 ---
+
+// TestOnlyTwoInks 两模板画出的每个元素只属于两种墨色：文字要么预印绿要么
+// 动态黑，线条一律预印绿。出现第三种颜色即失败。
+func TestOnlyTwoInks(t *testing.T) {
+	g := testGenerator(t)
+	for _, id := range templateIDs {
+		r := record(t, g, fullSlip(id))
+		if len(r.texts) == 0 || len(r.lines) == 0 {
+			t.Fatalf("%s：记录为空（文字 %d、线条 %d）", id, len(r.texts), len(r.lines))
+		}
+		for _, tx := range r.texts {
+			if tx.Ink != InkPreprinted && tx.Ink != InkTyped {
+				t.Errorf("%s：文字 %q 用了第三种墨色 %#v", id, tx.Text, tx.Ink)
+			}
+		}
+		for _, ln := range r.lines {
+			if ln.Ink != InkPreprinted {
+				t.Errorf("%s：线条 (%.1f,%.1f)-(%.1f,%.1f) 用了非预印墨色 %#v", id, ln.X1, ln.Y1, ln.X2, ln.Y2, ln.Ink)
+			}
+		}
+	}
+}
+
+// TestPreprintedContentIsGreen 预印内容（标题、栏名、粘贴提示、单位字、日期单位、
+// 签字标签、英文副标签）一律预印绿；模板 B 的 11 个单位字都在。
+func TestPreprintedContentIsGreen(t *testing.T) {
+	g := testGenerator(t)
+	photo := record(t, g, fullSlip(template.PhotoA4))
+	for _, want := range []string{
+		"原始凭证粘贴单", "原始凭证粘贴处", "发票、收据等按顺序从左至右粘贴",
+		"费用名称", "金额", "合计", "领导审批", "合计人民币（大写）",
+		"年", "月", "日", "经办人：", "证明人：", "附单据", "张",
+	} {
+		if tx := photo.mustText(t, want); tx.Ink != InkPreprinted {
+			t.Errorf("photo-a4：预印文字 %q 的墨色是 %#v，期望 InkPreprinted", want, tx.Ink)
+		}
+	}
+
+	scan := record(t, g, fullSlip(template.Scan1601A4))
+	for _, want := range []string{
+		"原始凭证粘贴单", "PASTE THE ORIGINAL RECEIPT", "日期：", "年", "月", "日",
+		"单据及附件共", "页", "事由", "金额（大写）", "合计金额", "￥", "元",
+		"报销人：", "复核：", "批准：",
+	} {
+		if tx := scan.mustText(t, want); tx.Ink != InkPreprinted {
+			t.Errorf("scan1601-a4：预印文字 %q 的墨色是 %#v，期望 InkPreprinted", want, tx.Ink)
+		}
+	}
+	for _, unit := range rmb.CellUnits {
+		if tx := scan.mustText(t, unit); tx.Ink != InkPreprinted {
+			t.Errorf("scan1601-a4：单位字 %q 的墨色是 %#v，期望 InkPreprinted", unit, tx.Ink)
+		}
+	}
+}
+
+// TestTypedContentIsBlack 动态录入内容（日期数字、摘要、金额小写与大写、姓名、
+// 附件数）一律动态黑。
+func TestTypedContentIsBlack(t *testing.T) {
+	g := testGenerator(t)
+	for _, id := range templateIDs {
+		r := record(t, g, fullSlip(id))
+		for _, want := range []string{"2026", "12", "6", "王小明", "3", "1234.56"} {
+			if tx := r.mustText(t, want); tx.Ink != InkTyped {
+				t.Errorf("%s：动态文字 %q 的墨色是 %#v，期望 InkTyped", id, want, tx.Ink)
+			}
+		}
+	}
+	photo := record(t, g, fullSlip(template.PhotoA4))
+	for _, want := range []string{"壹仟贰佰叁拾肆元伍角陆分", "李四", "购买财务室办公"} {
+		if tx := photo.mustText(t, want); tx.Ink != InkTyped {
+			t.Errorf("photo-a4：动态文字 %q 的墨色是 %#v，期望 InkTyped", want, tx.Ink)
+		}
+	}
+	scan := record(t, g, fullSlip(template.Scan1601A4))
+	for _, want := range []string{"购买财务室办公用品一批（打印纸、文件夹、硒鼓）", "壹", "贰", "叁", "肆", "伍", "陆"} {
+		if tx := scan.mustText(t, want); tx.Ink != InkTyped {
+			t.Errorf("scan1601-a4：动态文字 %q 的墨色是 %#v，期望 InkTyped", want, tx.Ink)
+		}
+	}
+	// 1234.56 的高位格（亿仟佰拾万）留空，不出现黑色「零」。
+	for _, tx := range scan.typedTexts() {
+		if tx.Text == "零" {
+			t.Errorf("scan1601-a4：1234.56 的高位格不应出现「零」：%+v", tx)
+		}
+	}
+}
+
+// --- 模板 A photo-a4 ---
+
+// TestPhotoLayoutGeometry 锁定模板 A 的版式几何：表格外框、粘贴区、右侧竖栏
+// 各格、底栏、签字栏位在纸面上的位置与尺寸。
+func TestPhotoLayoutGeometry(t *testing.T) {
+	g := testGenerator(t)
+	lay := newPhotoLayout()
+
+	if lay.Form.W != PageW-2*photoMarginX || lay.Form.H != photoFormH {
+		t.Errorf("表格外框 = %+v，期望宽 %.1f 高 %.1f", lay.Form, PageW-2*photoMarginX, photoFormH)
+	}
+	if lay.Form.X < 10 || PageW-lay.Form.Right() < 10 {
+		t.Errorf("表格左右留白不足：%+v", lay.Form)
+	}
+	if lay.Form.Y < 15 || PageH-lay.Form.Top() < 20 {
+		t.Errorf("表格上下留白不足：%+v", lay.Form)
+	}
+	if lay.Paste.W < 150 || lay.Paste.H < 100 {
+		t.Errorf("粘贴区应占大幅版面：%+v", lay.Paste)
+	}
+	if lay.Paste.Right() != lay.Fee.X || lay.Paste.X != lay.Form.X || lay.Paste.Top() != lay.Form.Top() {
+		t.Errorf("粘贴区应贴住表格左上并与竖栏相邻：paste=%+v fee=%+v", lay.Paste, lay.Fee)
+	}
+	if lay.Upper.Y != lay.Form.Y || lay.Upper.H != photoUpperH || lay.Upper.Right() != lay.Fee.X {
+		t.Errorf("底栏应位于粘贴区正下方：%+v", lay.Upper)
+	}
+	// 竖栏自上而下：栏名行 → 数据格 → 合计 → 领导审批 → 留白。
+	order := []Rect{lay.FeeHead, lay.Fee, lay.Total, lay.Approval}
+	for i := 0; i+1 < len(order); i++ {
+		if order[i].Y != order[i+1].Top() {
+			t.Errorf("竖栏第 %d 格与第 %d 格不相邻：%+v / %+v", i, i+1, order[i], order[i+1])
+		}
+	}
+	if lay.FeeHead.Top() != lay.Form.Top() || lay.Approval.Y != lay.Blank.Top() || lay.Blank.Y != lay.Form.Y {
+		t.Errorf("竖栏未铺满表格高度：head=%+v approval=%+v blank=%+v", lay.FeeHead, lay.Approval, lay.Blank)
+	}
+	if lay.Fee.W != photoFeeW || lay.Fee.Right() != lay.Amount.X || lay.Amount.Right() != lay.Form.Right() {
+		t.Errorf("费用名称/金额两列宽度不对：fee=%+v amount=%+v", lay.Fee, lay.Amount)
+	}
+	if lay.Total.W != photoSideW || lay.Approval.W != photoSideW {
+		t.Errorf("合计、领导审批应跨满竖栏：total=%+v approval=%+v", lay.Total, lay.Approval)
+	}
+	// 签字区在表格外下方，两栏等宽、经办人在左、证明人紧随其后；文字完整落在纸面内。
+	label := g.pre(labelPt, canvas.FontRegular)
+	if lay.SignBaseline >= lay.Form.Y {
+		t.Errorf("签字区应在表格下方：baseline=%.2f form.Y=%.2f", lay.SignBaseline, lay.Form.Y)
+	}
+	if lay.SignBaseline-sigLineDrop < 5 {
+		t.Errorf("签字区离纸张下缘过近：签字线 y=%.2f", lay.SignBaseline-sigLineDrop)
+	}
+	if lay.SignBaseline+ascent(label.FontFace) > lay.Form.Y {
+		t.Errorf("签字区文字应完全在表格下方：top=%.2f form.Y=%.2f", lay.SignBaseline+ascent(label.FontFace), lay.Form.Y)
+	}
+	if lay.HandlerSig.W != lay.WitnessSig.W || lay.HandlerSig.X != lay.Form.X {
+		t.Errorf("经办人/证明人签字栏应等宽且自表格左缘起：%+v / %+v", lay.HandlerSig, lay.WitnessSig)
+	}
+	if lay.WitnessSig.X != lay.HandlerSig.Right()+photoSigGapX {
+		t.Errorf("证明人栏应紧跟经办人栏：%+v / %+v", lay.HandlerSig, lay.WitnessSig)
+	}
+	if lay.WitnessSig.Right() > lay.Form.Right() {
+		t.Errorf("证明人栏越出表格宽度：%+v / %+v", lay.WitnessSig, lay.Form)
+	}
+}
+
+// TestPhotoFrameLines 模板 A 画出的框线就是版式几何本身：外框、粘贴区与竖栏
+// 的分隔、底栏分隔、竖栏各横线、费用名称/金额列分隔；框线全部落在表格外框内。
+func TestPhotoFrameLines(t *testing.T) {
+	g := testGenerator(t)
+	lay := newPhotoLayout()
+	r := record(t, g, fullSlip(template.PhotoA4))
+
+	hasH := func(y, x1, x2 float64) bool {
+		for _, ln := range r.lines {
+			if ln.horizontal() && near(ln.Y1, y) && near(math.Min(ln.X1, ln.X2), x1) && near(math.Max(ln.X1, ln.X2), x2) {
+				return true
+			}
+		}
+		return false
+	}
+	hasV := func(x, y1, y2 float64) bool {
+		for _, ln := range r.lines {
+			if ln.vertical() && near(ln.X1, x) && near(math.Min(ln.Y1, ln.Y2), y1) && near(math.Max(ln.Y1, ln.Y2), y2) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, ln := range r.lines {
+		if math.IsNaN(ln.Width) {
+			t.Fatal("出现了非直线路径")
+		}
+		if ln.Width != StrokeHeavy && ln.Width != StrokeLight {
+			t.Errorf("线宽 %.3f 既不是重线也不是轻线", ln.Width)
+		}
+		if near(ln.Y1, lay.SignBaseline-sigLineDrop) {
+			continue // 签字线在表格外，由签字栏断言负责
+		}
+		if !lay.Form.contains(ln.X1, ln.Y1, tol) || !lay.Form.contains(ln.X2, ln.Y2, tol) {
+			t.Errorf("框线越出表格外框：(%.2f,%.2f)-(%.2f,%.2f)", ln.X1, ln.Y1, ln.X2, ln.Y2)
+		}
+	}
+	if !hasH(lay.Form.Y, lay.Form.X, lay.Form.Right()) || !hasH(lay.Form.Top(), lay.Form.X, lay.Form.Right()) ||
+		!hasV(lay.Form.X, lay.Form.Y, lay.Form.Top()) || !hasV(lay.Form.Right(), lay.Form.Y, lay.Form.Top()) {
+		t.Error("缺少外框边")
+	}
+	if !hasV(lay.Fee.X, lay.Form.Y, lay.Form.Top()) {
+		t.Error("缺少粘贴区与竖栏之间的竖线")
+	}
+	if !hasH(lay.Paste.Y, lay.Form.X, lay.Fee.X) {
+		t.Error("缺少粘贴区与底栏之间的横线")
+	}
+	for _, y := range []float64{lay.FeeHead.Y, lay.Fee.Y, lay.Total.Y, lay.Approval.Y} {
+		if !hasH(y, lay.Fee.X, lay.Form.Right()) {
+			t.Errorf("缺少竖栏横分隔线 y=%.2f", y)
+		}
+	}
+	if !hasV(lay.Amount.X, lay.Fee.Y, lay.Form.Top()) {
+		t.Error("缺少费用名称/金额列分隔线")
+	}
+}
+
+// TestPhotoColumnsAndPlacement 模板 A 的栏位存在且落在各自的格子里：标题居中、
+// 日期在表格右上、粘贴提示在粘贴区内、栏名在各自格内、摘要不越格、金额在金额
+// 格内、大写在底栏内、签字栏在表格外下方。
+func TestPhotoColumnsAndPlacement(t *testing.T) {
+	g := testGenerator(t)
+	lay := newPhotoLayout()
+	r := record(t, g, fullSlip(template.PhotoA4))
+
+	// 标题：整页水平居中、在表格上方。
+	title := r.mustText(t, "原始凭证粘贴单")
+	if !near(centerX(title.Box), PageW/2) {
+		t.Errorf("标题中心 x=%.3f，期望 %.1f", centerX(title.Box), PageW/2)
+	}
+	if title.Box.Y0 <= lay.Form.Top() {
+		t.Errorf("标题应在表格上方：title=%+v form=%+v", title.Box, lay.Form)
+	}
+	if title.Pt != photoTitlePt {
+		t.Errorf("标题字号 = %.1fpt，期望 %.1fpt", title.Pt, photoTitlePt)
+	}
+
+	// 日期：三个单位字都在表格右上角外侧，数字在各自单位字左侧。
+	for _, unit := range []string{"年", "月", "日"} {
+		tx := r.mustText(t, unit)
+		if tx.Box.Y0 < lay.Form.Top() || tx.Box.X0 < lay.Fee.X {
+			t.Errorf("日期单位 %q 应在表格右上角外侧：%+v", unit, tx.Box)
+		}
+	}
+	for _, c := range []struct{ num, unit string }{{"2026", "年"}, {"12", "月"}, {"6", "日"}} {
+		num, unit := r.mustText(t, c.num), r.mustText(t, c.unit)
+		if num.Box.X1 > unit.Box.X0 {
+			t.Errorf("日期数字 %q 应在单位字 %q 左侧：num=%+v unit=%+v", c.num, c.unit, num.Box, unit.Box)
+		}
+	}
+
+	// 粘贴提示：主提示与小字都在粘贴区内、水平居中、小字在主提示下方。
+	hint := r.mustText(t, "原始凭证粘贴处")
+	sub := r.mustText(t, "发票、收据等按顺序从左至右粘贴")
+	for _, tx := range []recordedText{hint, sub} {
+		if !inRect(tx.Box, lay.Paste, tol) {
+			t.Errorf("粘贴提示 %q 越出粘贴区：%+v / %+v", tx.Text, tx.Box, lay.Paste)
+		}
+		if !near(centerX(tx.Box), lay.Paste.CenterX()) {
+			t.Errorf("粘贴提示 %q 未居中：%.3f vs %.3f", tx.Text, centerX(tx.Box), lay.Paste.CenterX())
+		}
+	}
+	if sub.Box.Y1 > hint.Box.Y0 {
+		t.Errorf("小字应在主提示下方：sub=%+v hint=%+v", sub.Box, hint.Box)
+	}
+
+	// 栏名在各自格内且水平居中。
+	for _, c := range []struct {
+		text string
+		cell Rect
+	}{
+		{"费用名称", lay.FeeHead}, {"金额", lay.AmountHead},
+		{"合计", lay.Total}, {"领导审批", lay.Approval},
+	} {
+		tx := r.mustText(t, c.text)
+		if !inRect(tx.Box, c.cell, tol) {
+			t.Errorf("栏名 %q 越出所在格：%+v / %+v", c.text, tx.Box, c.cell)
+		}
+		if !near(centerX(tx.Box), c.cell.CenterX()) {
+			t.Errorf("栏名 %q 未水平居中：%.3f vs %.3f", c.text, centerX(tx.Box), c.cell.CenterX())
+		}
+	}
+
+	// 摘要：折行后每行都在费用名称格内，超出格高截断为省略号。
+	lines := r.typedTextsIn(lay.Fee)
+	if len(lines) < 2 || !strings.HasSuffix(lines[len(lines)-1].Text, "…") {
+		t.Fatalf("摘要应折成多行并以省略号截断：%q", textOf(lines))
+	}
+	for i, tx := range lines {
+		if !inRect(tx.Box, lay.Fee, tol) {
+			t.Errorf("摘要第 %d 行越出费用名称格：%+v / %+v", i, tx.Box, lay.Fee)
+		}
+	}
+
+	// 金额小写在金额格内居中；大写在底栏内、栏名右侧。
+	amount := r.mustText(t, "1234.56")
+	if !inRect(amount.Box, lay.Amount, tol) {
+		t.Errorf("金额小写越出金额格：%+v / %+v", amount.Box, lay.Amount)
+	}
+	if !near(centerX(amount.Box), lay.Amount.CenterX()) {
+		t.Errorf("金额小写未居中：%.3f vs %.3f", centerX(amount.Box), lay.Amount.CenterX())
+	}
+	upperLabel := r.mustText(t, "合计人民币（大写）")
+	upper := r.mustText(t, "壹仟贰佰叁拾肆元伍角陆分")
+	if !inRect(upperLabel.Box, lay.Upper, tol) || !inRect(upper.Box, lay.Upper, tol) {
+		t.Errorf("底栏内容越出底栏：label=%+v upper=%+v / %+v", upperLabel.Box, upper.Box, lay.Upper)
+	}
+	if upper.Box.X0 < upperLabel.Box.X1 {
+		t.Errorf("大写金额应在栏名右侧：upper=%+v label=%+v", upper.Box, upperLabel.Box)
+	}
+
+	// 合计、领导审批：只有预印栏名，格内没有动态内容。
+	for _, cell := range []Rect{lay.Total, lay.Approval, lay.Blank} {
+		for _, tx := range r.typedTextsIn(cell) {
+			t.Errorf("只有栏名的格 %+v 里出现了动态内容 %q", cell, tx.Text)
+		}
+	}
+
+	// 签字区：标签 + 姓名 + 签字线，在表格外下方。
+	handlerLabel := r.mustText(t, "经办人：")
+	witnessLabel := r.mustText(t, "证明人：")
+	handler := r.mustText(t, "王小明")
+	witness := r.mustText(t, "李四")
+	for _, tx := range []recordedText{handlerLabel, witnessLabel, handler, witness} {
+		if tx.Box.Y1 >= lay.Form.Y {
+			t.Errorf("签字区内容 %q 应在表格下方：%+v", tx.Text, tx.Box)
+		}
+	}
+	if handler.Box.X0 < handlerLabel.Box.X1 || witness.Box.X0 < witnessLabel.Box.X1 {
+		t.Errorf("姓名应印在标签右侧：handler=%+v/%+v witness=%+v/%+v", handler.Box, handlerLabel.Box, witness.Box, witnessLabel.Box)
+	}
+	sigLines := r.signatureLines()
+	if len(sigLines) != 2 {
+		t.Fatalf("应有两条签字线，实际 %d 条：%+v", len(sigLines), sigLines)
+	}
+	assertSignature(t, sigLines[0], lay.HandlerSig, &handler, lay.SignBaseline)
+	assertSignature(t, sigLines[1], lay.WitnessSig, &witness, lay.SignBaseline)
+
+	// 附单据 N 张：右对齐于表格右缘，数字夹在标签与单位之间。
+	count := r.mustText(t, "3")
+	countLabel := r.mustText(t, "附单据")
+	unit := r.mustText(t, "张")
+	if !near(unit.Box.X1, lay.Form.Right()) {
+		t.Errorf("附件数单位应右对齐于表格右缘：%.3f vs %.3f", unit.Box.X1, lay.Form.Right())
+	}
+	if !(countLabel.Box.X1 <= count.Box.X0 && count.Box.X1 <= unit.Box.X0) {
+		t.Errorf("附件数应夹在标签与单位之间：label=%+v num=%+v unit=%+v", countLabel.Box, count.Box, unit.Box)
+	}
+}
+
+// assertSignature 断言一条签字线：位于对应栏位内、在基线下方、起点在姓名右侧
+// （name 为 nil 表示该栏不印姓名），且手写区不少于 sigHandArea。
+func assertSignature(t *testing.T, ln recordedLine, sig Rect, name *recordedText, baseline float64) {
+	t.Helper()
+	if !ln.horizontal() {
+		t.Fatalf("签字线应为水平线：%+v", ln)
+	}
+	if ln.Ink != InkPreprinted {
+		t.Errorf("签字线应为预印绿：%#v", ln.Ink)
+	}
+	if ln.X1 < sig.X-tol || ln.X2 > sig.Right()+tol || !near(ln.Y1, baseline-sigLineDrop) {
+		t.Errorf("签字线越出签字栏位：%+v / %+v baseline=%.2f", ln, sig, baseline)
+	}
+	if name != nil && ln.X1 < name.Box.X1 {
+		t.Errorf("签字线不应压住姓名：line=%+v name=%+v", ln, name.Box)
+	}
+	if sig.Right()-ln.X1 < sigHandArea-tol {
+		t.Errorf("签字线只有 %.2fmm，少于 %.1fmm", sig.Right()-ln.X1, sigHandArea)
+	}
+}
+
+// --- 模板 B scan1601-a4 ---
+
+// TestScanLayoutGeometry 锁定模板 B 的版式几何：粘贴区、事由行、金额行（标签格、
+// 11 个单位小格、合计金额格）与三个签字栏位。
+func TestScanLayoutGeometry(t *testing.T) {
+	lay := newScanLayout()
+
+	if lay.Form.W != PageW-2*scanMarginX || lay.Form.H != scanFormH {
+		t.Errorf("表格外框 = %+v", lay.Form)
+	}
+	if lay.Paste.W != lay.Form.W || lay.Paste.H < 90 || lay.Paste.Top() != lay.Form.Top() {
+		t.Errorf("粘贴区应横跨整表且占大幅版面：%+v", lay.Paste)
+	}
+	if lay.Reason.Y != lay.Form.Y+scanAmountH || lay.Reason.Top() != lay.Paste.Y || lay.Reason.W != lay.Form.W {
+		t.Errorf("事由行应位于粘贴区与金额行之间：%+v", lay.Reason)
+	}
+	if lay.ReasonLabel.W != scanLabelW || lay.ReasonText.X != lay.ReasonLabel.Right() || lay.ReasonText.Right() != lay.Form.Right() {
+		t.Errorf("事由标签格/摘要格划分不对：%+v / %+v", lay.ReasonLabel, lay.ReasonText)
+	}
+	if lay.AmountLabel.W != scanLabelW || lay.Total.W != scanTotalW || lay.Total.Right() != lay.Form.Right() {
+		t.Errorf("金额标签格/合计金额格划分不对：%+v / %+v", lay.AmountLabel, lay.Total)
+	}
+	if lay.Cells[0].X != lay.AmountLabel.Right() || !near(lay.Cells[len(lay.Cells)-1].Right(), lay.Total.X) {
+		t.Errorf("单位小格应夹在金额标签格与合计金额格之间：first=%+v last=%+v", lay.Cells[0], lay.Cells[len(lay.Cells)-1])
+	}
+	for i := 0; i+1 < len(lay.Cells); i++ {
+		if !near(lay.Cells[i].W, lay.Cells[i+1].W) || !near(lay.Cells[i].Right(), lay.Cells[i+1].X) {
+			t.Errorf("第 %d、%d 个单位小格应等宽相邻：%+v / %+v", i, i+1, lay.Cells[i], lay.Cells[i+1])
+		}
+	}
+	// 单位小格放得下单位字与一个大写字符上下叠放。
+	g := testGenerator(t)
+	charFace := g.typed(typedPt, canvas.FontRegular).FontFace
+	unitFace := g.pre(unitPt, canvas.FontRegular).FontFace
+	needH := ascent(charFace) + descent(charFace) + stackGap + ascent(unitFace) + descent(unitFace) + 2*cellPadY
+	needW := textWidth(unitFace, "仟", 0) + 2*cellPadX
+	if lay.Cells[0].H < needH || lay.Cells[0].W < needW {
+		t.Errorf("单位小格过小（%.2f×%.2fmm），放不下大写字符 + 单位字（需 %.2f×%.2fmm）", lay.Cells[0].W, lay.Cells[0].H, needW, needH)
+	}
+	if lay.SignBaseline >= lay.Form.Y {
+		t.Errorf("签字区应在表格下方：baseline=%.2f", lay.SignBaseline)
+	}
+	if lay.SignBaseline-sigLineDrop < 5 {
+		t.Errorf("签字区离纸张下缘过近：签字线 y=%.2f", lay.SignBaseline-sigLineDrop)
+	}
+	for i := range lay.Sigs {
+		if lay.Sigs[i].X < lay.Form.X-tol || lay.Sigs[i].Right() > lay.Form.Right()+tol {
+			t.Errorf("第 %d 个签字栏越出表格宽度：%+v", i, lay.Sigs[i])
+		}
+		if i > 0 && !near(lay.Sigs[i].X, lay.Sigs[i-1].Right()) {
+			t.Errorf("签字栏应等距相邻：%+v / %+v", lay.Sigs[i-1], lay.Sigs[i])
+		}
+	}
+	if lay.Sigs[0].W != lay.Sigs[1].W || lay.Sigs[1].W != lay.Sigs[2].W {
+		t.Errorf("三个签字栏应等宽：%+v", lay.Sigs)
+	}
+}
+
+// TestScanFrameLines 模板 B 画出的框线就是版式几何本身：外框、粘贴区下沿、
+// 事由行下沿、事由标签竖线、金额行三条竖线、10 条单位小格分隔线。
+func TestScanFrameLines(t *testing.T) {
+	g := testGenerator(t)
+	lay := newScanLayout()
+	r := record(t, g, fullSlip(template.Scan1601A4))
+
+	hasH := func(y, x1, x2 float64) bool {
+		for _, ln := range r.lines {
+			if ln.horizontal() && near(ln.Y1, y) && near(math.Min(ln.X1, ln.X2), x1) && near(math.Max(ln.X1, ln.X2), x2) {
+				return true
+			}
+		}
+		return false
+	}
+	hasV := func(x, y1, y2 float64) bool {
+		for _, ln := range r.lines {
+			if ln.vertical() && near(ln.X1, x) && near(math.Min(ln.Y1, ln.Y2), y1) && near(math.Max(ln.Y1, ln.Y2), y2) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, ln := range r.lines {
+		if math.IsNaN(ln.Width) {
+			t.Fatal("出现了非直线路径")
+		}
+		if near(ln.Y1, lay.SignBaseline-sigLineDrop) {
+			continue // 签字线在表格外，由签字栏断言负责
+		}
+		if !lay.Form.contains(ln.X1, ln.Y1, tol) || !lay.Form.contains(ln.X2, ln.Y2, tol) {
+			t.Errorf("框线越出表格外框：(%.2f,%.2f)-(%.2f,%.2f)", ln.X1, ln.Y1, ln.X2, ln.Y2)
+		}
+	}
+	if !hasH(lay.Form.Y, lay.Form.X, lay.Form.Right()) || !hasH(lay.Form.Top(), lay.Form.X, lay.Form.Right()) ||
+		!hasV(lay.Form.X, lay.Form.Y, lay.Form.Top()) || !hasV(lay.Form.Right(), lay.Form.Y, lay.Form.Top()) {
+		t.Error("缺少外框边")
+	}
+	if !hasH(lay.Paste.Y, lay.Form.X, lay.Form.Right()) {
+		t.Error("缺少粘贴区下沿横线")
+	}
+	if !hasH(lay.Reason.Y, lay.Form.X, lay.Form.Right()) {
+		t.Error("缺少事由行下沿横线")
+	}
+	if !hasV(lay.ReasonLabel.Right(), lay.Reason.Y, lay.Paste.Y) {
+		t.Error("缺少事由标签格竖线")
+	}
+	if !hasV(lay.AmountLabel.Right(), lay.Form.Y, lay.Reason.Y) || !hasV(lay.Total.X, lay.Form.Y, lay.Reason.Y) {
+		t.Error("缺少金额行标签格/合计金额格竖线")
+	}
+	for i := 0; i+1 < len(lay.Cells); i++ {
+		if !hasV(lay.Cells[i].Right(), lay.Form.Y, lay.Reason.Y) {
+			t.Errorf("缺少第 %d 条单位小格分隔线", i)
+		}
+	}
+}
+
+// TestScanColumnsAndPlacement 模板 B 的栏位存在且落在各自的格子里：标题与英文
+// 副标题居中、日期行与附件数在表格上方两侧、事由摘要不越格、11 个单位字各在
+// 自己的格子里且大写字符逐格印在单位上方、合计金额在右侧格内、三个签字栏在
+// 表格外下方、不含部门栏。
+func TestScanColumnsAndPlacement(t *testing.T) {
+	g := testGenerator(t)
+	lay := newScanLayout()
+	r := record(t, g, fullSlip(template.Scan1601A4))
+
+	title := r.mustText(t, "原始凭证粘贴单")
+	if !near(centerX(title.Box), PageW/2) || title.Box.Y0 <= lay.Form.Top() {
+		t.Errorf("标题应居中且在表格上方：%+v", title.Box)
+	}
+	sub := r.mustText(t, "PASTE THE ORIGINAL RECEIPT")
+	if !near(centerX(sub.Box), PageW/2) || sub.Box.Y1 >= title.Box.Y0 || sub.Box.Y0 <= lay.Form.Top() {
+		t.Errorf("英文副标题应居中、位于标题与表格之间：sub=%+v title=%+v", sub.Box, title.Box)
+	}
+
+	// 日期行：左「日期： 年 月 日」，右「单据及附件共 N 页」，都在表格上方。
+	dateLabel := r.mustText(t, "日期：")
+	if dateLabel.Box.X0 < lay.Form.X-tol || dateLabel.Box.Y0 < lay.Form.Top() {
+		t.Errorf("日期标签应在表格左上方：%+v", dateLabel.Box)
+	}
+	for _, unit := range []string{"年", "月", "日"} {
+		tx := r.mustText(t, unit)
+		if tx.Box.X0 <= dateLabel.Box.X1 || tx.Box.Y0 < lay.Form.Top() {
+			t.Errorf("日期单位 %q 应在日期标签右侧、表格上方：%+v", unit, tx.Box)
+		}
+	}
+	for _, c := range []struct{ num, unit string }{{"2026", "年"}, {"12", "月"}, {"6", "日"}} {
+		num, unit := r.mustText(t, c.num), r.mustText(t, c.unit)
+		if num.Box.X1 > unit.Box.X0 {
+			t.Errorf("日期数字 %q 应在单位字 %q 左侧：num=%+v unit=%+v", c.num, c.unit, num.Box, unit.Box)
+		}
+	}
+	unit := r.mustText(t, "页")
+	count := r.mustText(t, "3")
+	countLabel := r.mustText(t, "单据及附件共")
+	if !near(unit.Box.X1, lay.Form.Right()) || unit.Box.Y0 < lay.Form.Top() {
+		t.Errorf("附件数单位应右对齐于表格右缘上方：%+v", unit.Box)
+	}
+	if !(countLabel.Box.X1 <= count.Box.X0 && count.Box.X1 <= unit.Box.X0) {
+		t.Errorf("附件数应夹在标签与单位之间：label=%+v num=%+v unit=%+v", countLabel.Box, count.Box, unit.Box)
+	}
+
+	// 事由：栏名在标签格内，摘要每行都在摘要格内。
+	reasonLabel := r.mustText(t, "事由")
+	if !inRect(reasonLabel.Box, lay.ReasonLabel, tol) {
+		t.Errorf("事由栏名越出标签格：%+v / %+v", reasonLabel.Box, lay.ReasonLabel)
+	}
+	lines := r.typedTextsIn(lay.ReasonText)
+	if len(lines) < 1 || !strings.HasPrefix(lines[0].Text, "购买") {
+		t.Fatalf("事由格内应印摘要，实际：%q", textOf(lines))
+	}
+	for i, tx := range lines {
+		if !inRect(tx.Box, lay.ReasonText, tol) {
+			t.Errorf("摘要第 %d 行越出事由格：%+v / %+v", i, tx.Box, lay.ReasonText)
+		}
+	}
+
+	// 金额（大写）：11 个单位字各在自己的格子里；大写字符逐格印在单位字上方。
+	amountLabel := r.mustText(t, "金额（大写）")
+	if !inRect(amountLabel.Box, lay.AmountLabel, tol) {
+		t.Errorf("金额（大写）栏名越出标签格：%+v / %+v", amountLabel.Box, lay.AmountLabel)
+	}
+	for i, want := range rmb.Cells(123456) {
+		cell := lay.Cells[i]
+		unitTx := r.textIn(t, cell, rmb.CellUnits[i])
+		if !inRect(unitTx.Box, cell, tol) {
+			t.Errorf("单位字 %q 不在第 %d 格内：%+v / %+v", rmb.CellUnits[i], i, unitTx.Box, cell)
+		}
+		got := r.typedTextsIn(cell)
+		switch {
+		case want == "" && len(got) != 0:
+			t.Errorf("第 %d 格（%q）应留空，却印了 %q", i, rmb.CellUnits[i], textOf(got))
+		case want != "" && len(got) != 1:
+			t.Errorf("第 %d 格（%q）应印大写 %q，实际 %q", i, rmb.CellUnits[i], want, textOf(got))
+		case want != "":
+			if got[0].Text != want {
+				t.Errorf("第 %d 格（%q）的大写是 %q，期望 %q", i, rmb.CellUnits[i], got[0].Text, want)
+			}
+			if !inRect(got[0].Box, cell, tol) {
+				t.Errorf("第 %d 格的大写 %q 越出格子：%+v / %+v", i, want, got[0].Box, cell)
+			}
+			if got[0].Box.Y0 < unitTx.Box.Y1 {
+				t.Errorf("第 %d 格的大写 %q 应印在单位字上方：char=%+v unit=%+v", i, want, got[0].Box, unitTx.Box)
+			}
+			if !near(centerX(got[0].Box), cell.CenterX()) {
+				t.Errorf("第 %d 格的大写 %q 未在格内居中：%.3f vs %.3f", i, want, centerX(got[0].Box), cell.CenterX())
+			}
+		}
+	}
+
+	// 合计金额：栏名 + 「￥ 小写 元」都在右侧格内，￥ 在数字左、元 在数字右。
+	totalLabel := r.mustText(t, "合计金额")
+	if !inRect(totalLabel.Box, lay.Total, tol) {
+		t.Errorf("合计金额栏名越出合计金额格：%+v / %+v", totalLabel.Box, lay.Total)
+	}
+	amount := r.mustText(t, "1234.56")
+	yen := r.mustText(t, "￥")
+	yuan := r.textIn(t, lay.Total, "元")
+	for _, tx := range []recordedText{amount, yen, yuan} {
+		if !inRect(tx.Box, lay.Total, tol) {
+			t.Errorf("合计金额行的 %q 越出合计金额格：%+v / %+v", tx.Text, tx.Box, lay.Total)
+		}
+	}
+	if !(yen.Box.X1 <= amount.Box.X0 && amount.Box.X1 <= yuan.Box.X0) {
+		t.Errorf("￥ 与元应夹住小写金额：yen=%+v num=%+v yuan=%+v", yen.Box, amount.Box, yuan.Box)
+	}
+
+	// 签字区：报销人（标签 + 姓名 + 签字线）、复核、批准（标签 + 签字线）；无部门栏。
+	for _, tx := range r.texts {
+		if strings.Contains(tx.Text, "部门") {
+			t.Errorf("模板 B 不应含部门栏，却画了 %q", tx.Text)
+		}
+	}
+	handlerLabel := r.mustText(t, "报销人：")
+	handler := r.mustText(t, "王小明")
+	reviewLabel := r.mustText(t, "复核：")
+	approveLabel := r.mustText(t, "批准：")
+	for _, tx := range []recordedText{handlerLabel, handler, reviewLabel, approveLabel} {
+		if tx.Box.Y1 >= lay.Form.Y {
+			t.Errorf("签字区内容 %q 应在表格下方：%+v", tx.Text, tx.Box)
+		}
+	}
+	if handler.Box.X0 < handlerLabel.Box.X1 {
+		t.Errorf("姓名应印在标签右侧：%s / %s", handler.Box, handlerLabel.Box)
+	}
+	sigLines := r.signatureLines()
+	if len(sigLines) != 3 {
+		t.Fatalf("应有三条签字线，实际 %d 条：%+v", len(sigLines), sigLines)
+	}
+	assertSignature(t, sigLines[0], lay.Sigs[0], &handler, lay.SignBaseline)
+	for i, label := range []recordedText{reviewLabel, approveLabel} {
+		// 复核、批准不印姓名：签字线紧跟标签。
+		if sigLines[i+1].X1 < label.Box.X1 || sigLines[i+1].X1 > label.Box.X1+sigGap+tol {
+			t.Errorf("%q 的签字线应紧跟标签（无姓名）：line=%+v label=%+v", label.Text, sigLines[i+1], label.Box)
+		}
+		assertSignature(t, sigLines[i+1], lay.Sigs[i+1], nil, lay.SignBaseline)
+	}
+}
+
+// --- 缺值留空 ---
+
+// TestAmountMaxFitsCells 钉死「校验上限（999,999,999.99 元）在两个模板上都不被
+// 裁剪」这一几何约束。上限值与 slip.AmountMaxCents 保持一致（pdfgen 不依赖
+// slip，故写死数值）。
+func TestAmountMaxFitsCells(t *testing.T) {
+	g := testGenerator(t)
+	const maxAmount int64 = 99_999_999_999
+
+	// photo-a4：金额小写在金额格内居中，大写在底栏内、栏名右侧，都不带省略号。
+	photo := fullSlip(template.PhotoA4)
+	photo.AmountCents = ptr(maxAmount)
+	photoLay := newPhotoLayout()
+	r := record(t, g, photo)
+	amount := r.mustText(t, "999999999.99")
+	if !inRect(amount.Box, photoLay.Amount, tol) {
+		t.Errorf("上限金额小写越出金额格：%+v / %+v", amount.Box, photoLay.Amount)
+	}
+	if !near(centerX(amount.Box), photoLay.Amount.CenterX()) {
+		t.Errorf("上限金额小写未居中：%.3f vs %.3f", centerX(amount.Box), photoLay.Amount.CenterX())
+	}
+	upper := r.mustText(t, "玖亿玖仟玖佰玖拾玖万玖仟玖佰玖拾玖元玖角玖分")
+	upperLabel := r.mustText(t, "合计人民币（大写）")
+	if !inRect(upper.Box, photoLay.Upper, tol) || upper.Box.X0 < upperLabel.Box.X1 {
+		t.Errorf("上限金额大写越出底栏或压到栏名：upper=%+v label=%+v / %+v", upper.Box, upperLabel.Box, photoLay.Upper)
+	}
+
+	// scan1601-a4：11 个大写格全部有字且各在自己的格子里，小写完整。
+	scan := fullSlip(template.Scan1601A4)
+	scan.AmountCents = ptr(maxAmount)
+	scanLay := newScanLayout()
+	r = record(t, g, scan)
+	cells := rmb.Cells(maxAmount)
+	for i, want := range cells {
+		if want == "" {
+			t.Fatalf("Cells(%d) 第 %d 格应非空：%#v", maxAmount, i, cells)
+		}
+		cell := scanLay.Cells[i]
+		got := r.typedTextsIn(cell)
+		if len(got) != 1 || got[0].Text != want {
+			t.Errorf("第 %d 格（%q）应印大写 %q，实际 %q", i, rmb.CellUnits[i], want, textOf(got))
+			continue
+		}
+		if !inRect(got[0].Box, cell, tol) {
+			t.Errorf("第 %d 格的大写 %q 越出格子：%+v / %+v", i, want, got[0].Box, cell)
+		}
+	}
+	total := r.mustText(t, "999999999.99")
+	if !inRect(total.Box, scanLay.Total, tol) {
+		t.Errorf("上限金额小写越出合计金额格：%+v / %+v", total.Box, scanLay.Total)
+	}
+
+	// 两个模板的金额格位里都没有省略号（摘要格本来就按纸面容量截断，不在此列）。
+	for _, c := range []struct {
+		id    string
+		slip  Slip
+		cells []Rect
+	}{
+		{template.PhotoA4, photo, []Rect{photoLay.Amount, photoLay.Upper}},
+		{template.Scan1601A4, scan, append(scanLay.Cells[:], scanLay.Total)},
+	} {
+		for _, rect := range c.cells {
+			for _, tx := range record(t, g, c.slip).typedTextsIn(rect) {
+				if strings.Contains(tx.Text, "…") {
+					t.Errorf("%s：上限金额被裁剪：%q", c.id, tx.Text)
+				}
+			}
+		}
+	}
+}
+
+func ptr(v int64) *int64 { return &v }
+
+// TestMissingValuesLeaveBlanks 无金额/无日期/无附件/无姓名时对应位置留空且不报错：
+// 预印的栏名、单位字、签字线照常印出，预印层与完整单据完全一致；只有摘要与
+// 经办人的旧数据不印出日期/金额/大写/附件数/证明人，全空的单据一处动态内容
+// 都没有。
+func TestMissingValuesLeaveBlanks(t *testing.T) {
+	g := testGenerator(t)
+	for _, id := range templateIDs {
+		full := record(t, g, fullSlip(id))
+		summary := fullSlip(id).Summary
+		for _, r := range []*recorder{record(t, g, emptySlip(id)), record(t, g, Slip{TemplateID: id})} {
+			if len(r.lines) != len(full.lines) || len(r.preTexts()) != len(full.preTexts()) {
+				t.Errorf("%s：缺值单据的预印层与完整单据不一致：线条 %d/%d、文字 %d/%d",
+					id, len(r.lines), len(full.lines), len(r.preTexts()), len(full.preTexts()))
+			}
+		}
+		for _, tx := range record(t, g, emptySlip(id)).typedTexts() {
+			// 摘要折行后末行可能带省略号：去掉省略号后必须是原摘要的片段。
+			line := strings.TrimSuffix(tx.Text, "…")
+			if tx.Text != "王小明" && (line == "" || !strings.Contains(summary, line)) {
+				t.Errorf("%s：旧数据单据不应印出动态内容 %q", id, tx.Text)
+			}
+		}
+		if got := record(t, g, Slip{TemplateID: id}).typedTexts(); len(got) != 0 {
+			t.Errorf("%s：全空单据不应印出任何动态内容：%q", id, textOf(got))
+		}
+	}
+	if got := len(record(t, g, emptySlip(template.PhotoA4)).signatureLines()); got != 2 {
+		t.Errorf("photo-a4 缺值时签字线 %d 条，期望 2 条", got)
+	}
+	if got := len(record(t, g, emptySlip(template.Scan1601A4)).signatureLines()); got != 3 {
+		t.Errorf("scan1601-a4 缺值时签字线 %d 条，期望 3 条", got)
+	}
+}
+
+// --- 标签覆盖 ---
+
+// TestLabelOverrides 标签取自 Slip.Labels：覆盖优先，否则模板默认；覆盖后签字栏
+// 仍含姓名与签字线，栏名不越格；非法覆盖回退默认标签。
+// TestLabelOverrides 标签取自 Slip.Labels：覆盖优先，否则模板默认；覆盖后签字栏
+// 仍含姓名与签字线，栏名不越格；非法覆盖回退默认标签。两模板都覆盖到，日期
+// 标签与其它栏名走同一条解析路径。
+func TestLabelOverrides(t *testing.T) {
+	g := testGenerator(t)
+	lay := newPhotoLayout()
+	slip := fullSlip(template.PhotoA4)
+	slip.Labels = map[string]string{
+		template.FieldHandler:     "负责人",
+		template.FieldWitness:     "审核人",
+		template.FieldAttachments: "附原始单据",
+		template.FieldSummary:     "事项",
+		template.FieldDate:        "填单日期",
+	}
+	r := record(t, g, slip)
+	for _, want := range []string{"负责人：", "审核人：", "附原始单据", "事项", "填单日期："} {
+		if tx := r.mustText(t, want); tx.Ink != InkPreprinted {
+			t.Errorf("覆盖标签 %q 应为预印绿：%#v", want, tx.Ink)
+		}
+	}
+	for _, gone := range []string{"经办人：", "证明人：", "附单据", "费用名称", "日期："} {
+		if r.findText(gone) != nil {
+			t.Errorf("默认标签 %q 不应再出现", gone)
+		}
+	}
+	if sig := r.signatureLines(); len(sig) != 2 {
+		t.Fatalf("覆盖标签后应仍有两条签字线，实际 %d 条", len(sig))
+	}
+	if head := r.mustText(t, "事项"); !inRect(head.Box, lay.FeeHead, tol) {
+		t.Errorf("覆盖后的栏名越出栏名格：%+v / %+v", head.Box, lay.FeeHead)
+	}
+	r.mustText(t, "王小明")
+	r.mustText(t, "李四")
+
+	// 日期标签：印在日期行、在表格上方、右端在日期空位左侧，不与单位字重叠；
+	// 覆盖后日期数字与单位字位置不变（空位不被标签挤动）。
+	assertDateLabel(t, r, lay.Form, lay.DateBaseline, "填单日期：")
+
+	// 非法覆盖（超长 / 空 / 含换行）回退默认标签，版式不被撑破。
+	slip.Labels = map[string]string{
+		template.FieldSummary: "这是一个特别特别长的费用名称标签",
+		template.FieldHandler: "   ",
+		template.FieldWitness: "证明\n人",
+		template.FieldDate:    "这是一个特别特别长的日期标签",
+	}
+	r = record(t, g, slip)
+	head := r.mustText(t, "费用名称")
+	if !inRect(head.Box, lay.FeeHead, tol) {
+		t.Errorf("超长标签撑破了栏名格：%+v / %+v", head.Box, lay.FeeHead)
+	}
+	r.mustText(t, "经办人：")
+	r.mustText(t, "证明人：")
+	r.mustText(t, "日期：")
+}
+
+// TestScanLabelOverrides 模板 B 的标签覆盖：栏名、签字标签、附件标签与日期标签
+// 都取自 Slip.Labels；日期标签印在日期行左端、在表格上方、右端在日期空位左侧。
+func TestScanLabelOverrides(t *testing.T) {
+	g := testGenerator(t)
+	lay := newScanLayout()
+	slip := fullSlip(template.Scan1601A4)
+	slip.Labels = map[string]string{
+		template.FieldHandler:     "负责人",
+		template.FieldAttachments: "附原始单据",
+		template.FieldSummary:     "事项",
+		template.FieldAmount:      "总金额",
+		template.FieldDate:        "填单日期",
+	}
+	r := record(t, g, slip)
+	for _, want := range []string{"负责人：", "附原始单据", "事项", "总金额", "填单日期："} {
+		if tx := r.mustText(t, want); tx.Ink != InkPreprinted {
+			t.Errorf("覆盖标签 %q 应为预印绿：%#v", want, tx.Ink)
+		}
+	}
+	for _, gone := range []string{"报销人：", "单据及附件共", "事由", "合计金额", "日期："} {
+		if r.findText(gone) != nil {
+			t.Errorf("默认标签 %q 不应再出现", gone)
+		}
+	}
+	if head := r.mustText(t, "事项"); !inRect(head.Box, lay.ReasonLabel, tol) {
+		t.Errorf("覆盖后的栏名越出标签格：%+v / %+v", head.Box, lay.ReasonLabel)
+	}
+	if sig := r.signatureLines(); len(sig) != 3 {
+		t.Fatalf("覆盖标签后应仍有三条签字线，实际 %d 条", len(sig))
+	}
+	r.mustText(t, "王小明")
+
+	assertDateLabel(t, r, lay.Form, lay.DateBaseline, "填单日期：")
+}
+
+// assertDateLabel 断言日期行的预印标签 text：墨色预印绿、基线与日期行一致、
+// 整段在表格上方且在表格左右缘之内、右端不越过「年」字左缘（不与日期空位重叠）。
+// 记录器把包围盒记成 (基线 - descent, 基线 + ascent)，所以用单位字「年」的
+// 上下缘反推日期行基线：它与标签同字号、同基线，标签基线应与之相等。
+func assertDateLabel(t *testing.T, r *recorder, form Rect, baseline float64, text string) {
+	t.Helper()
+	label := r.mustText(t, text)
+	if label.Ink != InkPreprinted {
+		t.Errorf("日期标签 %q 应为预印绿：%#v", text, label.Ink)
+	}
+	if !near(label.Box.Y0, r.mustText(t, "年").Box.Y0) || !near(label.Box.Y1, r.mustText(t, "年").Box.Y1) {
+		t.Errorf("日期标签 %q 应与日期单位字同一基线：label=%+v 年=%+v baseline=%.3f",
+			text, label.Box, r.mustText(t, "年").Box, baseline)
+	}
+	if label.Box.Y0 < form.Top() {
+		t.Errorf("日期标签 %q 应在表格上方：%+v / %+v", text, label.Box, form)
+	}
+	if label.Box.X0 < form.X-tol || label.Box.X1 > form.Right()+tol {
+		t.Errorf("日期标签 %q 越出表格左右缘：%+v / %+v", text, label.Box, form)
+	}
+	year := r.mustText(t, "年")
+	if label.Box.X1 > year.Box.X0+tol {
+		t.Errorf("日期标签 %q 不应压住日期空位：label=%+v 年=%+v", text, label.Box, year.Box)
+	}
+}
+
+// --- 摘要折行 ---
+
+// TestSummaryWrapsInsideCells 超长摘要在两模板里都折行、截断为省略号，且每一行
+// （含省略号）都不越出所在格。
+func TestSummaryWrapsInsideCells(t *testing.T) {
+	g := testGenerator(t)
+	slip := fullSlip(template.PhotoA4)
+	slip.Summary = strings.Repeat("购买财务室办公用品一批（打印纸、文件夹、硒鼓）", 12)
+
+	layA := newPhotoLayout()
+	linesA := record(t, g, slip).typedTextsIn(layA.Fee)
+	if len(linesA) < 3 || !strings.HasSuffix(linesA[len(linesA)-1].Text, "…") {
+		t.Fatalf("photo-a4：超长摘要应折行并以省略号截断：%q", textOf(linesA))
+	}
+	for i, tx := range linesA {
+		if !inRect(tx.Box, layA.Fee, tol) {
+			t.Errorf("photo-a4：摘要第 %d 行越出费用名称格：%+v / %+v", i, tx.Box, layA.Fee)
+		}
+	}
+
+	slip.TemplateID = template.Scan1601A4
+	layB := newScanLayout()
+	linesB := record(t, g, slip).typedTextsIn(layB.ReasonText)
+	if len(linesB) < 2 || !strings.HasSuffix(linesB[len(linesB)-1].Text, "…") {
+		t.Fatalf("scan1601-a4：超长摘要应折行并以省略号截断：%q", textOf(linesB))
+	}
+	for i, tx := range linesB {
+		if !inRect(tx.Box, layB.ReasonText, tol) {
+			t.Errorf("scan1601-a4：摘要第 %d 行越出事由格：%+v / %+v", i, tx.Box, layB.ReasonText)
+		}
+	}
+}
+
+// --- 端到端：真实 PDF 字节 ---
+
+var (
+	reMediaBox = regexp.MustCompile(`/MediaBox\[0 0 ([\d.]+) ([\d.]+)\]`)
+	rePage     = regexp.MustCompile(`/Type\s*/Page\b`)
+)
+
+// pdfColors 是内容流里出现过的颜色设置：填充色（rg / g）与描边色（RG / G）。
+type pdfColors struct {
+	fills   map[[3]float64]int
+	strokes map[[3]float64]int
+}
+
+// colorsIn 扫描 PDF 内容流里的颜色设置运算符及其操作数。字符串字面量里的字形
+// 字节先被去掉，避免把二进制数据误读成运算符。
+func colorsIn(content string) pdfColors {
+	out := pdfColors{fills: map[[3]float64]int{}, strokes: map[[3]float64]int{}}
+	fields := strings.Fields(stripPDFStrings(content))
+	for i, op := range fields {
+		n := 0
+		switch op {
+		case "rg", "RG":
+			n = 3
+		case "g", "G":
+			n = 1
+		default:
+			continue
+		}
+		if i < n {
+			continue
+		}
+		var rgb [3]float64
+		for k := 0; k < n; k++ {
+			v, err := strconv.ParseFloat(fields[i-1-k], 64)
+			if err != nil {
+				n = 0
+				break
+			}
+			rgb[n-1-k] = v
+		}
+		if n == 0 {
+			continue
+		}
+		if n == 1 {
+			rgb = [3]float64{rgb[0], rgb[0], rgb[0]}
+		}
+		if op == "rg" || op == "g" {
+			out.fills[rgb]++
+		} else {
+			out.strokes[rgb]++
+		}
+	}
+	return out
+}
+
+// stripPDFStrings 去掉内容流里的字符串字面量 (...) 及其转义，只留运算符与操作数。
+func stripPDFStrings(s string) string {
+	var b strings.Builder
+	depth := 0
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '\\' && depth > 0:
+			i++ // 跳过被转义的字节
+		case c == '(':
+			depth++
+		case c == ')' && depth > 0:
+			depth--
+		case depth == 0:
+			b.WriteByte(c)
+		}
+	}
+	return b.String()
+}
+
+// assertColors 断言颜色集合恰好是 want（数值比较，容忍 PDF 写出时的小数舍入）。
+func assertColors(t *testing.T, id, kind string, got map[[3]float64]int, want ...[3]float64) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Errorf("%s：PDF %s色应只有 %d 种，实际 %v", id, kind, len(want), got)
+		return
+	}
+	for _, w := range want {
+		found := false
+		for c := range got {
+			if near(c[0], w[0]) && near(c[1], w[1]) && near(c[2], w[2]) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("%s：PDF %s色缺少 %v，实际 %v", id, kind, w, got)
+		}
+	}
+}
+
+// pageContentStream 解压 PDF 里的第一个内容流（页面绘制指令）。
+func pageContentStream(t *testing.T, raw []byte) []byte {
+	t.Helper()
+	const marker = "stream\n"
+	start := bytes.Index(raw, []byte(marker))
+	if start < 0 {
+		t.Fatal("PDF 里没有内容流")
+	}
+	start += len(marker)
+	end := bytes.Index(raw[start:], []byte("endstream"))
+	if end < 0 {
+		t.Fatal("内容流没有结束标记")
+	}
+	zr, err := zlib.NewReader(bytes.NewReader(raw[start : start+end]))
+	if err != nil {
+		t.Fatalf("解压内容流: %v", err)
+	}
+	defer zr.Close()
+	content, err := io.ReadAll(zr)
+	if err != nil {
+		t.Fatalf("读取内容流: %v", err)
+	}
+	return content
+}
+
+// TestBothTemplatesRenderPDF 两模板端到端渲染出单页 A4 横版 PDF，且真实 PDF 的
+// 内容流里颜色只有两种：预印绿（填充与描边）与动态黑（填充）。
+func TestBothTemplatesRenderPDF(t *testing.T) {
+	g := testGenerator(t)
+	const (
+		greenFill = ".24705882 .49803922 .43137255 rg"
+		greenLine = ".24705882 .49803922 .43137255 RG"
+	)
+	for _, id := range templateIDs {
+		raw, err := g.RenderPDF(fullSlip(id))
+		if err != nil {
+			t.Fatalf("%s：RenderPDF: %v", id, err)
+		}
+		if len(raw) < 1000 || !bytes.HasPrefix(raw, []byte("%PDF-")) {
+			t.Fatalf("%s：输出不是像样的 PDF（%d 字节）", id, len(raw))
+		}
+		m := reMediaBox.FindSubmatch(raw)
+		if m == nil {
+			t.Fatalf("%s：PDF 里没有 MediaBox", id)
+		}
+		w, h := parseFloat(t, string(m[1])), parseFloat(t, string(m[2]))
+		if math.Abs(w-PageW/mmPerPt) > 0.01 || math.Abs(h-PageH/mmPerPt) > 0.01 {
+			t.Errorf("%s：PDF 页面 %.2f×%.2fpt，期望 A4 横版 %.2f×%.2fpt", id, w, h, PageW/mmPerPt, PageH/mmPerPt)
+		}
+		if pages := len(rePage.FindAll(raw, -1)); pages != 1 {
+			t.Errorf("%s：PDF 应恰好一页，实际 %d", id, pages)
+		}
+
+		green := [3]float64{float64(InkPreprinted.R) / 255, float64(InkPreprinted.G) / 255, float64(InkPreprinted.B) / 255}
+		black := [3]float64{0, 0, 0}
+		colors := colorsIn(string(pageContentStream(t, raw)))
+		assertColors(t, id, "填充", colors.fills, green, black)
+		assertColors(t, id, "描边", colors.strokes, green)
+	}
+}
+
+func parseFloat(t *testing.T, s string) float64 {
+	t.Helper()
+	v, err := strconv.ParseFloat(s, 64)
+	if err != nil {
+		t.Fatalf("解析 %q: %v", s, err)
+	}
+	return v
+}
+
+// --- 端到端：真实 PDF 的文本层 ---
+
+// pdfTextLayer 返回 PDF 第一页文本层里的全部文字（按行拼接）。
+func pdfTextLayer(t *testing.T, raw []byte) string {
+	t.Helper()
+	r, err := pdf.NewReader(bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		t.Fatalf("读取 PDF: %v", err)
+	}
+	page := r.Page(1)
+	if page.V.IsNull() {
+		t.Fatal("PDF 没有第一页")
+	}
+	rows, err := page.GetTextByRow()
+	if err != nil {
+		t.Fatalf("提取文本层: %v", err)
+	}
+	var b strings.Builder
+	for _, row := range rows {
+		for _, tx := range row.Content {
+			b.WriteString(tx.S)
+		}
+	}
+	return b.String()
+}
+
+// TestDateLabelOverrideReachesPDFTextLayer 端到端：覆盖日期标签后，真实 PDF 的
+// 文本层出现新标签（两模板都是）；不覆盖时仍是默认「日期：」。这是「用户改完
+// 看到已覆盖、打印出来也变了」这条链路的最后一环——文本层能取出新标签，说明
+// 它确实被写进了 PDF 的字形与 ToUnicode 映射，而不只是画在记录器里。
+func TestDateLabelOverrideReachesPDFTextLayer(t *testing.T) {
+	g := testGenerator(t)
+	for _, id := range templateIDs {
+		slip := fullSlip(id)
+		slip.Labels = map[string]string{template.FieldDate: "填单日期"}
+		raw, err := g.RenderPDF(slip)
+		if err != nil {
+			t.Fatalf("%s：RenderPDF: %v", id, err)
+		}
+		text := pdfTextLayer(t, raw)
+		if !strings.Contains(text, "填单日期：") {
+			t.Errorf("%s：覆盖日期标签后 PDF 文本层没有「填单日期：」：%q", id, text)
+		}
+		// 默认标签不再作为独立文字出现（「填单日期：」里不含「日期：」子串以外的歧义，
+		// 这里按去掉覆盖标签后的剩余文本判断）。
+		if strings.Contains(strings.ReplaceAll(text, "填单日期：", ""), "日期：") {
+			t.Errorf("%s：覆盖后默认「日期：」不应再出现：%q", id, text)
+		}
+
+		// 回归：不覆盖时纸面仍是默认「日期：」，且日期数字照常印出。
+		plain, err := g.RenderPDF(fullSlip(id))
+		if err != nil {
+			t.Fatalf("%s：RenderPDF（默认标签）: %v", id, err)
+		}
+		plainText := pdfTextLayer(t, plain)
+		if !strings.Contains(plainText, "日期：") {
+			t.Errorf("%s：未覆盖时 PDF 文本层应含默认「日期：」：%q", id, plainText)
+		}
+		for _, want := range []string{"2026", "12", "6"} {
+			if !strings.Contains(plainText, want) {
+				t.Errorf("%s：未覆盖时 PDF 文本层应含日期数字 %q：%q", id, want, plainText)
+			}
+		}
+	}
+}
+
+// TestDefaultDateRowUnchanged 无日期、无标签覆盖（默认「日期」）时的回归：两模板
+// 的日期空位（「年 月 日」单位字及其位置）与改动前完全一致，photo-a4 仍右对齐于
+// 表格右缘、scan1601-a4 仍是左端标签 + 空位；默认单据不含任何动态日期数字。
+// photo-a4 新增的「日期：」标签位是本次有意引入的差异（默认标签即「日期：」），
+// 它印在空位左侧，不挤动空位。
+func TestDefaultDateRowUnchanged(t *testing.T) {
+	g := testGenerator(t)
+
+	photo := record(t, g, emptySlip(template.PhotoA4))
+	layA := newPhotoLayout()
+	day := photo.mustText(t, "日")
+	if !near(day.Box.X1, layA.Form.Right()) {
+		t.Errorf("photo-a4：默认日期行应右对齐于表格右缘：日=%+v form.Right=%.3f", day.Box, layA.Form.Right())
+	}
+	for _, unit := range []string{"年", "月", "日"} {
+		tx := photo.mustText(t, unit)
+		if tx.Box.Y0 < layA.Form.Top() || tx.Box.X0 < layA.Fee.X {
+			t.Errorf("photo-a4：日期单位 %q 应在表格右上角外侧：%+v", unit, tx.Box)
+		}
+	}
+	// 默认标签印在空位左侧、预印绿，不压住「年」。
+	assertDateLabel(t, photo, layA.Form, layA.DateBaseline, "日期：")
+
+	scan := record(t, g, emptySlip(template.Scan1601A4))
+	layB := newScanLayout()
+	label := scan.mustText(t, "日期：")
+	if !near(label.Box.X0, layB.Form.X) {
+		t.Errorf("scan1601-a4：默认日期标签应左对齐于表格左缘：label=%+v form.X=%.3f", label.Box, layB.Form.X)
+	}
+	assertDateLabel(t, scan, layB.Form, layB.DateBaseline, "日期：")
+	for _, id := range templateIDs {
+		for _, tx := range record(t, g, emptySlip(id)).typedTexts() {
+			if tx.Text == "2026" || tx.Text == "12" || tx.Text == "6" {
+				t.Errorf("%s：无日期单据不应印出日期数字 %q", id, tx.Text)
+			}
+		}
+	}
+}
+
+// TestDateLabelMissingGlyphsAreReported 缺字日志对 date 标签有效：标签覆盖值参与
+// MissingGlyphs 探测，字体不覆盖的生僻字会被报出（渲染只记日志、不中断）。
+func TestDateLabelMissingGlyphsAreReported(t *testing.T) {
+	g := testGenerator(t)
+	slip := fullSlip(template.PhotoA4)
+
+	slip.Labels = map[string]string{template.FieldDate: "填单日期"}
+	if missing := g.MissingGlyphs(slip); len(missing) != 0 {
+		t.Errorf("常用标签「填单日期」不应缺字：%q", string(missing))
+	}
+
+	// CJK 扩展 B 的生僻字：系统字体普遍不覆盖，用来确认标签值确实进了探测串。
+	const rare = '\U00020000'
+	slip.Labels = map[string]string{template.FieldDate: "日期" + string(rare)}
+	missing := g.MissingGlyphs(slip)
+	for _, r := range missing {
+		if r == rare {
+			return
+		}
+	}
+	t.Errorf("date 标签里的生僻字 %q 应被缺字探测报出，实际缺字 = %q", string(rare), string(missing))
+}
+
+// --- 窄栏位标签自动缩小字号 ---
+
+// maxLabel 是标签覆盖的长度上限（template.MaxLabelRunes = 8 个字）。
+const maxLabel = "甲乙丙丁戊己庚辛"
+
+// narrowCells 返回模板 id 的窄栏位标签格：两模板三个窄栏（photo-a4 费用名称
+// 栏与金额栏、scan1601-a4 事由栏）。合计（62mm）、领导审批、合计金额、金额
+// （大写）是宽栏位，不在其中。
+func narrowCells(id string) map[string]Rect {
+	switch id {
+	case template.PhotoA4:
+		lay := newPhotoLayout()
+		return map[string]Rect{
+			template.FieldSummary: lay.FeeHead,
+			template.FieldAmount:  lay.AmountHead,
+		}
+	case template.Scan1601A4:
+		lay := newScanLayout()
+		return map[string]Rect{template.FieldSummary: lay.ReasonLabel}
+	}
+	return nil
+}
+
+// TestNarrowCellLabelsShrinkToFit 两模板三个窄栏位印 8 字标签：内容完整（不含
+// 省略号）、包围盒不越出所在格、字号缩到 labelMinPt 以上；默认标签仍是 11pt。
+func TestNarrowCellLabelsShrinkToFit(t *testing.T) {
+	g := testGenerator(t)
+	for _, id := range templateIDs {
+		cells := narrowCells(id)
+		if len(cells) == 0 {
+			t.Fatalf("模板 %q 没有窄栏位", id)
+		}
+		labels := map[string]string{}
+		for field := range cells {
+			labels[field] = maxLabel
+		}
+		slip := fullSlip(id)
+		slip.Labels = labels
+		r := record(t, g, slip)
+		for field, cell := range cells {
+			tx := r.textIn(t, cell, maxLabel)
+			if strings.Contains(tx.Text, "…") {
+				t.Errorf("%s/%s：8 字标签被截断：%q", id, field, tx.Text)
+			}
+			if !inRect(tx.Box, cell, tol) {
+				t.Errorf("%s/%s：8 字标签越出所在格：%+v / %+v", id, field, tx.Box, cell)
+			}
+			if tx.Pt >= labelPt {
+				t.Errorf("%s/%s：8 字标签应缩小字号，实际 %.2fpt", id, field, tx.Pt)
+			}
+			if tx.Pt < labelMinPt-tol {
+				t.Errorf("%s/%s：字号 %.2fpt 低于下限 %.2fpt", id, field, tx.Pt, labelMinPt)
+			}
+		}
+	}
+}
+
+// TestNarrowCellLabelsDoNotAffectDefaults 默认标签与宽栏位的字号、位置不变：
+// 窄栏位的默认栏名仍是 labelPt；宽栏位（合计、领导审批、合计金额、金额（大写））
+// 的字号仍是 labelPt。
+func TestNarrowCellLabelsDoNotAffectDefaults(t *testing.T) {
+	g := testGenerator(t)
+	photo := newPhotoLayout()
+	scan := newScanLayout()
+	wide := []struct {
+		id   string
+		cell Rect
+		text string
+	}{
+		{template.PhotoA4, photo.Total, "合计"},
+		{template.PhotoA4, photo.Approval, "领导审批"},
+		{template.Scan1601A4, scan.Total, "合计金额"},
+		{template.Scan1601A4, scan.AmountLabel, "金额（大写）"},
+	}
+	for _, id := range templateIDs {
+		r := record(t, g, fullSlip(id))
+		for field, cell := range narrowCells(id) {
+			tx := r.textIn(t, cell, resolvedLabels(id, nil)[field])
+			if tx.Pt != labelPt {
+				t.Errorf("%s/%s：默认栏名字号 = %.2fpt，期望 %.2fpt", id, field, tx.Pt, labelPt)
+			}
+		}
+		for _, w := range wide {
+			if w.id != id {
+				continue
+			}
+			tx := r.textIn(t, w.cell, w.text)
+			if tx.Pt != labelPt {
+				t.Errorf("%s 宽栏位 %q 字号 = %.2fpt，期望 %.2fpt", id, w.text, tx.Pt, labelPt)
+			}
+		}
+	}
+}
+
+// TestOverlongCellLabelStillTruncates 超出 8 字上限的标签：缩到 labelMinPt 仍
+// 放不下时截断为省略号，包围盒不越出所在格——缩小字号不牺牲「不越格」。
+// 非法覆盖进不了绘制器（template.Label 回退默认标签），所以直接调 drawCellLabel。
+func TestOverlongCellLabelStillTruncates(t *testing.T) {
+	g := testGenerator(t)
+	const overlong = "这是一个特别特别长的费用名称标签"
+	for _, id := range templateIDs {
+		for field, cell := range narrowCells(id) {
+			c := canvas.New(PageW, PageH)
+			ctx := canvas.NewContext(c)
+			baseline := centerBaseline(g.pre(labelPt, canvas.FontRegular).FontFace, cell)
+			g.drawCellLabel(ctx, overlong, cell, baseline, 0.6)
+			r := &recorder{}
+			c.RenderTo(r)
+			if len(r.texts) != 1 {
+				t.Fatalf("%s/%s：应画出恰好一条标签，实际 %d 条：%q", id, field, len(r.texts), r.allTexts())
+			}
+			tx := r.texts[0]
+			if !strings.HasSuffix(tx.Text, "…") {
+				t.Errorf("%s/%s：超长标签应截断为省略号，实际 %q", id, field, tx.Text)
+			}
+			if !inRect(tx.Box, cell, tol) {
+				t.Errorf("%s/%s：截断后的标签越出所在格：%+v / %+v", id, field, tx.Box, cell)
+			}
+			if tx.Pt != labelMinPt {
+				t.Errorf("%s/%s：截断时应已缩到下限 %.2fpt，实际 %.2fpt", id, field, labelMinPt, tx.Pt)
+			}
+		}
+	}
+}

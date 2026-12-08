@@ -1,15 +1,42 @@
+/* 设计 token（账簿纸感）：桌面端与手机端共用。
+ * 手机端只消费 --accent / --ink / --ink-muted 三个变量；其余是桌面端用的语义色。
+ * 预印绿 --preprint 与 PDF 里的 InkPreprinted 是同一个值（#3F7F6E）。 */
+
 :root {
   color-scheme: light;
-  --ink: #1f2937;
-  --ink-muted: #6b7280;
-  --accent: #0f7a58;
-  --bg: #f5f7f6;
-  --bg-soft: #eef2f0;
-  --line: #e2e8e4;
-  --line-strong: #cbd6d0;
-  --danger: #b91c1c;
-  --danger-soft: #fdf2f2;
-  --warning: #b45309;
+
+  /* 纸与墨 */
+  --paper-bg: #f6f2e9; /* 米白纸底 */
+  --paper: #fffdf8; /* 纸面（卡片、输入框） */
+  --ink: #1c2420; /* 墨色 */
+  --ink-muted: #5e6b64; /* 次级墨 */
+  --line: #ddd6c8; /* 线色 */
+  --line-strong: #c4bba8;
+
+  /* 主色 */
+  --accent: #1f5c4a; /* 墨绿主色 */
+  --accent-strong: #174a3b;
+  --accent-soft: #e7efe9;
+  --preprint: #3f7f6e; /* 预印绿 */
+
+  /* 状态 */
+  --danger: #b3261e; /* 朱红：作废 / 危险 */
+  --danger-soft: #fbeeed;
+  --warning: #8a5a12;
+  --warning-soft: #fbf4e4;
+
+  /* 字体 */
+  --font-serif: "Songti SC", "STSong", "SimSun", "Noto Serif CJK SC", serif;
+  --font-sans: "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+  --font-mono: "SF Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
+
+  /* 形状 */
+  --radius-card: 10px;
+  --radius-btn: 8px;
+  --radius-stamp: 4px;
+
+  /* 动效：仅 hover / focus / 状态切换 */
+  --ease: 150ms ease;
 }
 
 * {
@@ -23,26 +50,9 @@ body {
 }
 
 body {
-  font-family: "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
-  background: var(--bg);
+  font-family: var(--font-sans);
+  background: var(--paper-bg);
   color: var(--ink);
   min-height: 100vh;
-}
-
-.placeholder {
-  max-width: 640px;
-  margin: 0 auto;
-  padding: 48px 24px;
-  text-align: center;
-}
-
-.placeholder h1 {
-  color: var(--accent);
-  font-size: 2rem;
-  letter-spacing: 0.2em;
-}
-
-.placeholder p {
-  color: var(--ink-muted);
-  line-height: 1.8;
+  -webkit-font-smoothing: antialiased;
 }

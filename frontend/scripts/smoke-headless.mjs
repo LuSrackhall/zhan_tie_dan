@@ -1,19 +1,31 @@
 #!/usr/bin/env node
 /**
- * 发布前 headless 冒烟（评审 O-2）：在无头 Chromium 里对真实服务与打包产物做
+ * 发布前 headless 冒烟：在无头 Chromium 里对真实服务与打包产物做
  * 一轮回归，覆盖：
  *
  *  1. 产物静态检查：internal/webassets/dist 下全部 JS 的 `static{` 计数为 0
  *     （旧 WebKit 不认 ES2022 class static block，构建目标必须完成降级）；
- *  2. 桌面 /app 预览：建单 → 打开预览，canvas 实际渲染出内容（非纯白）；
- *  3. resize 复渲染（F-2 回归）：resize → 连续两次 resize → 返回列表再进入，
+ *  2. 桌面 /app 预览：打开一张粘贴单的全屏预览，canvas 实际渲染出内容（非纯白）；
+ *  3. resize 复渲染：resize → 连续两次 resize → 返回列表再进入，
  *     canvas 均正常且不出现错误态；
- *  4. 旧 API 删除模拟（F-1 回归）：page realm 与 worker realm 前置删除
+ *  4. 旧 API 删除模拟：page realm 与 worker realm 前置删除
  *     Safari 15 缺失 API 全集合（Promise.try / Promise.withResolvers /
  *     structuredClone / Object.hasOwn / Array.at / Array.findLast /
  *     DecompressionStream / OffscreenCanvas），/app 与 /m 预览仍须渲染。
  *     worker realm 的删除由脚本内置反向代理在 worker 产物响应前注入，
  *     页面用 Playwright init script 删除。
+ *  5. 摘要空白口径：「甲 乙 丙 丁 戊」在桌面与手机端都显示
+ *     「有效 5 字」并禁用提交，6 个有效字放行；服务端对同一摘要返回
+ *     400 summary_too_short。
+ *  6. 摘要长度上限同源：上限由服务端接口下发，桌面端 121 个字被拦截，手机端
+ *     按码点计数（121 个字计数显示 121/120、提交禁用），恰好 120 个字两端提示
+ *     已达上限并可提交；服务端对 121 个字返回 400 field_too_long。
+ *  7. 姓名长度口径：经办人「19 字 + 1 个内部空格 + 1 字」在手机端被本地拦截并
+ *     提示「最多 20 个字」、不发 POST，「20 字无空格」可建单；桌面端同一输入
+ *     同样拦截；服务端对 21 个码点返回 400 field_too_long。
+ *
+ * 播种的粘贴单与手机表单都按「当前模板」（默认 photo-a4）填齐必填项：金额、
+ * 附件数与模板专有字段「证明人」缺一不可，摘要至少 6 个有效字。
  *
  * 另有对照模式 SMOKE_EXPECT_OLD_API_FAILURE=1：只跑旧 API 删除模拟并期望
  * 预览失败——用于验证模拟本身有效（例如对 7d723ce 这类现代 pdf.js 构建
@@ -49,12 +61,17 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  assertNameLengthRule,
   assertNoErrorPanel,
+  assertSummaryMaxLengthRule,
+  assertSummaryWhitespaceRule,
   buildServerBinary,
   canvasCount,
   checkStaticBlocks,
   delay,
+  fillMobileForm,
   oldApisInitScript,
+  openSlipPreview,
   printResults,
   resolveChromium,
   resolvePlaywrightCore,
@@ -79,7 +96,7 @@ function record(name, ok, detail = "") {
   console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? ` — ${detail}` : ""}`);
 }
 
-/** 桌面 /app：建单行 → 预览渲染 → resize x2 → 返回列表再进入。 */
+/** 桌面 /app：打开全屏预览 → resize x2 → 返回列表再进入。 */
 async function checkDesktopFlow(browser, baseUrl, slipId, { simulateOldApis, label }) {
   const context = await browser.newContext({ viewport: { width: 1000, height: 700 } });
   if (simulateOldApis) {
@@ -90,9 +107,7 @@ async function checkDesktopFlow(browser, baseUrl, slipId, { simulateOldApis, lab
   page.on("pageerror", (err) => pageErrors.push(String(err)));
   try {
     await page.goto(`${baseUrl}/app/`, { waitUntil: "domcontentloaded" });
-    const row = page.locator(".slip-row", { hasText: slipId }).first();
-    await row.waitFor({ state: "visible", timeout: 20000 });
-    await row.click();
+    await openSlipPreview(page, slipId);
 
     const ratio = await waitCanvasRendered(page, "canvas.pdf-page");
     await assertNoErrorPanel(page);
@@ -105,7 +120,7 @@ async function checkDesktopFlow(browser, baseUrl, slipId, { simulateOldApis, lab
 
     record(`${label} 预览渲染`, true, `非白像素占比 ${ratio.toFixed(4)}`);
 
-    // F-2 回归：resize 后重新渲染（先给现有 canvas 打标记，等待新 canvas）。
+    // resize 复渲染：resize 后重新渲染（先给现有 canvas 打标记，等待新 canvas）。
     for (const [index, size] of [
       { width: 1180, height: 760 },
       { width: 1020, height: 640 },
@@ -131,8 +146,7 @@ async function checkDesktopFlow(browser, baseUrl, slipId, { simulateOldApis, lab
 
     // 返回列表再进入：全新挂载也必须正常渲染。
     await page.getByRole("button", { name: "返回列表" }).click();
-    await page.locator(".slip-row", { hasText: slipId }).first().waitFor({ state: "visible", timeout: 10000 });
-    await page.locator(".slip-row", { hasText: slipId }).first().click();
+    await openSlipPreview(page, slipId);
     const reenterRatio = await waitCanvasRendered(page, "canvas.pdf-page");
     await assertNoErrorPanel(page);
     record(`${label} 返回列表再进入复渲染`, true, `非白像素占比 ${reenterRatio.toFixed(4)}`);
@@ -143,7 +157,11 @@ async function checkDesktopFlow(browser, baseUrl, slipId, { simulateOldApis, lab
   }
 }
 
-/** 手机 /m：填表提交 → 预览 canvas 渲染。 */
+/**
+ * 手机 /m：按当前模板填表提交 → 结果页 canvas 渲染。
+ * 表单由当前模板的字段定义驱动（标签、模板专有字段、附件数单位都随模板），
+ * 这里按字段 key 填值：填完必填项后提交，结果页应显示「提交成功」与单号。
+ */
 async function checkMobileFlow(browser, baseUrl, { simulateOldApis, label }) {
   const context = await browser.newContext({ viewport: { width: 420, height: 900 } });
   if (simulateOldApis) {
@@ -154,10 +172,13 @@ async function checkMobileFlow(browser, baseUrl, { simulateOldApis, label }) {
   page.on("pageerror", (err) => pageErrors.push(String(err)));
   try {
     await page.goto(`${baseUrl}/m/`, { waitUntil: "domcontentloaded" });
-    await page.fill("#summary", `headless 冒烟-${Date.now()}`);
-    await page.fill("#amount", "88.50");
-    await page.fill("#handler", "冒烟");
+    await fillMobileForm(page, {
+      summary: `headless 冒烟-${Date.now()}`,
+      amount: "88.50",
+      handler: "冒烟",
+    });
     await page.getByRole("button", { name: "提交并生成 PDF" }).click();
+    await page.locator(".slip-result").waitFor({ state: "visible", timeout: 20000 });
     const ratio = await waitCanvasRendered(page, ".paper canvas");
     const errorStatus = await page.locator(".paper-status.error").count();
     if (errorStatus > 0) {
@@ -166,6 +187,115 @@ async function checkMobileFlow(browser, baseUrl, { simulateOldApis, label }) {
     }
     record(`${label} 预览渲染`, true, `非白像素占比 ${ratio.toFixed(4)}`);
     record(`${label} 无页面异常`, pageErrors.length === 0, pageErrors.join(" | ") || "无 pageerror");
+  } finally {
+    await context.close();
+  }
+}
+
+/**
+ * 摘要空白口径：摘要「甲 乙 丙 丁 戊」在桌面与手机端都必须是「有效 5 字」并禁用
+ * 提交，6 个有效字放行；服务端对同一摘要返回 400 summary_too_short。
+ */
+async function checkSummaryWhitespace(browser, baseUrl) {
+  const context = await browser.newContext({ viewport: { width: 1000, height: 700 } });
+  try {
+    const page = await context.newPage();
+    const pageErrors = [];
+    page.on("pageerror", (err) => pageErrors.push(String(err)));
+    await page.goto(`${baseUrl}/app/`, { waitUntil: "domcontentloaded" });
+    await page.locator(".app-nav button", { hasText: "新建粘贴单" }).click();
+    await page.locator(".slip-form").waitFor({ state: "visible", timeout: 20000 });
+    // 摘要之外只需填经办人：按钮的禁用只取决于摘要有效字数与长度。
+    await page.getByPlaceholder("例如：张三").fill("冒烟");
+
+    const mobilePage = await context.newPage();
+    mobilePage.on("pageerror", (err) => pageErrors.push(String(err)));
+    await mobilePage.goto(`${baseUrl}/m/`, { waitUntil: "domcontentloaded" });
+
+    const detail = await assertSummaryWhitespaceRule({
+      baseUrl,
+      page,
+      fillDesktop: async () => {},
+      mobilePage,
+    });
+    record("摘要空白口径（桌面/手机/服务端一致）", true, detail);
+    record("摘要空白口径无页面异常", pageErrors.length === 0, pageErrors.join(" | ") || "无 pageerror");
+  } finally {
+    await context.close();
+  }
+}
+
+/**
+ * 摘要长度上限同源：摘要长度上限来自服务端接口；桌面端 121 个字被拦截，手机端
+ * 按码点计数（121 个字禁用提交），恰好 120 个字两端提示已达上限并可提交；
+ * 服务端 120 通过、121 拒绝。
+ */
+async function checkSummaryMaxLength(browser, baseUrl) {
+  const context = await browser.newContext({ viewport: { width: 1000, height: 700 } });
+  try {
+    const page = await context.newPage();
+    const pageErrors = [];
+    page.on("pageerror", (err) => pageErrors.push(String(err)));
+    await page.goto(`${baseUrl}/app/`, { waitUntil: "domcontentloaded" });
+    await page.locator(".app-nav button", { hasText: "新建粘贴单" }).click();
+    await page.locator(".slip-form").waitFor({ state: "visible", timeout: 20000 });
+    // 摘要之外只需填经办人：按钮的禁用只取决于摘要有效字数与长度。
+    await page.getByPlaceholder("例如：张三").fill("冒烟");
+
+    const mobilePage = await context.newPage();
+    mobilePage.on("pageerror", (err) => pageErrors.push(String(err)));
+    await mobilePage.goto(`${baseUrl}/m/`, { waitUntil: "domcontentloaded" });
+
+    const detail = await assertSummaryMaxLengthRule({
+      baseUrl,
+      page,
+      fillDesktop: async () => {},
+      mobilePage,
+    });
+    record("摘要长度上限（桌面/手机/服务端同源）", true, detail);
+    record("摘要长度上限无页面异常", pageErrors.length === 0, pageErrors.join(" | ") || "无 pageerror");
+  } finally {
+    await context.close();
+  }
+}
+
+/**
+ * 姓名长度口径：经办人「19 字 + 1 个内部空格 + 1 字」在手机端被本地拦截并提示
+ * 「最多 20 个字」、不发 POST，「20 字无空格」可建单；桌面端同一输入同样拦截；
+ * 服务端对 21 个码点返回 400 field_too_long。
+ */
+async function checkNameLength(browser, baseUrl) {
+  const context = await browser.newContext({ viewport: { width: 1000, height: 700 } });
+  try {
+    const page = await context.newPage();
+    const pageErrors = [];
+    page.on("pageerror", (err) => pageErrors.push(String(err)));
+    await page.goto(`${baseUrl}/app/`, { waitUntil: "domcontentloaded" });
+    await page.locator(".app-nav button", { hasText: "新建粘贴单" }).click();
+    await page.locator(".slip-form").waitFor({ state: "visible", timeout: 20000 });
+
+    const mobilePage = await context.newPage();
+    mobilePage.on("pageerror", (err) => pageErrors.push(String(err)));
+    await mobilePage.goto(`${baseUrl}/m/`, { waitUntil: "domcontentloaded" });
+
+    const detail = await assertNameLengthRule({
+      baseUrl,
+      page,
+      // 桌面表单填到「只差姓名」：摘要之外，金额、附件数与证明人都要填齐。
+      fillDesktop: async () => {
+        await page
+          .getByPlaceholder("例如：购买财务室办公用品一批（打印纸、文件夹）")
+          .fill("姓名长度口径-桌面");
+        await page.getByPlaceholder("例如：1234.56").fill("1.00");
+        const witness = page.getByPlaceholder("例如：李四");
+        if ((await witness.count()) > 0) {
+          await witness.fill("李四");
+        }
+      },
+      mobilePage,
+    });
+    record("姓名长度口径（桌面/手机/服务端一致）", true, detail);
+    record("姓名长度口径无页面异常", pageErrors.length === 0, pageErrors.join(" | ") || "无 pageerror");
   } finally {
     await context.close();
   }
@@ -184,9 +314,8 @@ async function checkExpectedFailure(browser, baseUrl) {
   page.on("pageerror", (err) => pageErrors.push(String(err)));
   try {
     await page.goto(`http://127.0.0.1:${proxy.port}/app/`, { waitUntil: "domcontentloaded" });
-    const row = page.locator(".slip-row").first();
-    await row.waitFor({ state: "visible", timeout: 20000 });
-    await row.click();
+    await page.locator(".slip-row").first().waitFor({ state: "visible", timeout: 20000 });
+    await page.locator(".slip-row").first().getByRole("button", { name: "打开" }).click();
     let rendered = false;
     try {
       await waitCanvasRendered(page, "canvas.pdf-page", 8000);
@@ -198,7 +327,7 @@ async function checkExpectedFailure(browser, baseUrl) {
       record("旧 API 模拟应导致预览失败", false, "预览仍然渲染成功——模拟未生效或该构建自带降级");
       return false;
     }
-    // 给出「应失败」结论前，先确认模拟确实注入到了 worker realm（评审 O-4）。
+    // 给出「应失败」结论前，先确认模拟确实注入到了 worker realm。
     if (proxy.workerChunkServed === 0) {
       record("worker realm 注入生效", false, "worker 产物未经过注入代理：旧 API 模拟未生效，不能据此断定「应失败」成立");
       return false;
@@ -223,7 +352,7 @@ async function main() {
   let server = null;
   let browser = null;
   try {
-    // 构建先于静态检查（评审 O-4）：干净 clone 首跑要先构建出 dist 才能检查，
+    // 构建先于静态检查：干净 clone 首跑要先构建出 dist 才能检查，
     // 且只有构建后才能保证校验的是本次产物而非旧 dist。对照模式两者都跳过
     // ——对照树可能不是本仓库构建，使用其既有 dist。
     if (!EXPECT_FAILURE) {
@@ -240,7 +369,8 @@ async function main() {
     server = await startServer(bin, workDir);
     console.log(`-- 服务已就绪：http://127.0.0.1:${server.port}`);
 
-    // 播种一张桌面粘贴单（列表默认只看有效单）。
+    // 播种一张桌面粘贴单（列表默认只看有效单）。当前模板默认是 photo-a4：
+    // 金额、附件数与模板专有字段「证明人」都是必填，摘要至少 6 个有效字。
     const seedResp = await fetch(`http://127.0.0.1:${server.port}/api/slips`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -250,6 +380,8 @@ async function main() {
         source: "desktop",
         amount_cents: 123456,
         slip_date: "2026-12-04",
+        attachments: 2,
+        extra: { witness: "冒烟证明人" },
       }),
     });
     if (seedResp.status !== 201) {
@@ -294,6 +426,13 @@ async function main() {
     } finally {
       await proxy.close();
     }
+
+    // 5：摘要空白口径——桌面/手机/服务端三方一致。
+    await checkSummaryWhitespace(browser, baseUrl);
+    // 6：摘要长度上限同源——桌面/手机/服务端读同一个接口值。
+    await checkSummaryMaxLength(browser, baseUrl);
+    // 7：姓名长度口径——手机端按码点计数，内部空白也算字。
+    await checkNameLength(browser, baseUrl);
 
     finish(results.every((item) => item.ok));
   } finally {

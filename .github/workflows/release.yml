@@ -79,7 +79,23 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           $asset = "dist/zhan-tie-dan-$env:VERSION-windows-amd64.zip"
-          Compress-Archive -Path "bin/zhan-tie-dan.exe" -DestinationPath $asset -Force
+          # zip 根目录 = 平台二进制 + 第三方许可汇总（与 scripts/verify-release.sh 的结构核验一致）。
+          Compress-Archive -Path "bin/zhan-tie-dan.exe", "THIRD_PARTY_LICENSES.md" -DestinationPath $asset -Force
+          # 打包后立即核对 zip 条目：根目录恰为这两个文件，不多不少、许可汇总非空。
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zip = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $asset))
+          try {
+            $names = @($zip.Entries | ForEach-Object { $_.FullName } | Sort-Object)
+            $expected = @("THIRD_PARTY_LICENSES.md", "zhan-tie-dan.exe")
+            if (Compare-Object -ReferenceObject $expected -DifferenceObject $names) {
+              throw "zip 条目不符，期望 $($expected -join ', ')，实际 $($names -join ', ')"
+            }
+            $lic = $zip.GetEntry("THIRD_PARTY_LICENSES.md")
+            if ($lic.Length -le 0) { throw "THIRD_PARTY_LICENSES.md 在 zip 中为空" }
+            Write-Host "zip 条目：$($names -join ', ')"
+          } finally {
+            $zip.Dispose()
+          }
           Get-Item $asset | Select-Object Name, Length | Format-Table -AutoSize
 
       - name: Upload artifact
@@ -159,7 +175,21 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist
-          (cd bin && zip -X "../dist/zhan-tie-dan-${VERSION}-macos-arm64.zip" zhan-tie-dan)
+          asset="dist/zhan-tie-dan-${VERSION}-macos-arm64.zip"
+          # zip 根目录 = 平台二进制 + 第三方许可汇总（与 scripts/verify-release.sh 的结构核验一致）。
+          (cd bin && zip -X "../${asset}" zhan-tie-dan)
+          zip -X -j "${asset}" THIRD_PARTY_LICENSES.md
+          # 打包后立即核对 zip 条目：根目录恰为这两个文件，不多不少、许可汇总非空。
+          entries="$(unzip -Z1 "${asset}" | LC_ALL=C sort | tr '\n' ' ')"
+          if [ "${entries}" != "THIRD_PARTY_LICENSES.md zhan-tie-dan " ]; then
+            echo "错误：zip 条目不符，实际：${entries}" >&2
+            exit 1
+          fi
+          if [ "$(unzip -p "${asset}" THIRD_PARTY_LICENSES.md | wc -c | tr -d ' ')" -le 0 ]; then
+            echo "错误：THIRD_PARTY_LICENSES.md 在 zip 中为空" >&2
+            exit 1
+          fi
+          echo "zip 条目：${entries}"
           ls -lh dist/
 
       - name: Upload artifact
@@ -280,16 +310,27 @@ jobs:
 
           | 资产 | 内容 | 说明 |
           | --- | --- | --- |
-          | zhan-tie-dan-${version}-windows-amd64.zip | Windows 10/11（x64）程序 | 解压得到 zhan-tie-dan.exe，双击运行 |
-          | zhan-tie-dan-${version}-macos-arm64.zip | macOS（Apple Silicon）程序 | 解压得到 zhan-tie-dan 可执行文件 |
+          | zhan-tie-dan-${version}-windows-amd64.zip | Windows 10/11（x64）程序 | 解压得到 zhan-tie-dan.exe 与 THIRD_PARTY_LICENSES.md，双击 exe 运行 |
+          | zhan-tie-dan-${version}-macos-arm64.zip | macOS（Apple Silicon）程序 | 解压得到 zhan-tie-dan 可执行文件与 THIRD_PARTY_LICENSES.md |
           | zhan-tie-dan-tutorial-${version}.zip | 使用教程包 | 粘贴单使用教程.html + 演示录像 + 示例 PDF |
           | zhan-tie-dan-acceptance-${version}-linux-chromium.zip | Linux 验收包 | 业务验收报告 + 过程录像 + 手机侧录像 + 示例 PDF |
           | zhan-tie-dan-acceptance-${version}-windows-chromium.zip | Windows 验收包 | 同上（Windows 运行时证据） |
           | zhan-tie-dan-acceptance-${version}-macos-webkit.zip | macOS 验收包 | 同上（WebKit 运行时证据） |
 
+          ### 第三方许可
+
+          两个平台程序包的根目录都附带 `THIRD_PARTY_LICENSES.md`：随二进制分发的第三方组件（pdf.js、Vue、Go 依赖）的版本、许可类型与许可全文。
+
+          ### 模板
+
+          - 顶栏「当前模板」可在「绿印粘贴单（照片版）」与「1601 版粘贴单（扫描版）」之间切换；切换只影响之后新建的粘贴单，已建的单子永远按它自己的模板打印。
+          - 新建页与手机页的字段、标签与附件数单位都跟随当前模板；手机页没有模板选择，建单始终使用电脑端设定的当前模板。
+          - 「模板设置」里可以按模板修改字段印在纸上的名称（最多 8 个字）。
+          - 升级前请备份数据目录（数据库与 config.json）；旧配置里的打印样式会自动映射为对应模板。
+
           ### 怎么看验收报告
 
-          下载对应平台的验收包，解压后双击「业务验收报告.html」即可离线查看：每一步有判定、过程截图与「▶ 看本步过程」录像跳转；「手机侧录像.webm」是手机页面的独立录像；「示例粘贴单.pdf」是本次运行真实生成的示例（含金额大写）。教程包面向最终用户：解压后打开「粘贴单使用教程.html」。
+          下载对应平台的验收包，解压后双击「业务验收报告.html」即可离线查看：每一步有判定、过程截图与「▶ 看本步过程」录像跳转；「手机侧录像.webm」是手机页面的独立录像；「示例粘贴单.pdf」是本次运行真实生成的示例（含金额大写，按该单绑定的模板渲染）。教程包面向最终用户：解压后打开「粘贴单使用教程.html」，按「选模板 → 填单 → 预览 → 打印/另存」走一遍。
 
           ### Windows 使用说明
 

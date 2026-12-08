@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { ApiError, checkHealth, listSlips, voidSlip, type Slip } from "../api";
-import { amountDisplay, formatTime, sourceLabel, statusLabel } from "../format";
+import PreviewPane from "../components/PreviewPane.vue";
+import SlipRow from "../components/SlipRow.vue";
 
 const emit = defineEmits<{
   (e: "new"): void;
@@ -18,15 +19,28 @@ const FILTERS: { value: Filter; label: string }[] = [
   { value: "all", label: "全部" },
 ];
 
+// 主从布局的断点：与 desktop.css 里的 @media (max-width: 1099px) 保持一致。
+// 窄屏退化为单列，没有右侧预览可看，点击行直接进入全屏预览。
+const NARROW_QUERY = "(max-width: 1099px)";
+const narrow = ref(false);
+let media: MediaQueryList | null = null;
+
+function onMediaChange(event: MediaQueryListEvent): void {
+  narrow.value = event.matches;
+}
+
 const filter = ref<Filter>("active");
 const state = ref<LoadState>("loading");
 const errorText = ref("");
 const slips = ref<Slip[]>([]);
+const selectedId = ref("");
 // confirmingId / voidingId 分开：前者是作废二次确认的行，后者是正在提交的行。
 const confirmingId = ref("");
 const voidingId = ref("");
 const notice = ref("");
 const actionError = ref("");
+
+const selected = computed(() => slips.value.find((slip) => slip.id === selectedId.value) ?? null);
 
 const filterHint = computed(() => {
   switch (filter.value) {
@@ -44,7 +58,12 @@ async function load(): Promise<void> {
   errorText.value = "";
   try {
     await checkHealth();
-    slips.value = await listSlips(filter.value === "all" ? undefined : filter.value);
+    const list = await listSlips(filter.value === "all" ? undefined : filter.value);
+    slips.value = list;
+    // 选中的单子不在新列表里（被作废后切到别的筛选）时，落到第一张。
+    if (!list.some((slip) => slip.id === selectedId.value)) {
+      selectedId.value = list[0]?.id ?? "";
+    }
     state.value = "ready";
   } catch (err) {
     errorText.value =
@@ -66,6 +85,14 @@ watch(filter, () => {
   actionError.value = "";
   void load();
 });
+
+function select(slip: Slip): void {
+  if (narrow.value) {
+    emit("open", slip);
+    return;
+  }
+  selectedId.value = slip.id;
+}
 
 function askVoid(slip: Slip): void {
   if (voidingId.value !== "") {
@@ -104,7 +131,17 @@ async function confirmVoid(slip: Slip): Promise<void> {
   }
 }
 
-onMounted(load);
+onMounted(() => {
+  media = window.matchMedia(NARROW_QUERY);
+  narrow.value = media.matches;
+  media.addEventListener("change", onMediaChange);
+  void load();
+});
+
+onBeforeUnmount(() => {
+  media?.removeEventListener("change", onMediaChange);
+  media = null;
+});
 </script>
 
 <template>
@@ -137,119 +174,63 @@ onMounted(load);
     <p v-if="notice !== ''" class="list-notice">{{ notice }}</p>
     <p v-if="actionError !== ''" class="form-error list-action-error">{{ actionError }}</p>
 
-    <div v-if="state === 'loading'" class="state-panel">
-      <p>正在连接本机服务…</p>
-    </div>
+    <div class="list-layout">
+      <div class="list-main">
+        <div v-if="state === 'loading'" class="state-panel">
+          <p>正在连接本机服务…</p>
+        </div>
 
-    <div v-else-if="state === 'error'" class="state-panel is-error">
-      <p class="state-title">无法加载粘贴单</p>
-      <p>{{ errorText }}</p>
-      <div class="state-actions">
-        <button type="button" class="btn btn-primary" @click="load">重试</button>
+        <div v-else-if="state === 'error'" class="state-panel is-error">
+          <p class="state-title">无法加载粘贴单</p>
+          <p>{{ errorText }}</p>
+          <div class="state-actions">
+            <button type="button" class="btn btn-primary" @click="load">重试</button>
+          </div>
+        </div>
+
+        <div v-else-if="slips.length === 0" class="state-panel">
+          <template v-if="filter === 'active'">
+            <p class="state-title">当前没有有效粘贴单</p>
+            <p>点击右上角「新建粘贴单」录入第一张；已作废的记录可在「已作废」中查看。</p>
+            <div class="state-actions">
+              <button type="button" class="btn btn-primary" @click="emit('new')">新建粘贴单</button>
+            </div>
+          </template>
+          <template v-else-if="filter === 'voided'">
+            <p class="state-title">没有已作废的粘贴单</p>
+            <p>作废后的记录会保留在这里，可随时查看或重打。</p>
+          </template>
+          <template v-else>
+            <p class="state-title">还没有粘贴单</p>
+            <p>点击右上角「新建粘贴单」录入第一张。</p>
+            <div class="state-actions">
+              <button type="button" class="btn btn-primary" @click="emit('new')">新建粘贴单</button>
+            </div>
+          </template>
+        </div>
+
+        <ul v-else class="slip-list">
+          <SlipRow
+            v-for="slip in slips"
+            :key="slip.id"
+            :slip="slip"
+            :selected="!narrow && slip.id === selectedId"
+            :confirming="confirmingId === slip.id"
+            :voiding="voidingId !== ''"
+            @select="select"
+            @open="emit('open', $event)"
+            @ask-void="askVoid"
+            @cancel-void="cancelVoid"
+            @confirm-void="confirmVoid"
+          />
+        </ul>
       </div>
-    </div>
 
-    <div v-else-if="slips.length === 0" class="state-panel">
-      <template v-if="filter === 'active'">
-        <p class="state-title">当前没有有效粘贴单</p>
-        <p>点击右上角「新建粘贴单」录入第一张；已作废的记录可在「已作废」中查看。</p>
-        <div class="state-actions">
-          <button type="button" class="btn btn-primary" @click="emit('new')">新建粘贴单</button>
-        </div>
-      </template>
-      <template v-else-if="filter === 'voided'">
-        <p class="state-title">没有已作废的粘贴单</p>
-        <p>作废后的记录会保留在这里，可随时查看或重打。</p>
-      </template>
-      <template v-else>
-        <p class="state-title">还没有粘贴单</p>
-        <p>点击右上角「新建粘贴单」录入第一张。</p>
-        <div class="state-actions">
-          <button type="button" class="btn btn-primary" @click="emit('new')">新建粘贴单</button>
-        </div>
-      </template>
+      <PreviewPane v-if="!narrow && selected" :slip="selected" @open="emit('open', $event)" />
+      <aside v-else-if="!narrow" class="preview-pane preview-pane-empty">
+        <p class="state-title">选择一张粘贴单</p>
+        <p>选中左侧的单据，这里显示它的纸张预览与关键信息。</p>
+      </aside>
     </div>
-
-    <table v-else class="slip-table">
-      <thead>
-        <tr>
-          <th>编号</th>
-          <th class="col-summary">摘要</th>
-          <th>金额</th>
-          <th>经办人</th>
-          <th>日期</th>
-          <th>创建时间</th>
-          <th>来源</th>
-          <th>状态</th>
-          <th class="col-actions">操作</th>
-        </tr>
-      </thead>
-      <tbody>
-        <tr
-          v-for="slip in slips"
-          :key="slip.id"
-          class="slip-row"
-          :class="{ 'is-voided': slip.status === 'voided' }"
-          tabindex="0"
-          @click="emit('open', slip)"
-          @keydown.enter="emit('open', slip)"
-        >
-          <td class="mono">{{ slip.id }}</td>
-          <td class="col-summary cell-summary" :title="slip.summary">{{ slip.summary }}</td>
-          <td>
-            <div v-if="slip.amount_cents !== undefined" class="cell-amount">
-              <span class="amount-lower">{{ amountDisplay(slip.amount_cents) }}</span>
-              <span class="amount-upper" :title="slip.amount_upper">{{ slip.amount_upper }}</span>
-            </div>
-            <span v-else class="cell-empty">—</span>
-          </td>
-          <td>{{ slip.handler }}</td>
-          <td class="mono">{{ slip.slip_date ?? "—" }}</td>
-          <td class="mono">{{ formatTime(slip.created_at) }}</td>
-          <td>{{ sourceLabel(slip.source) }}</td>
-          <td>
-            <span class="status-badge" :class="slip.status">{{ statusLabel(slip.status) }}</span>
-            <span v-if="slip.voided_at" class="voided-at">{{ formatTime(slip.voided_at) }} 作废</span>
-          </td>
-          <td class="col-actions">
-            <div class="row-actions" @click.stop @keydown.stop>
-              <template v-if="confirmingId === slip.id">
-                <span class="confirm-text">确认作废？</span>
-                <button
-                  type="button"
-                  class="btn btn-small btn-danger"
-                  :disabled="voidingId !== ''"
-                  @click="confirmVoid(slip)"
-                >
-                  {{ voidingId === slip.id ? "正在作废…" : "确认作废" }}
-                </button>
-                <button
-                  type="button"
-                  class="btn btn-small"
-                  :disabled="voidingId !== ''"
-                  @click="cancelVoid"
-                >
-                  取消
-                </button>
-              </template>
-              <template v-else>
-                <button type="button" class="btn btn-small" @click="emit('open', slip)">
-                  {{ slip.status === "voided" ? "查看" : "重打" }}
-                </button>
-                <button
-                  v-if="slip.status === 'active'"
-                  type="button"
-                  class="btn btn-small btn-danger"
-                  :disabled="voidingId !== ''"
-                  @click="askVoid(slip)"
-                >
-                  作废
-                </button>
-              </template>
-            </div>
-          </td>
-        </tr>
-      </tbody>
-    </table>
   </section>
 </template>

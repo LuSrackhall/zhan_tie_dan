@@ -9,8 +9,59 @@
 //   100000000 → 壹亿元整；
 //   123456789.12 → 壹亿贰仟叁佰肆拾伍万陆仟柒佰捌拾玖元壹角贰分。
 
-/** 金额上限（分）：10 亿元，与服务端 slip.AmountMaxCents 对齐。 */
-export const AMOUNT_MAX_CENTS = 100_000_000_000;
+/**
+ * 金额上限（分）：999,999,999.99 元，与服务端 slip.AmountMaxCents 对齐。
+ * 整数部分最多 9 位：白底黑框（1601 版）的 11 个大写格位最高到「亿」位，
+ * 恰好能完整呈现大写；≥ 10 亿元时整数部分超出亿位，高位会被丢弃。
+ */
+export const AMOUNT_MAX_CENTS = 99_999_999_999;
+
+/** 附件数上限：与服务端 slip.AttachmentsMax 对齐。 */
+export const ATTACHMENTS_MAX = 9999;
+
+/**
+ * Go `unicode.IsSpace` 的 JS 等价字符类，是仓库里唯一的一份空白定义：桌面端与
+ * 手机端的 effectiveRunes 都用它。刻意与 `\s` 区分开：`\s` 多算 U+FEFF
+ * （Go 不视其为空白）、少算 U+0085（Go 视为空白），两端口径不一致会让
+ * 「刚好 6 个字」的摘要在前端放行、服务端拒绝。
+ *
+ * 集合：U+0020、\t \n \v \f \r、U+0085、U+00A0、U+1680、U+2000–U+200A、
+ * U+2028、U+2029、U+202F、U+205F、U+3000；不含 U+FEFF、U+200B。
+ */
+const GO_SPACE = /[\t\n\v\f\r \u00a0\u0085\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/u;
+
+/**
+ * 去掉所有空白字符（含半角空格、全角空格 U+3000 与换行）后的字符数，
+ * 与服务端 slip.EffectiveRunes 同一口径；按码点计数。
+ */
+export function effectiveRunes(s: string): number {
+  let n = 0;
+  for (const ch of s) {
+    if (!GO_SPACE.test(ch)) {
+      n += 1;
+    }
+  }
+  return n;
+}
+
+/**
+ * 字符数（按码点计，空白也算字）。摘要上限按这个口径计数，与服务端
+ * utf8.RuneCountInString 同一个数：上限问的是「纸面装不装得下」。
+ */
+export function runeLength(s: string): number {
+  return [...s].length;
+}
+
+/**
+ * 去掉首尾空白后的字符数。首尾空白按 Go `strings.TrimSpace`（unicode.IsSpace）
+ * 的口径识别，与服务端 Normalize 后的计数一致：服务端先 TrimSpace 再数码点，
+ * 摘要上限必须按这个数比较——按 JS 的 `trim()`（不认 U+0085 等）数，以这些
+ * 空白结尾的摘要两端会差出一个字。空白字符类只在 GO_SPACE 定义一份。
+ */
+export function trimmedRuneLength(s: string): number {
+  const edge = new RegExp(`^${GO_SPACE.source}+|${GO_SPACE.source}+$`, "gu");
+  return [...s.replace(edge, "")].length;
+}
 
 /** 大写数字，charAt 取值。 */
 const DIGITS = "零壹贰叁肆伍陆柒捌玖";
@@ -103,7 +154,7 @@ export function formatCents(cents: number): string {
 
 /**
  * 校验并解析用户输入的元字符串：必须形如 ^\d+(\.\d{1,2})?$，
- * 且金额在 (0, 10 亿元] 内；非法输入返回 null。
+ * 且金额在 (0, AMOUNT_MAX_CENTS] 内；非法输入返回 null。
  */
 export function parseYuanInput(text: string): number | null {
   const trimmed = text.trim();

@@ -2,9 +2,51 @@
 // 所有请求都走同源相对路径：生产环境由 Wails 进程内资产通道路由到本机
 // 服务，dev 模式由 Vite 代理 /api、/healthz 到 Go 服务。
 
+/** 字段的数据类型（与 internal/template 的 FieldKind 对应）。 */
+export type FieldKind = "date" | "text" | "summary" | "amount" | "count";
+
+/** 模板的一个字段定义；label 已应用该模板的标签覆盖。 */
+export interface FieldDef {
+  key: string;
+  kind: FieldKind;
+  label: string;
+  required: boolean;
+  /** true = 公共字段（每张单都有）；false = 模板专有字段，值在 extra 里。 */
+  core: boolean;
+  /** count 类字段的单位（张 / 页），随模板而定。 */
+  unit?: string;
+}
+
+/** 一个内置模板：稳定 ID、显示名与字段清单。 */
+export interface TemplateInfo {
+  id: string;
+  name: string;
+  fields: FieldDef[];
+}
+
+/**
+ * 模板设置：当前模板 + 全部内置模板 + 摘要长度上下限 + 姓名类字段长度上限
+ * （GET/PUT /api/settings/template）。上下限由服务端 slip.SummaryMinRunes /
+ * slip.SummaryMaxRunes 下发，姓名上限由 slip.NameMaxRunes 下发，表单校验与
+ * 计数只认这些值，前端不自带常量。
+ */
+export interface TemplateSettings {
+  template: string;
+  templates: TemplateInfo[];
+  /** 摘要去掉空白后的有效字符数下限。 */
+  summary_min_runes: number;
+  /** 摘要字符数上限（按码点计，空白也算字）。 */
+  summary_max_runes: number;
+  /** 姓名类字段（经办人、证明人等模板专有字段）的字符数上限（按码点计，空白也算字）。 */
+  name_max_runes: number;
+}
+
 /** 粘贴单 API 表示（与 internal/httpapi 的 slipJSON 对应）。 */
 export interface Slip {
   id: string;
+  /** 建单时绑定的模板；之后永不更改，渲染与字段定义都按它来。 */
+  template_id: string;
+  template_name: string;
   summary: string;
   handler: string;
   source: "desktop" | "mobile";
@@ -18,6 +60,12 @@ export interface Slip {
   amount_upper?: string;
   /** 日期 YYYY-MM-DD；未填时省略。 */
   slip_date?: string;
+  /** 附件数；未填（旧数据）为 null。 */
+  attachments: number | null;
+  /** 模板专有字段值（如 witness）；旧数据为空对象。 */
+  extra: Record<string, string>;
+  /** 该单绑定模板的字段定义（标签已应用覆盖）。 */
+  fields: FieldDef[];
   pdf_url: string;
 }
 
@@ -77,13 +125,14 @@ export function checkHealth(): Promise<{ status: string }> {
   return requestJSON("/healthz");
 }
 
-/** 新建粘贴单（桌面来源）。金额（分）与日期（YYYY-MM-DD）可选：
- * 金额省略时服务端落库为未填，日期省略时取服务器当天。 */
+/** 新建粘贴单（桌面来源）。模板省略时用服务端保存的当前模板。 */
 export function createSlip(input: {
   summary: string;
   handler: string;
-  amount_cents?: number;
-  slip_date?: string;
+  amount_cents: number;
+  slip_date: string;
+  attachments: number;
+  extra?: Record<string, string>;
 }): Promise<Slip> {
   return requestJSON("/api/slips", {
     method: "POST",
@@ -94,6 +143,8 @@ export function createSlip(input: {
       source: "desktop",
       amount_cents: input.amount_cents,
       slip_date: input.slip_date,
+      attachments: input.attachments,
+      extra: input.extra ?? {},
     }),
   });
 }
@@ -153,24 +204,28 @@ export function saveSlip(slip: Slip): Promise<SaveResult> {
   });
 }
 
-/** 打印样式：绿印 A4（默认）或白底黑框 A4。 */
-export type PrintStyle = "green-a4" | "classic-a4";
-
-/** 打印样式设置（与 internal/config 的 print.style 对应）。 */
-export interface PrintStyleSettings {
-  style: PrintStyle;
+/** 读取当前模板与全部内置模板及字段（管理类接口，仅本机可用）。 */
+export function getTemplateSettings(): Promise<TemplateSettings> {
+  return requestJSON("/api/settings/template");
 }
 
-/** 读取当前打印样式（管理类接口，仅本机可用）。 */
-export function getPrintStyle(): Promise<PrintStyleSettings> {
-  return requestJSON("/api/settings/print-style");
-}
-
-/** 保存打印样式；保存后新的打印/预览请求立即按新样式渲染。 */
-export function setPrintStyle(style: PrintStyle): Promise<PrintStyleSettings> {
-  return requestJSON("/api/settings/print-style", {
+/** 切换当前模板；只影响之后新建的粘贴单，已建的单子仍按各自模板渲染。 */
+export function setTemplate(templateId: string): Promise<TemplateSettings> {
+  return requestJSON("/api/settings/template", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ style }),
+    body: JSON.stringify({ template: templateId }),
+  });
+}
+
+/** 整体替换某模板的标签覆盖表（空对象清除全部覆盖）；返回应用覆盖后的模板。 */
+export function setTemplateLabels(
+  templateId: string,
+  labels: Record<string, string>,
+): Promise<TemplateInfo> {
+  return requestJSON("/api/settings/template-labels", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ template: templateId, labels }),
   });
 }
