@@ -21,22 +21,25 @@
  *   5 预印颜色（PUT #8A5A2B → GET 确认 → 预览 PDF 采样预印框线像素接近新色且
  *     黑色文字仍在 → 恢复 #3F7F6E 并确认）
  *   6 resize 与返回重进复渲染
- *   7 旧 API 全集合删除模拟（page + worker realm，含 workerChunkServed 断言）
- *   8 /m 手机页建单与预览（无模板选择控件；建单跟随当前模板；桌面列表
+ *   7 版本号、全屏布局与导航结构（.app-version 非空；.app-nav 恰 3 页签；
+ *     列表页工具栏含新建粘贴单与手机填单并可返回；列表行常驻 .row-chevron；
+ *     1920×1080 / 2560×1440 下 .app-main 铺满）
+ *   8 旧 API 全集合删除模拟（page + worker realm，含 workerChunkServed 断言）
+ *   9 /m 手机页建单与预览（无模板选择控件；建单跟随当前模板；桌面列表
  *     不切页、不操作桌面即在 10s 内自动出现该新行）
- *   9 /m 手机页跟随模板变更（再填一张按新模板重建；提交失败自动重载并保留
+ *   10 /m 手机页跟随模板变更（再填一张按新模板重建；提交失败自动重载并保留
  *     已填公共字段；未声明的 extra key 不落库）
- *   10 摘要空白口径（桌面/手机「有效 5 字」并禁用提交，服务端 400）
- *   11 摘要长度上限同源（接口下发上下限；两端计数；服务端上限/上限+1 边界）
- *   12 姓名长度口径（手机端含内部空格的超限姓名本地拦截且不发 POST；服务端 400）
- *   13 保存示例 PDF（%PDF- 魔数 + 服务端金额大写核对）
- *   14 数据安全（页面概况与 /api/data/info 一致；导出 zip 魔数与条目结构；
+ *   11 摘要空白口径（桌面/手机「有效 5 字」并禁用提交，服务端 400）
+ *   12 摘要长度上限同源（接口下发上下限；两端计数；服务端上限/上限+1 边界）
+ *   13 姓名长度口径（手机端含内部空格的超限姓名本地拦截且不发 POST；服务端 400）
+ *   14 保存示例 PDF（%PDF- 魔数 + 服务端金额大写核对）
+ *   15 数据安全（页面概况与 /api/data/info 一致；导出 zip 魔数与条目结构；
  *      损坏备份导入 400 invalid_backup）
  *
  * 页面异常（pageerror）并入判定：主流程 / 旧 API 模拟 / /m 三处都挂
  * page.on('pageerror')，全部汇总进最后一步「全程无页面异常」——任何一个来源
  * 出现未捕获异常，这一步即 FAIL、退出码非 0（各步自己的判定照旧保留）。
- * 步骤 10–12 另开的 /m 页用 420×900 的独立手机视口（不录进手机侧录像）。
+ * 步骤 11–13 另开的 /m 页用 420×900 的独立手机视口（不录进手机侧录像）。
  *
  * 用法（在本文件上级 frontend 目录）：
  *   node scripts/acceptance-headless.mjs --browser=chromium --out-dir=acceptance-out
@@ -635,7 +638,7 @@ async function main() {
     page.on("pageerror", (err) => pageErrors.main.push(String(err)));
 
     /**
-     * 为步骤 10–12 打开一个手机视口（420×900）的 /m 页并挂上 pageerror 采集。
+     * 为步骤 11–13 打开一个手机视口（420×900）的 /m 页并挂上 pageerror 采集。
      * 这三步的手机页原先借用桌面 context（1440×960），截图标着「手机页」却是
      * 桌面尺寸；独立 context 不带 recordVideo，因此不进手机侧录像。
      */
@@ -653,7 +656,7 @@ async function main() {
     async function openBlankDesktopForm() {
       await page.locator(".app-nav button", { hasText: "粘贴单列表" }).click();
       await page.locator(".list-panel").waitFor({ state: "visible", timeout: 10000 });
-      await page.locator(".app-nav button", { hasText: "新建粘贴单" }).click();
+      await page.locator(".list-toolbar").getByRole("button", { name: "新建粘贴单" }).click();
       await page.locator(".slip-form").waitFor({ state: "visible", timeout: 10000 });
       // 直接点「新建粘贴单」时视图名不变，表单组件不会重建、上一轮的输入会残留；
       // 经列表页绕一圈才会重新挂载，这里确认表单确实回到了空白。
@@ -679,7 +682,7 @@ async function main() {
       {
         action: "启动与首页",
         expected:
-          "打开 /app/ 后列表页正常加载，可见已存在的粘贴单与顶部工具栏（当前模板切换 / 模板设置 / 手机填单 / 新建粘贴单）；旧的「打印样式」控件已不存在",
+          "打开 /app/ 后列表页正常加载，可见已存在的粘贴单与顶部模板切换 / 模板设置 / 数据安全；列表页工具栏含新建粘贴单与手机填单；旧的「打印样式」控件已不存在",
         player: "main",
         failurePage: () => page,
       },
@@ -716,7 +719,7 @@ async function main() {
         failurePage: () => page,
       },
       async (step) => {
-        await page.locator(".app-nav button", { hasText: "新建粘贴单" }).click();
+        await page.locator(".list-toolbar").getByRole("button", { name: "新建粘贴单" }).click();
         await page.locator(".form-panel").waitFor({ state: "visible", timeout: 10000 });
         // 表单等当前模板读回来才渲染（.form-panel 先出现，.slip-form 后出现）。
         await page.locator(".slip-form").waitFor({ state: "visible", timeout: 10000 });
@@ -796,7 +799,9 @@ async function main() {
           }
         };
         const openNewForm = async () => {
-          await page.locator(".app-nav button", { hasText: "新建粘贴单" }).click();
+          await page.locator(".app-nav button", { hasText: "粘贴单列表" }).click();
+          await page.locator(".list-panel").waitFor({ state: "visible", timeout: 10000 });
+          await page.locator(".list-toolbar").getByRole("button", { name: "新建粘贴单" }).click();
           await page.locator(".slip-form").waitFor({ state: "visible", timeout: 10000 });
         };
         const assertFieldLabels = async (labels) => {
@@ -1100,7 +1105,84 @@ async function main() {
       },
     );
 
-    // 7 旧 API 全集合删除模拟。
+    // 7 版本号、全屏布局与导航结构。
+    await runStep(
+      {
+        action: "版本号、全屏布局与导航结构",
+        expected:
+          "顶栏 .app-version 可见且文本非空（dev 构建为 dev，允许 v 前缀）；.app-nav 恰 3 个页签（粘贴单列表/模板设置/数据安全），无手机填单/新建粘贴单；列表页 .list-toolbar 含新建粘贴单与手机填单，点手机填单进入 .mobile-entry 后可返回列表；列表行存在常驻 .row-chevron；1920×1080 与 2560×1440 下 .app-main 左边缘 x≤24 且宽度 ≥ 视口宽−48，无横向滚动",
+        player: "main",
+        failurePage: () => page,
+      },
+      async (step) => {
+        await page.locator(".app-nav button", { hasText: "粘贴单列表" }).click();
+        await page.locator(".list-panel").waitFor({ state: "visible", timeout: 10000 });
+
+        const versionEl = page.locator(".app-version");
+        await versionEl.waitFor({ state: "visible", timeout: 10000 });
+        const versionText = (await versionEl.innerText()).trim();
+        if (versionText === "" || !/^v?\S+$/.test(versionText)) {
+          throw new Error(`顶栏 .app-version 文本异常：${JSON.stringify(versionText)}`);
+        }
+
+        const navLabels = await page
+          .locator(".app-nav button")
+          .evaluateAll((buttons) => buttons.map((button) => (button.textContent ?? "").trim()));
+        const expectedNav = ["粘贴单列表", "模板设置", "数据安全"];
+        if (navLabels.join(",") !== expectedNav.join(",")) {
+          throw new Error(`.app-nav 应恰为 ${expectedNav.join(" / ")}，实际 ${navLabels.join(" / ") || "无"}`);
+        }
+
+        const toolbar = page.locator(".list-toolbar");
+        if ((await toolbar.getByRole("button", { name: "新建粘贴单" }).count()) !== 1) {
+          throw new Error("列表页 .list-toolbar 缺少「新建粘贴单」按钮");
+        }
+        const mobileEntryBtn = toolbar.getByRole("button", { name: "手机填单" });
+        if ((await mobileEntryBtn.count()) !== 1) {
+          throw new Error("列表页 .list-toolbar 缺少「手机填单」按钮");
+        }
+        await mobileEntryBtn.click();
+        await page.locator(".mobile-entry").waitFor({ state: "visible", timeout: 10000 });
+        await page.locator(".mobile-entry").getByRole("button", { name: "返回列表" }).click();
+        await page.locator(".list-panel").waitFor({ state: "visible", timeout: 10000 });
+        await page.locator(".slip-row").first().waitFor({ state: "visible", timeout: 10000 });
+
+        const chevronCount = await page.locator(".slip-row .row-chevron").count();
+        if (chevronCount === 0) {
+          throw new Error("列表行缺少常驻查看指示 .row-chevron");
+        }
+
+        const layoutResults = [];
+        for (const size of [
+          { width: 1920, height: 1080 },
+          { width: 2560, height: 1440 },
+        ]) {
+          await page.setViewportSize(size);
+          await delay(200);
+          const box = await page.locator(".app-main").boundingBox();
+          if (!box) {
+            throw new Error(`${size.width}x${size.height} 下找不到 .app-main`);
+          }
+          if (box.x > 24 || box.width < size.width - 48) {
+            throw new Error(
+              `${size.width}x${size.height} 下 .app-main 未铺满：x=${box.x.toFixed(1)}，width=${box.width.toFixed(1)}`,
+            );
+          }
+          const scrollWidth = await page.evaluate(() => document.documentElement.scrollWidth);
+          if (scrollWidth > size.width + 1) {
+            throw new Error(`${size.width}x${size.height} 下出现横向滚动：scrollWidth=${scrollWidth}`);
+          }
+          layoutResults.push(`${size.width}x${size.height} x=${Math.round(box.x)} width=${Math.round(box.width)}`);
+          step.screenshots.push(await capture(page, `${size.width}x${size.height} 全屏铺满`));
+        }
+        await page.setViewportSize({ width: 1440, height: 960 });
+        await delay(150);
+
+        return `版本 ${versionText}；导航 ${navLabels.join(" / ")}；工具栏含新建粘贴单与手机填单且可返回；行查看指示 ${chevronCount} 个；${layoutResults.join("；")}`;
+      },
+    );
+
+    // 8 旧 API 全集合删除模拟。
     await runStep(
       {
         action: "旧 API 全集合删除模拟（page + worker realm）",
@@ -1158,7 +1240,7 @@ async function main() {
       },
     );
 
-    // 8 /m 手机页（独立录像）。
+    // 9 /m 手机页（独立录像）。
     mobileClockStart = Date.now();
     await runStep(
       {
@@ -1272,7 +1354,7 @@ async function main() {
       },
     );
 
-    // 9 手机页跟随模板变更（再填一张 / 提交失败自动重载 / 未声明 extra 丢弃）。
+    // 10 手机页跟随模板变更（再填一张 / 提交失败自动重载 / 未声明 extra 丢弃）。
     await runStep(
       {
         action: "/m 手机页跟随模板变更",
@@ -1439,7 +1521,7 @@ async function main() {
       },
     );
 
-    // 10 摘要空白口径。
+    // 11 摘要空白口径。
     await runStep(
       {
         action: "摘要空白口径（桌面/手机/服务端一致）",
@@ -1474,7 +1556,7 @@ async function main() {
       },
     );
 
-    // 11 摘要长度上限同源。
+    // 12 摘要长度上限同源。
     await runStep(
       {
         action: "摘要长度上限同源（桌面/手机/服务端一致）",
@@ -1509,7 +1591,7 @@ async function main() {
       },
     );
 
-    // 12 姓名长度口径。
+    // 13 姓名长度口径。
     await runStep(
       {
         action: "姓名长度口径（桌面/手机/服务端一致）",
@@ -1551,7 +1633,7 @@ async function main() {
       },
     );
 
-    // 13 保存示例 PDF。
+    // 14 保存示例 PDF。
     await runStep(
       {
         action: "保存示例粘贴单 PDF",
@@ -1603,7 +1685,7 @@ async function main() {
       },
     );
 
-    // 14 数据安全（概况 / 导出 / 导入校验）。
+    // 15 数据安全（概况 / 导出 / 导入校验）。
     await runStep(
       {
         action: "数据安全（概况/导出/导入校验）",
@@ -1858,7 +1940,7 @@ async function main() {
     detail: step.actual,
   }));
   // 三处来源的页面异常并成一张合集：最后一步统一判定，退出码也只看这张合集
-  // （各步自己的判定照旧保留）。步骤 10–12 另开的 /m 页此前只采集不判定，
+  // （各步自己的判定照旧保留）。步骤 11–13 另开的 /m 页此前只采集不判定，
   // 靠这里兜住，否则那三步手机页上的未捕获异常会被漏放。
   const pageErrorSources = [
     ["主流程", pageErrors.main],

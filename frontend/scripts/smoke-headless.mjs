@@ -202,13 +202,27 @@ async function checkTemplateVariants(browser, baseUrl) {
     }
     record("模板下拉框 4 项且顺序正确", true, optionIds.join(","));
 
+    const navLabels = await page
+      .locator(".app-nav button")
+      .evaluateAll((buttons) => buttons.map((button) => (button.textContent ?? "").trim()));
+    if (navLabels.join(",") !== "粘贴单列表,模板设置,数据安全") {
+      throw new Error(`顶栏 .app-nav 应恰为 3 页签（粘贴单列表/模板设置/数据安全），实际 ${navLabels.join(" / ") || "无"}`);
+    }
+    record("顶栏恰 3 页签（粘贴单列表/模板设置/数据安全）", true, navLabels.join(" / "));
+    await page.locator(".app-version").waitFor({ state: "visible", timeout: 10000 });
+    const versionText = (await page.locator(".app-version").innerText()).trim();
+    if (versionText === "") {
+      throw new Error("顶栏 .app-version 版本号为空");
+    }
+    record(".app-version 版本号非空", true, versionText);
+
     for (const templateId of TEMPLATE_IDS) {
       const variant = TEMPLATE_VARIANTS[templateId];
       await select.selectOption(templateId);
       await waitForTemplate(baseUrl, templateId);
       await page.locator(".app-nav button", { hasText: "粘贴单列表" }).click();
       await page.locator(".list-panel").waitFor({ state: "visible", timeout: 10000 });
-      await page.locator(".app-nav button", { hasText: "新建粘贴单" }).click();
+      await page.locator(".list-toolbar").getByRole("button", { name: "新建粘贴单" }).click();
       await page.locator(".slip-form").waitFor({ state: "visible", timeout: 10000 });
       const witnessCount = await page.getByPlaceholder("例如：李四").count();
       if (variant.witness !== (witnessCount === 1)) {
@@ -344,7 +358,7 @@ async function checkSummaryWhitespace(browser, baseUrl) {
     const pageErrors = [];
     page.on("pageerror", (err) => pageErrors.push(String(err)));
     await page.goto(`${baseUrl}/app/`, { waitUntil: "domcontentloaded" });
-    await page.locator(".app-nav button", { hasText: "新建粘贴单" }).click();
+    await page.locator(".list-toolbar").getByRole("button", { name: "新建粘贴单" }).click();
     await page.locator(".slip-form").waitFor({ state: "visible", timeout: 20000 });
     // 摘要之外只需填经办人：按钮的禁用只取决于摘要有效字数与长度。
     await page.getByPlaceholder("例如：张三").fill("冒烟");
@@ -378,7 +392,7 @@ async function checkSummaryMaxLength(browser, baseUrl) {
     const pageErrors = [];
     page.on("pageerror", (err) => pageErrors.push(String(err)));
     await page.goto(`${baseUrl}/app/`, { waitUntil: "domcontentloaded" });
-    await page.locator(".app-nav button", { hasText: "新建粘贴单" }).click();
+    await page.locator(".list-toolbar").getByRole("button", { name: "新建粘贴单" }).click();
     await page.locator(".slip-form").waitFor({ state: "visible", timeout: 20000 });
     // 摘要之外只需填经办人：按钮的禁用只取决于摘要有效字数与长度。
     await page.getByPlaceholder("例如：张三").fill("冒烟");
@@ -412,7 +426,7 @@ async function checkNameLength(browser, baseUrl) {
     const pageErrors = [];
     page.on("pageerror", (err) => pageErrors.push(String(err)));
     await page.goto(`${baseUrl}/app/`, { waitUntil: "domcontentloaded" });
-    await page.locator(".app-nav button", { hasText: "新建粘贴单" }).click();
+    await page.locator(".list-toolbar").getByRole("button", { name: "新建粘贴单" }).click();
     await page.locator(".slip-form").waitFor({ state: "visible", timeout: 20000 });
 
     const mobilePage = await context.newPage();
