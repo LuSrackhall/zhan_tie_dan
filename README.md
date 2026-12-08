@@ -11,6 +11,8 @@
 - 桌面端（Windows 为主，macOS 可用）：新建粘贴单、生成 PDF、打印或另存；
 - 手机端：与电脑同一局域网时扫码打开网页填单，无需安装 App；手机页不能选模板，
   建单跟随电脑端设定的当前模板；
+- 数据安全：桌面端可查看数据目录占用与单据数，导出/导入明文备份包，并更换数据
+  目录（多套数据各用各的，导入与更换均重启后生效）；
 - 存储：SQLite 本地数据库，PDF 按记录实时重新生成。
 
 ## 模板
@@ -29,6 +31,34 @@
   （版式与签名人语义不变），旧单仍按各自模板渲染。
 - 旧配置里的 `print.style` / `print.template` / `print.labels` 旧模板键同样自动迁移；
   新增 `print.color`（默认 `#3F7F6E`）。
+
+### 从 v0.6.x 升级
+
+- 数据库 schema 仍为 v4，可直接覆盖升级；升级前建议先在「数据安全」页导出一份备份。
+- 数据目录默认位置不变（`ZTD_DATA_DIR` > 可执行文件同目录的 `zhan-tie-dan.data-dir`
+  指针文件 > 平台默认）；新指针文件只在主动「更换数据目录」后才会生成。
+
+## 数据安全
+
+桌面端「数据安全」页（导航位于「手机填单」之后）提供：
+
+- **占用查看**：数据目录路径（可复制）、数据库/配置/字体大小与合计占用、有效/已作废
+  单据数、schema 版本、上次自动备份时间与自动备份目录；
+- **导出备份**：生成 `zhan-tie-dan-backup-YYYYMMDD-HHmmss.zip` 明文备份包，内含
+  `manifest.json`（`format: zhan-tie-dan-backup-v1`，附 schema 版本、导出时间、单据数
+  与当前模板）、`zhan-tie-dan.db`（`VACUUM INTO` 一致性快照）与 `config.json`。
+  备份包**不加密**，包含全部单据与设置，请妥善保管；
+- **导入备份**：选择本应用导出的备份 zip，校验（条目、manifest、数据库完整性、版本
+  不高于当前程序）通过后暂存，**重启应用后生效**；重启时会先把当前数据自动备份到
+  数据目录的 `backups/pre-import-<时间>.zip`（自动备份只保留最近 5 个）；
+- **更换数据目录**：可选择空文件夹（新建一套空数据，适合另一个单位）或已有数据的
+  文件夹（接管使用），**重启应用后生效**；当前数据不会自动迁移，更换前建议先导出备份；
+- **多套数据**：每个数据目录各有一套数据库与配置，互不影响；导出包可在不同数据目录
+  或不同电脑之间导入恢复，互不冲突。
+
+数据目录解析优先级：`ZTD_DATA_DIR` 环境变量 > 可执行文件同目录的
+`zhan-tie-dan.data-dir` 指针文件（纯文本一行，相对路径按可执行文件目录解析）>
+平台默认（Windows 为 `%LOCALAPPDATA%\ZhanTieDan`，其他平台为启动目录下的 `data/`）。
 
 ## 下载
 
@@ -51,12 +81,13 @@ wails3 task build        # 产物在 bin/；Windows 也可用 scripts/build-wind
 Line Tools（macOS）、wails3 CLI（与 go.mod 中 wails 版本一致，当前 v3.0.0）。
 
 发布前冒烟：`cd frontend && npm run smoke:headless`（无头 Chromium 回归产物静态检查、
-4 模板变体与证明人字段/签字栏差异、预览渲染、窗口 resize 复渲染与旧 WebKit 缺失
-API 模拟；运行依赖见 [验收清单](docs/acceptance-checklist.md) 的 H 节）。
+4 模板变体与证明人字段/签字栏差异、预览渲染、窗口 resize 复渲染、旧 WebKit 缺失
+API 模拟与 GET /api/data/info 数据概况断言；运行依赖见 [验收清单](docs/acceptance-checklist.md)
+的 H 节）。
 
 发布前业务验收：`cd frontend && npm run acceptance:headless -- --browser=chromium`
 （macOS 可加 `--browser=webkit` 验证 WKWebView 形态）。脚本在真实 `-headless`
-服务上走完整业务路径（14 步，含 4 模板切换与预印颜色步骤），产出业务验收报告 HTML、
+服务上走完整业务路径（15 步，含 4 模板切换、预印颜色与数据安全步骤），产出业务验收报告 HTML、
 两段过程录像、示例 PDF 与用户教程（默认写入 `acceptance-out/`，查看方式见验收清单
 J 节）。CI 的三端 acceptance 矩阵执行的就是同一份脚本。
 

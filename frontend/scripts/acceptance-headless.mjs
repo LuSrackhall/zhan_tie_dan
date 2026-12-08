@@ -29,6 +29,8 @@
  *   11 摘要长度上限同源（接口下发上下限；两端计数；服务端上限/上限+1 边界）
  *   12 姓名长度口径（手机端含内部空格的超限姓名本地拦截且不发 POST；服务端 400）
  *   13 保存示例 PDF（%PDF- 魔数 + 服务端金额大写核对）
+ *   14 数据安全（页面概况与 /api/data/info 一致；导出 zip 魔数与条目结构；
+ *      损坏备份导入 400 invalid_backup）
  *
  * 页面异常（pageerror）并入判定：主流程 / 旧 API 模拟 / /m 三处都挂
  * page.on('pageerror')，全部汇总进最后一步「全程无页面异常」——任何一个来源
@@ -51,6 +53,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } f
 import os, { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { inflateRawSync } from "node:zlib";
 import {
   assertNameLengthRule,
   assertNoErrorPanel,
@@ -451,6 +454,73 @@ async function seedSlip(base) {
     throw new Error(`播种粘贴单失败：HTTP ${resp.status} ${await resp.text()}`);
   }
   return resp.json();
+}
+
+/** 与数据安全页 formatBytes 相同的 1024 进制人类可读格式（用于页面文本断言）。 */
+function formatBytesText(bytes) {
+  if (!Number.isFinite(bytes) || bytes <= 0) {
+    return "0 B";
+  }
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let value = bytes;
+  let index = 0;
+  while (value >= 1024 && index < units.length - 1) {
+    value /= 1024;
+    index += 1;
+  }
+  return index === 0 ? `${Math.round(value)} B` : `${value.toFixed(1)} ${units[index]}`;
+}
+
+/**
+ * 解析 zip 中央目录（只依赖 Node 内置能力，避免为验收脚本引入 unzip 依赖）。
+ * 返回 { name, method, compressedSize, localHeaderOffset } 列表。
+ */
+function readZipEntries(buf) {
+  let eocd = -1;
+  const searchStart = Math.max(0, buf.length - 22 - 65535);
+  for (let i = buf.length - 22; i >= searchStart; i -= 1) {
+    if (buf.readUInt32LE(i) === 0x06054b50) {
+      eocd = i;
+      break;
+    }
+  }
+  if (eocd < 0) {
+    throw new Error("不是有效 zip：未找到 End of Central Directory");
+  }
+  const entryCount = buf.readUInt16LE(eocd + 10);
+  let offset = buf.readUInt32LE(eocd + 16);
+  const entries = [];
+  for (let i = 0; i < entryCount; i += 1) {
+    if (buf.readUInt32LE(offset) !== 0x02014b50) {
+      throw new Error(`zip 中央目录第 ${i + 1} 项签名异常`);
+    }
+    const entry = {
+      method: buf.readUInt16LE(offset + 10),
+      compressedSize: buf.readUInt32LE(offset + 20),
+      localHeaderOffset: buf.readUInt32LE(offset + 42),
+      name: buf.subarray(offset + 46, offset + 46 + buf.readUInt16LE(offset + 28)).toString("utf8"),
+    };
+    entries.push(entry);
+    offset += 46 + buf.readUInt16LE(offset + 28) + buf.readUInt16LE(offset + 30) + buf.readUInt16LE(offset + 32);
+  }
+  return entries;
+}
+
+/** 读取 zip 条目内容（支持 stored/deflate，本应用备份包只用这两类）。 */
+function readZipEntry(buf, entry) {
+  const localHeaderOffset = entry.localHeaderOffset;
+  if (buf.readUInt32LE(localHeaderOffset) !== 0x04034b50) {
+    throw new Error(`zip 条目 ${entry.name} 的本地文件头签名异常`);
+  }
+  const dataStart = localHeaderOffset + 30 + buf.readUInt16LE(localHeaderOffset + 26) + buf.readUInt16LE(localHeaderOffset + 28);
+  const data = buf.subarray(dataStart, dataStart + entry.compressedSize);
+  if (entry.method === 0) {
+    return data;
+  }
+  if (entry.method === 8) {
+    return inflateRawSync(data);
+  }
+  throw new Error(`zip 条目 ${entry.name} 使用了不支持的压缩方法 ${entry.method}`);
 }
 
 async function main() {
@@ -1509,6 +1579,93 @@ async function main() {
           throw new Error(`服务端金额大写不符：${slip.amount_upper}`);
         }
         return `已保存 ${PDF_NAME}（${Math.round(buf.length / 1024)} KB），服务端大写「${slip.amount_upper}」`;
+      },
+    );
+
+    // 14 数据安全（概况 / 导出 / 导入校验）。
+    await runStep(
+      {
+        action: "数据安全（概况/导出/导入校验）",
+        expected:
+          "「数据安全」页显示数据目录、数据库大小与单据数且与 GET /api/data/info 一致；GET /api/data/export 返回 PK 魔数 zip、Content-Disposition 为 zhan-tie-dan-backup-YYYYMMDD-HHmmss.zip，zip 含 manifest.json / zhan-tie-dan.db / config.json 且 manifest.format=zhan-tie-dan-backup-v1；POST /api/data/import 传损坏文件返回 400 invalid_backup",
+        player: "main",
+        failurePage: () => page,
+      },
+      async (step) => {
+        const infoResp = await fetch(`${base}/api/data/info`);
+        if (!infoResp.ok) {
+          throw new Error(`GET /api/data/info 失败：HTTP ${infoResp.status} ${await infoResp.text()}`);
+        }
+        const info = await infoResp.json();
+        if (typeof info.data_dir !== "string" || info.data_dir === "") {
+          throw new Error(`GET /api/data/info 的 data_dir 为空：${JSON.stringify(info)}`);
+        }
+        if (!Number.isInteger(info.slip_count) || info.slip_count <= 0) {
+          throw new Error(`GET /api/data/info 的 slip_count 应大于 0，实际 ${info.slip_count}`);
+        }
+
+        await page.locator(".app-nav button", { hasText: "数据安全" }).click();
+        await page.locator(".data-safety .data-info").waitFor({ state: "visible", timeout: 10000 });
+        const dirPath = (await page.locator(".data-safety .data-dir-path").innerText()).trim();
+        if (dirPath !== info.data_dir) {
+          throw new Error(`数据安全页的数据目录应为 ${info.data_dir}，实际 ${dirPath}`);
+        }
+        const infoText = (await page.locator(".data-safety .data-info").innerText()).replace(/\s+/g, " ").trim();
+        const dbText = formatBytesText(info.db_bytes);
+        if (!infoText.includes(`数据库大小 ${dbText}`)) {
+          throw new Error(`数据安全页应显示数据库大小 ${dbText}，实际：${infoText}`);
+        }
+        if (!infoText.includes(`${info.slip_count} 有效 · ${info.voided_count} 已作废`)) {
+          throw new Error(`数据安全页应显示「${info.slip_count} 有效 · ${info.voided_count} 已作废」，实际：${infoText}`);
+        }
+        if (!infoText.includes(`v${info.schema_version}`)) {
+          throw new Error(`数据安全页应显示 schema 版本 v${info.schema_version}，实际：${infoText}`);
+        }
+        step.screenshots.push(
+          await capture(page, "数据安全页：数据目录、数据库大小与单据数（与 GET /api/data/info 一致）", {
+            selector: ".data-safety .data-info",
+          }),
+        );
+
+        const exportResp = await fetch(`${base}/api/data/export`);
+        if (!exportResp.ok) {
+          throw new Error(`GET /api/data/export 失败：HTTP ${exportResp.status} ${await exportResp.text()}`);
+        }
+        const disposition = exportResp.headers.get("content-disposition") ?? "";
+        if (!/attachment;\s*filename="?zhan-tie-dan-backup-\d{8}-\d{6}\.zip"?/i.test(disposition)) {
+          throw new Error(`导出备份的 Content-Disposition 文件名不符：${disposition}`);
+        }
+        const zipBuf = Buffer.from(await exportResp.arrayBuffer());
+        if (zipBuf.length < 4 || zipBuf.subarray(0, 4).toString("latin1") !== "PK\x03\x04") {
+          throw new Error("导出内容不是 zip（缺少 PK\\x03\\x04 魔数）");
+        }
+        const entries = readZipEntries(zipBuf);
+        const names = entries.map((entry) => entry.name);
+        for (const required of ["manifest.json", "zhan-tie-dan.db", "config.json"]) {
+          if (!names.includes(required)) {
+            throw new Error(`导出备份缺少条目 ${required}：${names.join(" / ")}`);
+          }
+        }
+        const manifestEntry = entries.find((entry) => entry.name === "manifest.json");
+        const manifest = JSON.parse(readZipEntry(zipBuf, manifestEntry).toString("utf8"));
+        if (manifest.format !== "zhan-tie-dan-backup-v1") {
+          throw new Error(`manifest.format 应为 zhan-tie-dan-backup-v1，实际 ${JSON.stringify(manifest.format)}`);
+        }
+
+        const badBackupPath = path.join(workDir, "invalid-backup.zip");
+        writeFileSync(badBackupPath, Buffer.from("this is definitely not a zip file", "utf8"));
+        const importResp = await fetch(`${base}/api/data/import`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ path: badBackupPath }),
+        });
+        const importBody = await importResp.json().catch(() => ({}));
+        if (importResp.status !== 400 || importBody.error !== "invalid_backup") {
+          throw new Error(
+            `损坏备份导入应返回 400 invalid_backup，实际 HTTP ${importResp.status} ${JSON.stringify(importBody)}`,
+          );
+        }
+        return `数据概况 data_dir=${info.data_dir}，db=${dbText}，单据 ${info.slip_count} 有效/${info.voided_count} 已作废，schema v${info.schema_version}；导出 zip ${Math.round(zipBuf.length / 1024)} KB，条目 ${names.join(" / ")}，manifest format=${manifest.format}；损坏备份返回 400 invalid_backup`;
       },
     );
 

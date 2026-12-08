@@ -26,6 +26,8 @@
  *  8. 姓名长度口径：经办人「19 字 + 1 个内部空格 + 1 字」在手机端被本地拦截并
  *     提示「最多 20 个字」、不发 POST，「20 字无空格」可建单；桌面端同一输入
  *     同样拦截；服务端对 21 个码点返回 400 field_too_long。
+ *  9. 数据安全：GET /api/data/info 基本断言——数据目录为绝对路径、数据库大小与
+ *     合计占用大于 0、单据数 ≥ 1、schema 版本 ≥ 4、备份目录非空、无待应用导入。
  *
  * 播种的粘贴单与手机表单都按「当前模板」（默认 simple-a4-hw）填齐必填项：金额、
  * 附件数与模板专有字段「证明人」缺一不可，摘要至少 6 个有效字。
@@ -439,6 +441,44 @@ async function checkNameLength(browser, baseUrl) {
 }
 
 /**
+ * 数据安全：GET /api/data/info 基本断言——数据目录为绝对路径、数据库大小与
+ * 合计占用大于 0、单据数 ≥ 1、schema 版本 ≥ 4、备份目录非空、无待应用导入。
+ */
+async function checkDataInfo(baseUrl) {
+  const resp = await fetch(`${baseUrl}/api/data/info`);
+  if (!resp.ok) {
+    throw new Error(`GET /api/data/info 失败：HTTP ${resp.status} ${await resp.text()}`);
+  }
+  const info = await resp.json();
+  if (typeof info.data_dir !== "string" || !path.isAbsolute(info.data_dir)) {
+    throw new Error(`GET /api/data/info 的 data_dir 应为绝对路径，实际 ${JSON.stringify(info.data_dir)}`);
+  }
+  if (!Number.isInteger(info.db_bytes) || info.db_bytes <= 0) {
+    throw new Error(`GET /api/data/info 的 db_bytes 应大于 0，实际 ${info.db_bytes}`);
+  }
+  if (!Number.isInteger(info.total_bytes) || info.total_bytes < info.db_bytes) {
+    throw new Error(`GET /api/data/info 的 total_bytes 应不小于 db_bytes，实际 ${info.total_bytes} vs ${info.db_bytes}`);
+  }
+  if (!Number.isInteger(info.slip_count) || info.slip_count < 1) {
+    throw new Error(`GET /api/data/info 的 slip_count 应至少为 1（已播种），实际 ${info.slip_count}`);
+  }
+  if (!Number.isInteger(info.schema_version) || info.schema_version < 4) {
+    throw new Error(`GET /api/data/info 的 schema_version 应至少为 4，实际 ${info.schema_version}`);
+  }
+  if (typeof info.backup_dir !== "string" || info.backup_dir === "") {
+    throw new Error(`GET /api/data/info 的 backup_dir 不应为空：${JSON.stringify(info.backup_dir)}`);
+  }
+  if (info.pending_import !== false) {
+    throw new Error(`GET /api/data/info 的 pending_import 应为 false，实际 ${info.pending_import}`);
+  }
+  record(
+    "GET /api/data/info 基本断言",
+    true,
+    `data_dir=${info.data_dir}；db_bytes=${info.db_bytes}；total_bytes=${info.total_bytes}；slip_count=${info.slip_count}；schema=v${info.schema_version}`,
+  );
+}
+
+/**
  * 对照模式：旧 API 删除模拟下预览「必须失败」（验证模拟本身有效）。
  * 若 canvas 在删除全集合后仍渲染成功，说明模拟没有生效或构建已自带降级。
  */
@@ -537,6 +577,9 @@ async function main() {
       finish(failed);
       return;
     }
+
+    // 数据安全：GET /api/data/info 基本断言（播种后单据数至少为 1）。
+    await checkDataInfo(baseUrl);
 
     // 2：模板注册表与 4 个变体（证明人字段与签字栏差异）。
     await checkTemplateVariants(browser, baseUrl);
