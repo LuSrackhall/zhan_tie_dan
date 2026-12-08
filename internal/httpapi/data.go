@@ -23,6 +23,7 @@ const maxBackupUpload = 1 << 30 // 1 GiB
 // dataInfoJSON 是 GET /api/data/info 的响应体。
 type dataInfoJSON struct {
 	DataDir       string `json:"data_dir"`
+	DataDirSource string `json:"data_dir_source"`
 	DBBytes       int64  `json:"db_bytes"`
 	ConfigBytes   int64  `json:"config_bytes"`
 	FontsBytes    int64  `json:"fonts_bytes"`
@@ -51,8 +52,13 @@ func (s *Server) handleDataInfo(w http.ResponseWriter, r *http.Request) {
 	if at, ok := datafs.LastBackupAt(s.cfg.DataDir); ok {
 		lastBackup = at.UTC().Format(time.RFC3339)
 	}
+	dataDirSource := s.cfg.DataDirSource
+	if dataDirSource == "" {
+		dataDirSource = config.DataDirSourceDefault
+	}
 	writeJSON(w, http.StatusOK, dataInfoJSON{
 		DataDir:       s.cfg.DataDir,
+		DataDirSource: dataDirSource,
 		DBBytes:       dbBytes,
 		ConfigBytes:   configBytes,
 		FontsBytes:    fontsBytes,
@@ -132,6 +138,11 @@ type changeDirRequest struct {
 // handleDataChangeDir 校验目标目录并写入数据目录指针（重启后生效）。
 // 管理类接口：仅本机可访问；headless 下同样可用（指针机制与窗口无关）。
 func (s *Server) handleDataChangeDir(w http.ResponseWriter, r *http.Request) {
+	if s.cfg.DataDirSource == config.DataDirSourceEnv || config.DataDirFromEnv() {
+		writeError(w, http.StatusBadRequest, "env_override",
+			"当前由环境变量 ZTD_DATA_DIR 指定数据目录，更换不会生效")
+		return
+	}
 	var req changeDirRequest
 	if !decodeJSONBody(w, r, &req) {
 		return
@@ -143,6 +154,10 @@ func (s *Server) handleDataChangeDir(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "database_too_new", err.Error())
 		case errors.Is(err, datafs.ErrInvalidDatabase):
 			writeError(w, http.StatusBadRequest, "invalid_database", err.Error())
+		case errors.Is(err, datafs.ErrInvalidConfig):
+			writeError(w, http.StatusBadRequest, "invalid_config", err.Error())
+		case errors.Is(err, datafs.ErrNotWritable):
+			writeError(w, http.StatusBadRequest, "not_writable", err.Error())
 		default:
 			writeError(w, http.StatusBadRequest, "invalid_path", err.Error())
 		}

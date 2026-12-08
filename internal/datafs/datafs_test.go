@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -616,6 +617,56 @@ func TestValidateChangeDir(t *testing.T) {
 	db.Close()
 	if _, err := ValidateChangeDir(tooNew); !errors.Is(err, ErrDatabaseTooNew) {
 		t.Fatalf("过高版本 err = %v", err)
+	}
+}
+
+func TestValidateChangeDirRejectsReadOnly(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 下不使用 chmod 模拟只读目录")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("root 可写任意目录")
+	}
+	dir := t.TempDir()
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	// 已存在的只读目录。
+	if _, err := ValidateChangeDir(dir); !errors.Is(err, ErrNotWritable) {
+		t.Fatalf("只读目录 err = %v, want ErrNotWritable", err)
+	}
+	// 不存在的新目录：最近已存在父目录只读。
+	if _, err := ValidateChangeDir(filepath.Join(dir, "new-data")); !errors.Is(err, ErrNotWritable) {
+		t.Fatalf("只读父目录 err = %v, want ErrNotWritable", err)
+	}
+}
+
+func TestValidateChangeDirRejectsInvalidConfig(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, config.FileName),
+		[]byte(`{"print":{"template":"no-such-template"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ValidateChangeDir(dir); !errors.Is(err, ErrInvalidConfig) {
+		t.Fatalf("非法配置 err = %v, want ErrInvalidConfig", err)
+	}
+	// 合法配置继续通过。
+	valid := t.TempDir()
+	writeTestConfig(t, valid, config.TemplateSimpleHW)
+	if _, err := ValidateChangeDir(valid); err != nil {
+		t.Fatalf("合法配置 err = %v", err)
+	}
+}
+
+func TestValidateChangeDirRejectsCorruptDatabase(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, store.DBFileName),
+		[]byte("this is not a sqlite database"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ValidateChangeDir(dir); !errors.Is(err, ErrInvalidDatabase) {
+		t.Fatalf("损坏数据库 err = %v, want ErrInvalidDatabase", err)
 	}
 }
 

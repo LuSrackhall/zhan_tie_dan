@@ -441,8 +441,9 @@ async function checkNameLength(browser, baseUrl) {
 }
 
 /**
- * 数据安全：GET /api/data/info 基本断言——数据目录为绝对路径、数据库大小与
- * 合计占用大于 0、单据数 ≥ 1、schema 版本 ≥ 4、备份目录非空、无待应用导入。
+ * 数据安全：GET /api/data/info 基本断言——数据目录为绝对路径、来源为
+ * env/pointer/default、数据库大小与合计占用大于 0、单据数 ≥ 1、schema
+ * 版本 ≥ 4、备份目录非空、无待应用导入。
  */
 async function checkDataInfo(baseUrl) {
   const resp = await fetch(`${baseUrl}/api/data/info`);
@@ -452,6 +453,9 @@ async function checkDataInfo(baseUrl) {
   const info = await resp.json();
   if (typeof info.data_dir !== "string" || !path.isAbsolute(info.data_dir)) {
     throw new Error(`GET /api/data/info 的 data_dir 应为绝对路径，实际 ${JSON.stringify(info.data_dir)}`);
+  }
+  if (!["env", "pointer", "default"].includes(info.data_dir_source)) {
+    throw new Error(`GET /api/data/info 的 data_dir_source 应为 env/pointer/default，实际 ${JSON.stringify(info.data_dir_source)}`);
   }
   if (!Number.isInteger(info.db_bytes) || info.db_bytes <= 0) {
     throw new Error(`GET /api/data/info 的 db_bytes 应大于 0，实际 ${info.db_bytes}`);
@@ -474,7 +478,7 @@ async function checkDataInfo(baseUrl) {
   record(
     "GET /api/data/info 基本断言",
     true,
-    `data_dir=${info.data_dir}；db_bytes=${info.db_bytes}；total_bytes=${info.total_bytes}；slip_count=${info.slip_count}；schema=v${info.schema_version}`,
+    `data_dir=${info.data_dir}（来源 ${info.data_dir_source}）；db_bytes=${info.db_bytes}；total_bytes=${info.total_bytes}；slip_count=${info.slip_count}；schema=v${info.schema_version}`,
   );
 }
 

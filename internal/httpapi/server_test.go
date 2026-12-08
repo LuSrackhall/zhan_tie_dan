@@ -71,10 +71,11 @@ func newTestEnv(t *testing.T, mutate ...func(*Options)) *testEnv {
 	t.Cleanup(func() { _ = st.Close() })
 
 	cfg := config.Config{
-		HTTP:     config.HTTP{Port: 6680},
-		Print:    config.Print{Template: config.TemplateSimpleHW},
-		DataDir:  dir,
-		FilePath: filepath.Join(dir, config.FileName),
+		HTTP:          config.HTTP{Port: 6680},
+		Print:         config.Print{Template: config.TemplateSimpleHW},
+		DataDir:       dir,
+		DataDirSource: config.DataDirSourceDefault,
+		FilePath:      filepath.Join(dir, config.FileName),
 	}
 	pdf := &stubPDF{body: []byte("%PDF-1.7 stub")}
 	opts := Options{

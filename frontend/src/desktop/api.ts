@@ -245,6 +245,8 @@ export function setTemplateLabels(
 export interface DataInfo {
   /** 当前数据目录的绝对路径。 */
   data_dir: string;
+  /** 数据目录来源：env（环境变量）、pointer（指针文件）或 default（平台默认）。 */
+  data_dir_source: string;
   db_bytes: number;
   config_bytes: number;
   fonts_bytes: number;
