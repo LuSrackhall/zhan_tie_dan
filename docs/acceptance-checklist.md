@@ -214,7 +214,7 @@ python3 -I scripts/package-acceptance.py --tag v0.0.0 \
 |---|---|---|---|
 | K-1 | 打开「数据安全」页（导航在「手机填单」之后） | 概况卡显示数据目录路径（可复制）与目录来源（环境变量/指针文件/平台默认）、数据库/配置/字体大小与合计占用、有效/已作废单据数、schema 版本与上次自动备份时间；路径与「更换数据目录」处的当前目录一致 | |
 | K-2 | 对照列表筛选核对单据数 | 概况卡「X 有效 · Y 已作废」与列表的状态筛选结果一致 | |
-| K-3 | 点「导出备份」并保存 | 得到 `zhan-tie-dan-backup-YYYYMMDD-HHmmss.zip`；解压后含 `manifest.json`、`zhan-tie-dan.db`、`config.json`；`manifest.json` 的 `format` 为 `zhan-tie-dan-backup-v1`、`app_schema_version` 与页面 schema 版本一致；数据库文件可用 SQLite 打开；界面明确提示备份为明文 | |
+| K-3 | 点「导出备份」并保存 | 得到 `zhan-tie-dan-backup-YYYYMMDD-HHmmss.zip`；解压后含 `manifest.json`、`zhan-tie-dan.db`、`config.json` 与 `fonts/`（自定义字体，如有）；`manifest.json` 的 `format` 为 `zhan-tie-dan-backup-v1`、`app_schema_version` 与页面 schema 版本一致、`font_count` 与 `fonts/` 内文件数一致；数据库文件可用 SQLite 打开；界面明确提示备份为明文 | |
 | K-4 | 用损坏/非 zip 文件调 `POST /api/data/import`（或选择该文件导入） | 返回 400 `invalid_backup`，页面显示中文错误；当前数据不变 | |
 | K-5 | 导入一份本应用导出的备份 | 校验通过后提示「已校验并暂存，重启应用后生效」；重启前页面顶部有 pending_import 提示；重启后当前数据被替换，`backups/pre-import-<时间>.zip` 生成；自动备份最多保留 5 个 | |
 | K-6 | 更换数据目录：选择空文件夹并确认 | 提示重启后生效；重启后应用在目标目录新建空库与默认配置；原数据目录不受影响 | |

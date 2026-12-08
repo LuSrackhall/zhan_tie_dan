@@ -289,7 +289,7 @@ function backupFilename(disposition: string): string {
   return "zhan-tie-dan-backup.zip";
 }
 
-/** 下载 GET /api/data/export 的备份 zip（包含全部单据与设置）。 */
+/** 下载 GET /api/data/export 的备份 zip（包含全部单据、设置与自定义字体）。 */
 export async function exportBackup(): Promise<BackupFile> {
   let res: Response;
   try {

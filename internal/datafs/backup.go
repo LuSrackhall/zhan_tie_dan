@@ -27,12 +27,14 @@ type BackupOptions struct {
 	Now time.Time
 }
 
-// Backup 是已准备好的备份：数据库快照与配置副本已落在临时目录，
+// Backup 是已准备好的备份：数据库快照、配置副本与自定义字体已落在临时目录，
 // WriteZip 负责输出 zip 并可由 HTTP 层在设置响应头后流式写出。
 type Backup struct {
 	dir          string
 	snapshotPath string
 	configPath   string
+	fontsDir     string
+	fontCount    int
 	manifest     Manifest
 	now          time.Time
 }
@@ -74,6 +76,24 @@ func PrepareBackup(opts BackupOptions) (*Backup, error) {
 		return nil, fmt.Errorf("读取配置文件 %s：%w", configSrc, err)
 	}
 
+	fontsSrc := filepath.Join(opts.DataDir, FontsDirName)
+	if info, err := os.Stat(fontsSrc); err == nil {
+		if !info.IsDir() {
+			cleanup()
+			return nil, fmt.Errorf("字体路径 %s 不是目录", fontsSrc)
+		}
+		b.fontsDir = filepath.Join(tmpDir, FontsDirName)
+		n, err := copyTree(fontsSrc, b.fontsDir)
+		if err != nil {
+			cleanup()
+			return nil, fmt.Errorf("复制自定义字体失败：%w", err)
+		}
+		b.fontCount = n
+	} else if !errors.Is(err, os.ErrNotExist) {
+		cleanup()
+		return nil, fmt.Errorf("读取字体目录 %s：%w", fontsSrc, err)
+	}
+
 	slipCount := 0
 	if b.snapshotPath != "" {
 		n, err := countSlips(b.snapshotPath)
@@ -93,11 +113,13 @@ func PrepareBackup(opts BackupOptions) (*Backup, error) {
 		ExportedAt:       now.UTC(),
 		SlipCount:        slipCount,
 		Template:         tmpl,
+		FontCount:        b.fontCount,
 	}
 	return b, nil
 }
 
-// WriteZip 把备份写成 zip：manifest.json、zhan-tie-dan.db（如有）、config.json（如有）。
+// WriteZip 把备份写成 zip：manifest.json、zhan-tie-dan.db（如有）、
+// config.json（如有）与 fonts/（自定义字体，如有）。
 func (b *Backup) WriteZip(w io.Writer) error {
 	zw := zip.NewWriter(w)
 	manifestData, err := json.MarshalIndent(b.manifest, "", "  ")
@@ -115,6 +137,11 @@ func (b *Backup) WriteZip(w io.Writer) error {
 	}
 	if b.configPath != "" {
 		if err := writeZipFile(zw, config.FileName, b.configPath, b.now); err != nil {
+			return err
+		}
+	}
+	if b.fontsDir != "" {
+		if err := writeZipTree(zw, FontsDirName, b.fontsDir, b.now); err != nil {
 			return err
 		}
 	}
@@ -165,6 +192,27 @@ func writeZipFile(zw *zip.Writer, name, path string, mod time.Time) error {
 		return fmt.Errorf("写入 zip 条目 %s 失败：%w", name, err)
 	}
 	return nil
+}
+
+// writeZipTree 把 srcDir 下的普通文件递归写入 zip，条目名以 prefix 开头。
+func writeZipTree(zw *zip.Writer, prefix, srcDir string, mod time.Time) error {
+	return filepath.WalkDir(srcDir, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return fmt.Errorf("读取备份目录 %s：%w", srcDir, err)
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		if !entry.Type().IsRegular() {
+			return nil
+		}
+		rel, err := filepath.Rel(srcDir, path)
+		if err != nil {
+			return err
+		}
+		name := prefix + "/" + filepath.ToSlash(rel)
+		return writeZipFile(zw, name, path, mod)
+	})
 }
 
 // Snapshot 使用 VACUUM INTO 把 dbPath 的一致性快照写到 destPath。
