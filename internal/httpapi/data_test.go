@@ -386,6 +386,89 @@ func TestDataDesktopBridges(t *testing.T) {
 	}
 }
 
+// crossSiteRequest 构造带跨站浏览器头的请求（不设置 Content-Type），
+// 模拟恶意网页用 no-cors fetch 或 HTML 表单发起的简单请求。
+func crossSiteRequest(method, target, body string) *http.Request {
+	req := newRequest(method, target, body, loopbackAddr)
+	req.Header.Set("Sec-Fetch-Site", "cross-site")
+	req.Header.Set("Origin", "https://evil.example")
+	return req
+}
+
+// TestDataPostRejectsCrossSiteNoContentType 覆盖 F-1：四个数据接口对无
+// Content-Type 的跨站简单请求必须 415（save-backup 按其自身 MIME 规则），
+// 且不产生任何状态变化——数据目录指针不变、导入不暂存、桌面动作不触发。
+func TestDataPostRejectsCrossSiteNoContentType(t *testing.T) {
+	var wrote string
+	fake := &fakeDesktop{canSave: true, pickDirPath: "/tmp/selected", pickDirOK: true}
+	env := newTestEnv(t, func(o *Options) {
+		o.Desktop = fake
+		o.DataDirPointer = func(dir string) error {
+			wrote = dir
+			return nil
+		}
+	})
+
+	cases := []struct {
+		name   string
+		target string
+		body   string
+		code   string
+	}{
+		{"import", "/api/data/import", `{"path":"/tmp/backup.zip"}`, "json_required"},
+		{"change-dir", "/api/data/change-dir", `{"path":"/tmp/new-data"}`, "json_required"},
+		{"pick-directory", "/api/data/pick-directory", `{"title":"选择数据目录"}`, "json_required"},
+		{"save-backup", "/api/data/save-backup?filename=x.zip", "PK\x03\x04", "zip_required"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := env.do(crossSiteRequest(http.MethodPost, tc.target, tc.body))
+			wantError(t, rec, http.StatusUnsupportedMediaType, tc.code)
+		})
+	}
+	if wrote != "" {
+		t.Fatalf("数据目录指针被改写：%q", wrote)
+	}
+	if fake.backupName != "" || fake.backupData != nil || fake.pickDirTitle != "" {
+		t.Fatalf("桌面动作被触发：save=%q pick=%q", fake.backupName, fake.pickDirTitle)
+	}
+	if datafs.PendingImport(env.srv.cfg.DataDir) {
+		t.Fatal("导入暂存不应被创建")
+	}
+}
+
+// TestAdminDataPostRejectsCrossSiteOrigin 覆盖跨站防护：即使 Content-Type
+// 合法，携带跨站 Origin/Sec-Fetch-Site 的管理类请求也必须 403；同源
+// Origin 与无浏览器头的本机调用不受影响。
+func TestAdminDataPostRejectsCrossSiteOrigin(t *testing.T) {
+	var wrote string
+	env := newTestEnv(t, func(o *Options) {
+		o.DataDirPointer = func(dir string) error {
+			wrote = dir
+			return nil
+		}
+	})
+	target := filepath.Join(t.TempDir(), "new-data")
+
+	req := postJSON("/api/data/change-dir", fmt.Sprintf(`{"path":%q}`, target), loopbackAddr)
+	req.Header.Set("Sec-Fetch-Site", "cross-site")
+	req.Header.Set("Origin", "https://evil.example")
+	wantError(t, env.do(req), http.StatusForbidden, "cross_site_forbidden")
+	if wrote != "" {
+		t.Fatalf("数据目录指针被改写：%q", wrote)
+	}
+
+	req = postJSON("/api/data/change-dir", fmt.Sprintf(`{"path":%q}`, target), loopbackAddr)
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	req.Header.Set("Origin", "http://127.0.0.1:6680")
+	if rec := env.do(req); rec.Code != http.StatusOK {
+		t.Fatalf("同源请求 status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if wrote != target {
+		t.Fatalf("wrote = %q, want %q", wrote, target)
+	}
+}
+
 func TestDataDesktopBridgesUnavailable(t *testing.T) {
 	env := newTestEnv(t)
 	rec := env.do(newRequest(http.MethodPost, "/api/data/save-backup?filename=x.zip", "PK\x03\x04", loopbackAddr))

@@ -305,11 +305,12 @@ func pathID(w http.ResponseWriter, r *http.Request) (string, bool) {
 	return id, true
 }
 
-// requireJSONContent 要求请求体类型为 application/json。空 Content-Type 放行：
-// create 端点必须有请求体，缺失类型会在 JSON 解码阶段被拒。其余类型返回 415，
-// 严格的类型校验挡住跨站表单伪造——HTML 表单无法携带 application/json。
+// requireJSONContent 要求请求体类型为 application/json。空 Content-Type 也
+// 拒绝：浏览器跨站 no-cors fetch 可用无类型的 Blob 构造 POST，不触发预检就
+// 能到达这里，放行空类型会让 CSRF 防线出现缺口。其余类型返回 415，严格的
+// 类型校验挡住跨站表单伪造——HTML 表单无法携带 application/json。
 func requireJSONContent(w http.ResponseWriter, r *http.Request) bool {
-	return checkJSONContent(w, r, false)
+	return checkJSONContent(w, r)
 }
 
 // requireJSONHeader 用于没有请求体的管理类 POST（作废/打印/另存）：
@@ -318,15 +319,12 @@ func requireJSONContent(w http.ResponseWriter, r *http.Request) bool {
 // application/json 后，跨站调用必须携带该类型、触发预检，而本服务不响应
 // CORS，预检失败，请求被浏览器拦下。
 func requireJSONHeader(w http.ResponseWriter, r *http.Request) bool {
-	return checkJSONContent(w, r, true)
+	return checkJSONContent(w, r)
 }
 
-func checkJSONContent(w http.ResponseWriter, r *http.Request, requireHeader bool) bool {
+func checkJSONContent(w http.ResponseWriter, r *http.Request) bool {
 	ct := r.Header.Get("Content-Type")
 	if ct == "" {
-		if !requireHeader {
-			return true
-		}
 		writeError(w, http.StatusUnsupportedMediaType, "json_required", "请求必须携带 Content-Type: application/json")
 		return false
 	}

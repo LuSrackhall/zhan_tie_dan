@@ -203,12 +203,12 @@ type pickDirectoryRequest struct {
 
 // handleDataPickDirectory 弹出桌面目录选择对话框。管理类接口：仅本机可访问。
 func (s *Server) handleDataPickDirectory(w http.ResponseWriter, r *http.Request) {
-	if s.desktop == nil || !s.desktop.CanSave() {
-		writeError(w, http.StatusServiceUnavailable, "desktop_unavailable", "选择目录仅在桌面应用内可用")
-		return
-	}
 	var req pickDirectoryRequest
 	if !decodeOptionalJSONBody(w, r, &req) {
+		return
+	}
+	if s.desktop == nil || !s.desktop.CanSave() {
+		writeError(w, http.StatusServiceUnavailable, "desktop_unavailable", "选择目录仅在桌面应用内可用")
 		return
 	}
 	title := strings.TrimSpace(req.Title)
