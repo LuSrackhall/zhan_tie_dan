@@ -41,15 +41,15 @@ const emit = defineEmits<{
       <span class="mono row-id">{{ slip.id }}</span>
       <span>{{ fieldLabel(slip.fields, "handler", "经办人") }}：{{ slip.handler }}</span>
       <span class="mono">{{ slip.slip_date ?? "—" }}</span>
-      <span>{{ sourceLabel(slip.source) }}</span>
-      <span>创建 {{ formatTime(slip.created_at) }}</span>
+      <span class="row-source">{{ sourceLabel(slip.source) }}</span>
+      <span class="row-created">创建 {{ formatTime(slip.created_at) }}</span>
       <span class="template-tag">{{ slip.template_name || slip.template_id }}</span>
       <Stamp :tone="slip.status === 'voided' ? 'voided' : 'valid'">
         {{ statusLabel(slip.status) }}
       </Stamp>
       <span v-if="slip.voided_at" class="voided-at">{{ formatTime(slip.voided_at) }} 作废</span>
     </div>
-    <div class="row-actions" @click.stop @dblclick.stop @keydown.stop>
+    <div class="row-actions" :class="{ 'is-open': confirming }" @click.stop @dblclick.stop @keydown.stop>
       <template v-if="confirming">
         <span class="confirm-text">确认作废？</span>
         <button
