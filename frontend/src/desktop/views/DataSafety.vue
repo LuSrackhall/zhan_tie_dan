@@ -198,12 +198,18 @@ async function confirmImport(): Promise<void> {
   const pendingPath = importPath.value;
   try {
     await importBackup(pendingPath);
-    showImportConfirm.value = false;
-    importPath.value = "";
-    notice.value = `备份已校验并暂存：${pendingPath}。重启应用后生效；当前数据会在重启时自动备份。`;
-    await refreshInfo();
   } catch (err) {
     actionError.value = errorMessage(err, "导入备份失败，请稍后重试");
+    busy.value = "";
+    return;
+  }
+  showImportConfirm.value = false;
+  importPath.value = "";
+  notice.value = `备份已校验并暂存：${pendingPath}。重启应用后生效；当前数据会在重启时自动备份。`;
+  try {
+    await refreshInfo();
+  } catch {
+    notice.value += "（数据概况刷新失败，可点右上角「刷新」重试。）";
   } finally {
     busy.value = "";
   }
