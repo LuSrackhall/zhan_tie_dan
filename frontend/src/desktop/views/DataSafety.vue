@@ -126,7 +126,7 @@ async function doExport(): Promise<void> {
     if (desktopAvailable.value) {
       const result = await saveBackupFile(backup.filename, backup.blob);
       notice.value = result.saved
-        ? `备份已保存：${backup.filename}（包含全部单据与设置）。`
+        ? `备份已保存：${backup.filename}（包含全部单据、设置与自定义字体）。`
         : "已取消导出。";
     } else {
       const url = URL.createObjectURL(backup.blob);
@@ -138,7 +138,7 @@ async function doExport(): Promise<void> {
       link.click();
       link.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-      notice.value = `已导出备份：${backup.filename}（包含全部单据与设置）。`;
+      notice.value = `已导出备份：${backup.filename}（包含全部单据、设置与自定义字体）。`;
     }
   } catch (err) {
     actionError.value = errorMessage(err, "导出备份失败，请稍后重试");
@@ -343,7 +343,7 @@ onBeforeUnmount(() => {
         <section class="settings-block export-backup">
           <h3>导出备份</h3>
           <p class="panel-sub">
-            备份包含全部单据与设置，是明文 zip 文件，可保存到 U 盘或网盘。
+            备份包含全部单据、设置与自定义字体，是明文 zip 文件，可保存到 U 盘或网盘。
           </p>
           <div class="data-block-actions">
             <button

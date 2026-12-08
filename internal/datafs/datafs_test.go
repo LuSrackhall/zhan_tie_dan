@@ -650,3 +650,345 @@ func TestStageImportAcceptsOldVersion(t *testing.T) {
 		t.Fatal("旧版本备份导入后应有暂存")
 	}
 }
+
+// TestApplyPendingImportPreservesCurrentConfigWhenBackupLacksConfig 验证 F-3：
+// 备份包不含 config.json 时，导入不得移动或删除当前设置。
+func TestApplyPendingImportPreservesCurrentConfigWhenBackupLacksConfig(t *testing.T) {
+	dataDir := t.TempDir()
+	oldStore := openTestStore(t, dataDir)
+	addTestSlip(t, oldStore, "保留设置旧单")
+	if err := oldStore.Close(); err != nil {
+		t.Fatal(err)
+	}
+	configBefore := []byte(`{"http":{"port":6680},"print":{"template":"standard-a4-rb","color":"#112233","labels":{"standard-a4-rb":{"summary":"自定义摘要"}}}}`)
+	if err := os.WriteFile(filepath.Join(dataDir, config.FileName), configBefore, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	newDB := testDBBytes(t, "无配置导入新单")
+	zipPath := filepath.Join(t.TempDir(), "no-config.zip")
+	writeTestZip(t, zipPath, []zipEntry{
+		{name: ManifestFileName, data: manifestBytes(t, BackupFormat, store.SchemaVersion())},
+		{name: store.DBFileName, data: newDB},
+	})
+	if err := StageImport(dataDir, zipPath); err != nil {
+		t.Fatalf("StageImport: %v", err)
+	}
+	applied, err := ApplyPendingImport(dataDir, time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatalf("ApplyPendingImport: %v", err)
+	}
+	if !applied {
+		t.Fatal("applied = false")
+	}
+	configAfter, err := os.ReadFile(filepath.Join(dataDir, config.FileName))
+	if err != nil {
+		t.Fatalf("读取导入后 config.json：%v", err)
+	}
+	if !bytes.Equal(configAfter, configBefore) {
+		t.Fatalf("无 config 备份导入后当前设置被改动：\nbefore=%s\nafter=%s", configBefore, configAfter)
+	}
+	reopened, err := store.Open(dataDir)
+	if err != nil {
+		t.Fatalf("打开替换后的库: %v", err)
+	}
+	defer reopened.Close()
+	list, err := reopened.ListSlips(context.Background(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 || list[0].Summary != "无配置导入新单" {
+		t.Fatalf("替换后数据 = %+v", list)
+	}
+}
+
+// TestApplyPendingImportCleansResidueWhenStagingLacksDB 验证 F-4：
+// 数据文件已替换但清理未完成（崩溃/删除失败）时，下次启动按完成残留清理，
+// 不因缺少暂存数据库而启动失败。
+func TestApplyPendingImportCleansResidueWhenStagingLacksDB(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		writeMarker bool
+	}{
+		{name: "完成标记存在", writeMarker: true},
+		{name: "数据目录已有可用数据库", writeMarker: false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dataDir := t.TempDir()
+			st := openTestStore(t, dataDir)
+			addTestSlip(t, st, "残留清理数据单")
+			if err := st.Close(); err != nil {
+				t.Fatal(err)
+			}
+			staging := filepath.Join(dataDir, StagingDirName)
+			if err := os.MkdirAll(staging, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(staging, ManifestFileName), manifestBytes(t, BackupFormat, store.SchemaVersion()), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if tt.writeMarker {
+				if err := os.WriteFile(filepath.Join(staging, StagingCompleteMarker), []byte("complete\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			applied, err := ApplyPendingImport(dataDir, time.Now())
+			if err != nil {
+				t.Fatalf("ApplyPendingImport: %v", err)
+			}
+			if applied {
+				t.Fatal("applied = true, want false（残留不应重复应用）")
+			}
+			if _, err := os.Stat(staging); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("暂存残留应被清理，stat err = %v", err)
+			}
+		})
+	}
+}
+
+// TestApplyPendingImportManifestDeleteFailureRetriesNextStart 验证 F-4：
+// 删除 manifest 失败时 os.RemoveAll 降级为 warning，本次导入仍成功；
+// 下次启动按完成残留重试清理。
+func TestApplyPendingImportManifestDeleteFailureRetriesNextStart(t *testing.T) {
+	dataDir := t.TempDir()
+	oldStore := openTestStore(t, dataDir)
+	addTestSlip(t, oldStore, "清理失败旧单")
+	if err := oldStore.Close(); err != nil {
+		t.Fatal(err)
+	}
+	writeTestConfig(t, dataDir, template.SimpleA4HW)
+
+	src := t.TempDir()
+	newStore := openTestStore(t, src)
+	addTestSlip(t, newStore, "清理失败新单")
+	if err := newStore.Close(); err != nil {
+		t.Fatal(err)
+	}
+	writeTestConfig(t, src, template.SimpleA4HW)
+	zipPath := filepath.Join(t.TempDir(), "new.zip")
+	if err := WriteBackupFile(BackupOptions{DataDir: src, Now: time.Now()}, zipPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := StageImport(dataDir, zipPath); err != nil {
+		t.Fatal(err)
+	}
+
+	staging := filepath.Join(dataDir, StagingDirName)
+	origRemoveAll := removeAll
+	removeAll = func(path string) error {
+		if path == staging {
+			// 模拟完成标记已删除、manifest 删除失败：仅剩 manifest 残留。
+			_ = os.Remove(filepath.Join(staging, StagingCompleteMarker))
+			return errors.New("injected remove failure")
+		}
+		return origRemoveAll(path)
+	}
+	t.Cleanup(func() { removeAll = origRemoveAll })
+
+	applied, err := ApplyPendingImport(dataDir, time.Now())
+	if err != nil {
+		t.Fatalf("清理失败不应让导入失败：%v", err)
+	}
+	if !applied {
+		t.Fatal("applied = false")
+	}
+	if _, err := os.Stat(filepath.Join(staging, ManifestFileName)); err != nil {
+		t.Fatalf("清理失败后应保留 manifest 残留供下次清理：%v", err)
+	}
+
+	removeAll = origRemoveAll
+	applied, err = ApplyPendingImport(dataDir, time.Now())
+	if err != nil {
+		t.Fatalf("下次启动清理: %v", err)
+	}
+	if applied {
+		t.Fatal("第二次启动不应重复应用导入")
+	}
+	if _, err := os.Stat(staging); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("暂存残留应被清理，stat err = %v", err)
+	}
+	reopened, err := store.Open(dataDir)
+	if err != nil {
+		t.Fatalf("打开替换后的库: %v", err)
+	}
+	defer reopened.Close()
+	list, err := reopened.ListSlips(context.Background(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 || list[0].Summary != "清理失败新单" {
+		t.Fatalf("替换后数据 = %+v", list)
+	}
+}
+
+// TestPrepareBackupIncludesFonts 验证 O-2：导出备份包含 fonts/ 与 manifest.font_count。
+func TestPrepareBackupIncludesFonts(t *testing.T) {
+	dataDir := t.TempDir()
+	st := openTestStore(t, dataDir)
+	addTestSlip(t, st, "字体备份数据单")
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	writeTestConfig(t, dataDir, template.SimpleA4HW)
+	if err := os.MkdirAll(filepath.Join(dataDir, FontsDirName, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, FontsDirName, "custom.ttf"), []byte("font-one"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, FontsDirName, "sub", "extra.otf"), []byte("font-two"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	b, err := PrepareBackup(BackupOptions{DataDir: dataDir, Now: time.Now()})
+	if err != nil {
+		t.Fatalf("PrepareBackup: %v", err)
+	}
+	defer b.Close()
+	var buf bytes.Buffer
+	if err := b.WriteZip(&buf); err != nil {
+		t.Fatalf("WriteZip: %v", err)
+	}
+	zr, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := map[string][]byte{}
+	for _, f := range zr.File {
+		rc, err := f.Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := io.ReadAll(rc)
+		rc.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		names[f.Name] = data
+	}
+	if got := names[FontsDirName+"/custom.ttf"]; string(got) != "font-one" {
+		t.Fatalf("备份缺少字体 custom.ttf：%q", got)
+	}
+	if got := names[FontsDirName+"/sub/extra.otf"]; string(got) != "font-two" {
+		t.Fatalf("备份缺少字体 sub/extra.otf：%q", got)
+	}
+	var manifest Manifest
+	if err := json.Unmarshal(names[ManifestFileName], &manifest); err != nil {
+		t.Fatal(err)
+	}
+	if manifest.FontCount != 2 {
+		t.Fatalf("manifest.font_count = %d, want 2", manifest.FontCount)
+	}
+}
+
+// TestApplyPendingImportRestoresFonts 验证 O-2：导入把备份内 fonts/ 合并到
+// 当前字体目录并覆盖同名文件，未涉及的现有字体保留。
+func TestApplyPendingImportRestoresFonts(t *testing.T) {
+	src := t.TempDir()
+	newStore := openTestStore(t, src)
+	addTestSlip(t, newStore, "字体导入新单")
+	if err := newStore.Close(); err != nil {
+		t.Fatal(err)
+	}
+	writeTestConfig(t, src, template.SimpleA4HW)
+	if err := os.MkdirAll(filepath.Join(src, FontsDirName, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, FontsDirName, "custom.ttf"), []byte("new-font"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(src, FontsDirName, "sub", "new.otf"), []byte("new-sub-font"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	zipPath := filepath.Join(t.TempDir(), "fonts.zip")
+	if err := WriteBackupFile(BackupOptions{DataDir: src, Now: time.Now()}, zipPath); err != nil {
+		t.Fatal(err)
+	}
+
+	dataDir := t.TempDir()
+	oldStore := openTestStore(t, dataDir)
+	addTestSlip(t, oldStore, "字体导入旧单")
+	if err := oldStore.Close(); err != nil {
+		t.Fatal(err)
+	}
+	writeTestConfig(t, dataDir, template.SimpleA4HW)
+	if err := os.MkdirAll(filepath.Join(dataDir, FontsDirName), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, FontsDirName, "custom.ttf"), []byte("old-font"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dataDir, FontsDirName, "existing.ttf"), []byte("keep-font"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := StageImport(dataDir, zipPath); err != nil {
+		t.Fatalf("StageImport: %v", err)
+	}
+	if _, err := ApplyPendingImport(dataDir, time.Now()); err != nil {
+		t.Fatalf("ApplyPendingImport: %v", err)
+	}
+
+	assertFileContent := func(rel, want string) {
+		t.Helper()
+		got, err := os.ReadFile(filepath.Join(dataDir, FontsDirName, filepath.FromSlash(rel)))
+		if err != nil {
+			t.Fatalf("读取字体 %s：%v", rel, err)
+		}
+		if string(got) != want {
+			t.Fatalf("字体 %s = %q, want %q", rel, got, want)
+		}
+	}
+	assertFileContent("custom.ttf", "new-font")
+	assertFileContent("existing.ttf", "keep-font")
+	assertFileContent("sub/new.otf", "new-sub-font")
+	reopened, err := store.Open(dataDir)
+	if err != nil {
+		t.Fatalf("打开替换后的库: %v", err)
+	}
+	defer reopened.Close()
+	list, err := reopened.ListSlips(context.Background(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 || list[0].Summary != "字体导入新单" {
+		t.Fatalf("替换后数据 = %+v", list)
+	}
+}
+
+// TestStageImportRejectsUnsafeFontEntries 验证 fonts/ 条目同样受路径与重复校验。
+func TestStageImportRejectsUnsafeFontEntries(t *testing.T) {
+	validDB := testDBBytes(t, "字体条目校验单")
+	tests := []struct {
+		name    string
+		entries []zipEntry
+	}{
+		{
+			name: "font path traversal",
+			entries: []zipEntry{
+				{name: ManifestFileName, data: manifestBytes(t, BackupFormat, store.SchemaVersion())},
+				{name: store.DBFileName, data: validDB},
+				{name: "fonts/../evil.ttf", data: []byte("x")},
+			},
+		},
+		{
+			name: "font duplicate after cleaning",
+			entries: []zipEntry{
+				{name: ManifestFileName, data: manifestBytes(t, BackupFormat, store.SchemaVersion())},
+				{name: store.DBFileName, data: validDB},
+				{name: "fonts/a.ttf", data: []byte("x")},
+				{name: "fonts//a.ttf", data: []byte("y")},
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dataDir := t.TempDir()
+			zipPath := filepath.Join(t.TempDir(), "backup.zip")
+			writeTestZip(t, zipPath, tt.entries)
+			if err := StageImport(dataDir, zipPath); !errors.Is(err, ErrInvalidBackup) {
+				t.Fatalf("StageImport err = %v, want ErrInvalidBackup", err)
+			}
+		})
+	}
+}

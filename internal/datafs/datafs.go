@@ -21,8 +21,13 @@ const (
 	BackupFormat = "zhan-tie-dan-backup-v1"
 	// StagingDirName 是数据目录下的导入暂存目录名。
 	StagingDirName = ".import-staging"
+	// StagingCompleteMarker 是暂存目录内的完成标记：数据文件替换完成后写入，
+	// 用于下次启动识别「已应用但清理失败」的暂存残留。
+	StagingCompleteMarker = ".complete"
 	// BackupDirName 是数据目录下的自动备份目录名。
 	BackupDirName = "backups"
+	// FontsDirName 是数据目录下的自定义字体目录名。
+	FontsDirName = "fonts"
 	// MaxEntryBytes 是导入包单个文件的大小上限（512MB）。
 	MaxEntryBytes int64 = 512 << 20
 	// KeepAutoBackups 是自动备份（导入前备份）的保留数量。
@@ -52,6 +57,8 @@ type Manifest struct {
 	ExportedAt       time.Time `json:"exported_at"`
 	SlipCount        int       `json:"slip_count"`
 	Template         string    `json:"template"`
+	// FontCount 是备份内自定义字体文件数（fonts/ 目录，无字体时为 0）。
+	FontCount int `json:"font_count"`
 }
 
 // BackupDir 返回数据目录下的备份目录路径。
@@ -138,4 +145,38 @@ func copyFile(src, dest string) error {
 		return fmt.Errorf("关闭 %s：%w", dest, err)
 	}
 	return nil
+}
+
+// copyTree 递归复制 srcDir 下的普通文件到 destDir，返回复制的文件数。
+// 符号链接与其他非常规文件会被跳过。
+func copyTree(srcDir, destDir string) (int, error) {
+	count := 0
+	err := filepath.WalkDir(srcDir, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		if !entry.Type().IsRegular() {
+			return nil
+		}
+		rel, err := filepath.Rel(srcDir, path)
+		if err != nil {
+			return err
+		}
+		dest := filepath.Join(destDir, rel)
+		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+			return err
+		}
+		if err := copyFile(path, dest); err != nil {
+			return err
+		}
+		count++
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return count, nil
 }
