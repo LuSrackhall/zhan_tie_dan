@@ -1113,13 +1113,16 @@ async function main() {
       {
         action: "版本号、全屏布局与导航结构",
         expected:
-          "顶栏 .app-version 可见且文本非空（dev 构建为 dev，允许 v 前缀）；.app-nav 恰 3 个页签（粘贴单列表/模板设置/数据安全），无手机填单/新建粘贴单；列表页 .list-toolbar 含新建粘贴单与手机填单，点手机填单进入 .mobile-entry 后可返回列表；列表行存在常驻 .row-chevron；1920×1080 与 2560×1440 下 .app-main 左边缘 x≤24 且宽度 ≥ 视口宽−48，无横向滚动",
+          "顶栏 .app-version 可见且文本非空（dev 构建为 dev，允许 v 前缀）；.app-nav 恰 3 个页签（粘贴单列表/模板设置/数据安全），无手机填单/新建粘贴单；列表页 .list-toolbar 含新建粘贴单与手机填单，点手机填单进入 .mobile-entry 后可返回列表；列表行存在常驻 .row-chevron；.list-table-head 表头含 7 列；.list-search 输入单号后仅剩该行；金额排序后首行金额最大；1920×1080 与 2560×1440 下 .app-main 左边缘 x≤24 且宽度 ≥ 视口宽−48，无横向滚动",
         player: "main",
         failurePage: () => page,
       },
       async (step) => {
         await page.locator(".app-nav button", { hasText: "粘贴单列表" }).click();
         await page.locator(".list-panel").waitFor({ state: "visible", timeout: 10000 });
+        // 上一步把视口缩到 1020×640（窄屏卡片布局），先恢复桌面宽度再核对表头与排序。
+        await page.setViewportSize({ width: 1440, height: 960 });
+        await delay(150);
 
         const versionEl = page.locator(".app-version");
         await versionEl.waitFor({ state: "visible", timeout: 10000 });
@@ -1155,6 +1158,56 @@ async function main() {
           throw new Error("列表行缺少常驻查看指示 .row-chevron");
         }
 
+        const tableHead = page.locator(".list-table-head");
+        if ((await tableHead.count()) !== 1) {
+          throw new Error("列表页缺少表头 .list-table-head");
+        }
+        const headText = (await tableHead.innerText()).replace(/\s+/g, " ").trim();
+        for (const label of ["日期", "事由", "金额", "经办人", "模板", "状态", "操作"]) {
+          if (!headText.includes(label)) {
+            throw new Error(`列表表头缺少「${label}」列：${headText}`);
+          }
+        }
+
+        const search = page.locator(".list-search");
+        const rowCountBeforeSearch = await page.locator(".slip-row").count();
+        if (rowCountBeforeSearch < 2) {
+          throw new Error(`搜索/排序断言需要至少 2 张单据，实际 ${rowCountBeforeSearch} 张`);
+        }
+        await search.fill(seed.id);
+        await page.waitForFunction(() => document.querySelectorAll(".slip-row").length === 1, null, { timeout: 5000 });
+        const filteredRows = page.locator(".slip-row");
+        if (!(await filteredRows.first().innerText()).includes(seed.id)) {
+          throw new Error(`按单号 ${seed.id} 搜索后仅剩的行不是该单`);
+        }
+        await search.fill("");
+        await page.waitForFunction(
+          (count) => document.querySelectorAll(".slip-row").length === count,
+          rowCountBeforeSearch,
+          { timeout: 5000 },
+        );
+
+        const parseAmounts = (texts) =>
+          texts
+            .map((text) => text.replace(/[^0-9.-]/g, ""))
+            .filter((text) => text !== "")
+            .map((text) => Number.parseFloat(text));
+        const amounts = parseAmounts(await page.locator(".slip-row .amount-lower").allInnerTexts());
+        if (amounts.length < 2) {
+          throw new Error(`金额排序断言需要至少 2 张带金额的单据，实际 ${amounts.length} 张`);
+        }
+        await page.locator(".list-table-head .sort-btn", { hasText: "金额" }).click();
+        await delay(100);
+        const sortedTexts = await page.locator(".slip-row .amount-lower").allInnerTexts();
+        const sortedAmounts = parseAmounts(sortedTexts);
+        const maxAmount = Math.max(...amounts);
+        if (sortedAmounts[0] !== maxAmount) {
+          throw new Error(`按金额排序后首行应为最大金额 ${maxAmount}，实际 ${sortedAmounts[0]}（${sortedTexts.join(" / ")}）`);
+        }
+        // 恢复默认创建时间倒序，不影响后续步骤的列表形态。
+        await page.locator(".list-table-head .sort-btn", { hasText: "创建时间" }).click();
+        await delay(100);
+
         const layoutResults = [];
         for (const size of [
           { width: 1920, height: 1080 },
@@ -1181,7 +1234,7 @@ async function main() {
         await page.setViewportSize({ width: 1440, height: 960 });
         await delay(150);
 
-        return `版本 ${versionText}；导航 ${navLabels.join(" / ")}；工具栏含新建粘贴单与手机填单且可返回；行查看指示 ${chevronCount} 个；${layoutResults.join("；")}`;
+        return `版本 ${versionText}；导航 ${navLabels.join(" / ")}；工具栏含新建粘贴单与手机填单且可返回；行查看指示 ${chevronCount} 个；表头 7 列、搜索过滤与金额排序通过；${layoutResults.join("；")}`;
       },
     );
 
