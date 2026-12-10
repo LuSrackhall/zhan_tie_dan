@@ -23,9 +23,9 @@ const FILTERS: { value: Filter; label: string }[] = [
   { value: "all", label: "全部" },
 ];
 
-// 主从布局的断点：与 desktop.css 里的 @media (max-width: 1099px) 保持一致。
+// 主从布局的断点：与 desktop.css 里的 @media (max-width: 1199px) 保持一致。
 // 窄屏退化为单列，没有右侧预览可看，点击行直接进入全屏预览。
-const NARROW_QUERY = "(max-width: 1099px)";
+const NARROW_QUERY = "(max-width: 1199px)";
 const narrow = ref(false);
 let media: MediaQueryList | null = null;
 

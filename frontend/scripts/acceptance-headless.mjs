@@ -23,6 +23,10 @@
  *   6 resize 与返回重进复渲染
  *   7 版本号、全屏布局与导航结构（.app-version 非空；.app-nav 恰 3 页签；
  *     列表页工具栏含新建粘贴单与手机填单并可返回；列表行常驻 .row-chevron；
+ *     .list-table-head 表头 7 列；.list-search 输入单号后仅剩该行；金额排序后
+ *     首行金额最大；1100×800 / 1150×800 / 1180×800 下 .list-table 无水平溢出、
+ *     行操作区不压住 .preview-pane（若可见）、「打开」按钮可见可点；
+ *     1200×800 / 1280×800 / 1440×900 下表格完整放下、行操作区不超出 .list-main；
  *     1920×1080 / 2560×1440 下 .app-main 铺满）
  *   8 旧 API 全集合删除模拟（page + worker realm，含 workerChunkServed 断言）
  *   9 /m 手机页建单与预览（无模板选择控件；建单跟随当前模板；桌面列表
@@ -1113,7 +1117,7 @@ async function main() {
       {
         action: "版本号、全屏布局与导航结构",
         expected:
-          "顶栏 .app-version 可见且文本非空（dev 构建为 dev，允许 v 前缀）；.app-nav 恰 3 个页签（粘贴单列表/模板设置/数据安全），无手机填单/新建粘贴单；列表页 .list-toolbar 含新建粘贴单与手机填单，点手机填单进入 .mobile-entry 后可返回列表；列表行存在常驻 .row-chevron；.list-table-head 表头含 7 列；.list-search 输入单号后仅剩该行；金额排序后首行金额最大；1920×1080 与 2560×1440 下 .app-main 左边缘 x≤24 且宽度 ≥ 视口宽−48，无横向滚动",
+          "顶栏 .app-version 可见且文本非空（dev 构建为 dev，允许 v 前缀）；.app-nav 恰 3 个页签（粘贴单列表/模板设置/数据安全），无手机填单/新建粘贴单；列表页 .list-toolbar 含新建粘贴单与手机填单，点手机填单进入 .mobile-entry 后可返回列表；列表行存在常驻 .row-chevron；.list-table-head 表头含 7 列；.list-search 输入单号后仅剩该行；金额排序后首行金额最大；1100×800 / 1150×800 / 1180×800 下 .list-table 无水平溢出，若 .preview-pane 可见则 .row-cell-actions 右边缘 ≤ .preview-pane 左边缘，「打开」按钮可见可点；1200×800 / 1280×800 / 1440×900 下 .list-table 无水平溢出且 .row-cell-actions 右边缘 ≤ .list-main 右边缘；1920×1080 与 2560×1440 下 .app-main 左边缘 x≤24 且宽度 ≥ 视口宽−48，无横向滚动",
         player: "main",
         failurePage: () => page,
       },
@@ -1231,10 +1235,81 @@ async function main() {
           layoutResults.push(`${size.width}x${size.height} x=${Math.round(box.x)} width=${Math.round(box.width)}`);
           step.screenshots.push(await capture(page, `${size.width}x${size.height} 全屏铺满`));
         }
+        const breakpointResults = [];
+        for (const size of [
+          { width: 1100, height: 800 },
+          { width: 1150, height: 800 },
+          { width: 1180, height: 800 },
+        ]) {
+          await page.setViewportSize(size);
+          await delay(250);
+          const tableMetrics = await page.locator(".list-table").evaluate((el) => ({
+            scrollWidth: el.scrollWidth,
+            clientWidth: el.clientWidth,
+          }));
+          if (tableMetrics.scrollWidth > tableMetrics.clientWidth + 1) {
+            throw new Error(
+              `${size.width}×${size.height} 下 .list-table 水平溢出：scrollWidth=${tableMetrics.scrollWidth} > clientWidth=${tableMetrics.clientWidth}`,
+            );
+          }
+          const previewPane = page.locator(".preview-pane");
+          if (await previewPane.isVisible().catch(() => false)) {
+            const actionsBox = await page.locator(".slip-row .row-cell-actions").first().boundingBox();
+            const previewBox = await previewPane.boundingBox();
+            if (!actionsBox || !previewBox) {
+              throw new Error(`${size.width}×${size.height} 下无法测量行操作区或 .preview-pane`);
+            }
+            if (actionsBox.x + actionsBox.width > previewBox.x + 0.5) {
+              throw new Error(
+                `${size.width}×${size.height} 下 .row-cell-actions 与 .preview-pane 重叠：右边缘 ${(actionsBox.x + actionsBox.width).toFixed(1)} > 预览左边缘 ${previewBox.x.toFixed(1)}`,
+              );
+            }
+          }
+          const openButton = page.locator(".slip-row .row-open-btn").first();
+          if (!(await openButton.isVisible())) {
+            throw new Error(`${size.width}×${size.height} 下「打开」按钮不可见`);
+          }
+          await openButton.click({ trial: true });
+          breakpointResults.push(`${size.width}×${size.height} 无溢出`);
+          step.screenshots.push(
+            await capture(page, `${size.width}×${size.height} 列表断点布局（卡片）`, { selector: ".list-panel" }),
+          );
+        }
+        for (const size of [
+          { width: 1200, height: 800 },
+          { width: 1280, height: 800 },
+          { width: 1440, height: 900 },
+        ]) {
+          await page.setViewportSize(size);
+          await delay(250);
+          const tableMetrics = await page.locator(".list-table").evaluate((el) => ({
+            scrollWidth: el.scrollWidth,
+            clientWidth: el.clientWidth,
+          }));
+          if (tableMetrics.scrollWidth > tableMetrics.clientWidth + 1) {
+            throw new Error(
+              `${size.width}×${size.height} 下 .list-table 水平溢出：scrollWidth=${tableMetrics.scrollWidth} > clientWidth=${tableMetrics.clientWidth}`,
+            );
+          }
+          const actionsBox = await page.locator(".slip-row .row-cell-actions").first().boundingBox();
+          const mainBox = await page.locator(".list-main").boundingBox();
+          if (!actionsBox || !mainBox) {
+            throw new Error(`${size.width}×${size.height} 下无法测量行操作区或 .list-main`);
+          }
+          if (actionsBox.x + actionsBox.width > mainBox.x + mainBox.width + 0.5) {
+            throw new Error(
+              `${size.width}×${size.height} 下 .row-cell-actions 超出 .list-main：右边缘 ${(actionsBox.x + actionsBox.width).toFixed(1)} > ${(mainBox.x + mainBox.width).toFixed(1)}`,
+            );
+          }
+          breakpointResults.push(`${size.width}×${size.height} 表格完整`);
+          step.screenshots.push(
+            await capture(page, `${size.width}×${size.height} 列表断点布局（表格）`, { selector: ".list-panel" }),
+          );
+        }
         await page.setViewportSize({ width: 1440, height: 960 });
         await delay(150);
 
-        return `版本 ${versionText}；导航 ${navLabels.join(" / ")}；工具栏含新建粘贴单与手机填单且可返回；行查看指示 ${chevronCount} 个；表头 7 列、搜索过滤与金额排序通过；${layoutResults.join("；")}`;
+        return `版本 ${versionText}；导航 ${navLabels.join(" / ")}；工具栏含新建粘贴单与手机填单且可返回；行查看指示 ${chevronCount} 个；表头 7 列、搜索过滤与金额排序通过；${breakpointResults.join("；")}；${layoutResults.join("；")}`;
       },
     );
 
