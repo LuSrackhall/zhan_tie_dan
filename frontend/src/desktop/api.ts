@@ -1,6 +1,6 @@
 // 桌面页与本机 HTTP 服务的接口封装。
-// 所有请求都走同源相对路径：生产环境由 Wails 进程内资产通道路由到本机
-// 服务，dev 模式由 Vite 代理 /api、/healthz 到 Go 服务。
+// 所有请求都走同源相对路径：生产环境由本机 TCP 服务直接提供页面与接口，
+// dev 模式由 Vite 代理 /api、/healthz 到 Go 服务。
 
 /** 字段的数据类型（与 internal/template 的 FieldKind 对应）。 */
 export type FieldKind = "date" | "text" | "summary" | "amount" | "count";

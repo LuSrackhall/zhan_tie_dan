@@ -100,7 +100,11 @@ func (s *Server) handleSlipEvents(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 
 	events, unsubscribe := s.slipEvents.subscribe()
-	defer unsubscribe()
+	s.logger.Info("SSE 已连接", "subscribers", s.slipEvents.subscriberCount())
+	defer func() {
+		unsubscribe()
+		s.logger.Info("SSE 已断开", "subscribers", s.slipEvents.subscriberCount())
+	}()
 
 	// 立即写一条注释并 flush，让客户端尽快确认连接已建立。
 	if _, err := fmt.Fprint(w, ": connected\n\n"); err != nil {

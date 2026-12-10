@@ -1,5 +1,5 @@
 // Package httpapi 提供本机 HTTP 服务：/app 桌面页、/m 手机页与 /api 接口，
-// 桌面窗口也经 Wails 的进程内资产通道复用同一 Handler。
+// 桌面窗口经本机 TCP 直连同一服务。
 package httpapi
 
 import (
@@ -212,7 +212,7 @@ func New(opts Options) *Server {
 	return s
 }
 
-// Handler 返回服务的根 Handler，供 TCP 监听与 Wails 资产通道共用。
+// Handler 返回服务的根 Handler，供 TCP 监听与测试使用。
 func (s *Server) Handler() http.Handler {
 	return s.http.Handler
 }
