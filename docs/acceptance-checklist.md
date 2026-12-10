@@ -231,7 +231,7 @@ python3 -I scripts/package-acceptance.py --tag v0.0.0 \
 | K-8 | 多套数据演练：分别在两个数据目录各建一张单，来回切换 | 两套数据互不混杂；在 A 目录导出的备份可导入 B 目录（重启后生效），单据不冲突 | |
 | K-9 | 核对数据目录指针：用户级 `os.UserConfigDir()/ZhanTieDan/zhan-tie-dan.data-dir` 与旧版 exe 同目录的 `zhan-tie-dan.data-dir` | 优先级 `ZTD_DATA_DIR` > 用户级指针 > 旧 exe 同目录指针（读取成功后自动迁移到用户级）> 平台默认符合 README「数据安全」章节说明；指针为相对路径时按指针文件所在目录解析 | |
 | K-10 | 在 `ZTD_DATA_DIR` 生效时调用 `POST /api/data/change-dir` | 返回 400 `env_override`，提示「当前由环境变量 ZTD_DATA_DIR 指定数据目录，更换不会生效」；指针文件不被写入；数据安全页目录来源显示为环境变量 | |
-| K-11 | 从旧版升级：把旧版 exe 同目录的 `zhan-tie-dan.data-dir`（指向已有数据目录）放到新版 exe 同目录后启动 | 用户级位置 `os.UserConfigDir()/ZhanTieDan/zhan-tie-dan.data-dir` 自动生成且内容与旧指针一致；列表沿用旧数据目录的数据；删除旧指针后重启仍使用该目录（用户级指针优先） | |
+| K-11 | 从旧版升级：把旧版 exe 同目录的 `zhan-tie-dan.data-dir`（指向已有数据目录）放到新版 exe 同目录后启动 | 用户级位置 `os.UserConfigDir()/ZhanTieDan/zhan-tie-dan.data-dir` 自动生成且内容与旧指针的解析结果一致（相对路径会按旧 exe 目录解析为绝对路径）；列表沿用旧数据目录的数据；删除旧指针后重启仍使用该目录（用户级指针优先） | |
 | K-12 | 模拟升级后列表为空（旧指针不在新 exe 同目录）：在「数据安全 → 更换数据目录」选择旧数据目录并重启 | 列表恢复为旧数据；用户级指针指向该目录；README「升级后列表为空」恢复说明可照做 | |
 
 ## L. 网络设置与固定端口（v0.7.2 新增）
