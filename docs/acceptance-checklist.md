@@ -1,16 +1,17 @@
-# 验收清单：Windows / macOS 真机（粘贴单 v0.7.1）
+# 验收清单：Windows / macOS 真机（粘贴单 v0.7.2）
 
 > 使用方式：发布/部署前在目标电脑上按清单逐项执行，把每项结果
 > （通过/失败 + 备注）记入「实测结果」列。失败项应回到对应实现或
 > [`docs/deployment-windows.md`](./deployment-windows.md) /
 > [`docs/deployment-macos.md`](./deployment-macos.md) 的排查章节处理后再验。
 >
-> 适用版本 v0.7.1（桌面端全屏铺满 + 导航收敛 + 版本号显示）：在 v0.7.0（数据安全 +
-> 桌面端布局密度重做）基础上，桌面窗口默认最大化、各页面宽屏铺满；顶栏收敛为
-> 「粘贴单列表 / 模板设置 / 数据安全」三个页签，「新建粘贴单」「手机填单」下沉到
-> 列表页工具栏；顶栏小字、窗口标题、数据安全页与备份 manifest 显示程序版本。
-> 数据库 schema 仍为 v4，可从 v0.6.x/v0.7.0 直接覆盖升级（升级前建议先在
-> 「数据安全」页导出备份）。
+> 适用版本 v0.7.2（固定端口与端口设置）：桌面端固定监听配置端口（默认 6680，
+> 1024–65535），端口被占用时不再静默顺延，而是仅监听本机回环临时端口并在界面
+> 显示冲突横幅（二维码接口 503 `port_conflict`）；可在「数据安全 → 网络设置」与
+> 手机填单海报页修改端口，修改前确认「已打印的二维码海报将失效」，重启后生效；
+> `ZTD_HTTP_PORT` 覆盖时界面只读。在 v0.7.1（桌面端全屏铺满 + 导航收敛 + 版本号
+> 显示）基础上，数据库 schema 仍为 v4，可从 v0.6.x/v0.7.x 直接覆盖升级（升级前
+> 建议先在「数据安全」页导出备份）。
 > G 为 macOS 真机项（v0.1.1 热修：多网卡扫码与分发加固，仍适用）。
 >
 > 模板术语：内置四个模板——`simple-a4-hw`「简明粘贴单（经办人+证明人）」（默认）、
@@ -32,11 +33,11 @@
 |---|---|---|---|
 | A-1 | 在 Windows 构建机执行 `powershell -ExecutionPolicy Bypass -File scripts/build-windows.ps1` | 退出码 0；生成 `bin/zhan-tie-dan.exe`；打印大小与 SHA256 | |
 | A-2 | 执行 `... build-windows.ps1 -SmokeTest` | 冒烟测试通过：`/m/` 返回 200，进程自动退出 | |
-| A-3 | 把 exe 复制到目标电脑（无构建环境），双击运行 | 应用窗口打开并默认最大化，无 WebView2/依赖缺失报错；顶栏小字显示版本号（发布包为 v0.7.1，开发构建为 dev） | |
+| A-3 | 把 exe 复制到目标电脑（无构建环境），双击运行 | 应用窗口打开并默认最大化，无 WebView2/依赖缺失报错；顶栏小字显示版本号（发布包为 v0.7.2，开发构建为 dev） | |
 | A-4 | 首次启动后查看 `%LOCALAPPDATA%\ZhanTieDan\` | 自动生成 `config.json`、`zhan-tie-dan.db`（及 `-wal`/`-shm`） | |
 | A-5 | 首次启动时观察防火墙弹窗（或按文档 §5 建立入站规则） | 已放行专用网络 TCP 端口（默认 6680） | |
 | A-6 | 按部署文档 §3–§4 在一台**全新电脑**上完整走一遍安装流程 | 文档步骤可照做、无缺页；WebView2 检测与安装说明有效 | |
-| A-7 | 核对版本号展示：顶栏小字、窗口标题、数据安全页「数据概况」与导出备份 `manifest.json` | 四处版本一致（`app_version`）；窗口标题为「粘贴单 v0.7.1」；顶栏 `.app-version` 文本非空 | |
+| A-7 | 核对版本号展示：顶栏小字、窗口标题、数据安全页「数据概况」与导出备份 `manifest.json` | 四处版本一致（`app_version`）；窗口标题为「粘贴单 v0.7.2」；顶栏 `.app-version` 文本非空 | |
 
 ## B. 桌面端全链路（选模板 → 新建 → 预览 → 打印/另存）
 
@@ -152,7 +153,7 @@
 
 | 编号 | 步骤 | 预期结果 | 实测结果 |
 |---|---|---|---|
-| H-1 | 在 `frontend/` 下执行 `npm run smoke:headless`（脚本会自动 `npm run build`、`go build` 并启动隔离服务；依赖见下） | 全部检查 PASS，退出码 0：产物 `static{` 计数为 0；顶栏 `.app-version` 非空且恰 3 个页签（粘贴单列表 / 模板设置 / 数据安全）；模板下拉恰有 4 个新模板（顺序固定：simple-a4-hw / simple-a4-rb / standard-a4-hw / standard-a4-rb），各变体的证明人字段与签字栏数正确；/app 预览渲染出 canvas；resize 两次与「返回列表再进入」均有画面；删除 Safari 15 缺失 API 全集合（page/worker realm）后 /app 与 /m 预览仍正常渲染；`GET /api/data/info` 返回绝对数据目录、数据库大小与合计占用大于 0、单据数 ≥ 1、schema 版本 ≥ 4、备份目录非空且无待应用导入 | |
+| H-1 | 在 `frontend/` 下执行 `npm run smoke:headless`（脚本会自动 `npm run build`、`go build` 并启动隔离服务；依赖见下） | 全部检查 PASS，退出码 0：产物 `static{` 计数为 0；顶栏 `.app-version` 非空且恰 3 个页签（粘贴单列表 / 模板设置 / 数据安全）；模板下拉恰有 4 个新模板（顺序固定：simple-a4-hw / simple-a4-rb / standard-a4-hw / standard-a4-rb），各变体的证明人字段与签字栏数正确；/app 预览渲染出 canvas；resize 两次与「返回列表再进入」均有画面；删除 Safari 15 缺失 API 全集合（page/worker realm）后 /app 与 /m 预览仍正常渲染；`GET /api/app/info` 含 configured_port/effective_port/port_source/port_conflict/lan_available 且 `GET /api/settings/network` 返回 200（headless 为 env 来源）；`GET /api/data/info` 返回绝对数据目录、数据库大小与合计占用大于 0、单据数 ≥ 1、schema 版本 ≥ 4、备份目录非空且无待应用导入 | |
 | H-2 | 用对照模式验证模拟有效：在任意现代 pdf.js 构建（如修复前 7d723ce）上执行 `SMOKE_EXPECT_OLD_API_FAILURE=1 node scripts/smoke-headless.mjs`（对照模式不自动构建前端，需该树 `dist` 已构建） | 输出 PASS：模拟下预览必然失败（canvas 不出现，页面报 `TypeError: Promise.try is not a function` 或同类；且「worker realm 注入生效」断言通过） | |
 
 脚本依赖（开发机，不随发布包分发）：
@@ -227,6 +228,22 @@ python3 -I scripts/package-acceptance.py --tag v0.0.0 \
 | K-9 | 设置 `ZTD_DATA_DIR` 环境变量后启动（或核对可执行文件同目录的 `zhan-tie-dan.data-dir` 指针） | 优先级 `ZTD_DATA_DIR` > 指针文件 > 平台默认符合 README「数据安全」章节说明；指针为相对路径时按可执行文件目录解析 | |
 | K-10 | 在 `ZTD_DATA_DIR` 生效时调用 `POST /api/data/change-dir` | 返回 400 `env_override`，提示「当前由环境变量 ZTD_DATA_DIR 指定数据目录，更换不会生效」；指针文件不被写入；数据安全页目录来源显示为环境变量 | |
 
+## L. 网络设置与固定端口（v0.7.2 新增）
+
+> 目标：确认桌面模式使用**固定端口**语义——端口被占用时不再静默顺延，手机入口
+> 只在配置端口上可用；端口可在界面查看/修改，修改必须提示「已打印的二维码海报
+> 将失效」且重启后生效；`ZTD_HTTP_PORT` 覆盖时界面只读。
+
+| 编号 | 步骤 | 预期结果 | 实测结果 |
+|---|---|---|---|
+| L-1 | 打开「数据安全」页，查看「网络设置」区块 | 显示 `.network-settings`；`.network-port-current` 含配置端口与当前生效端口（默认均为 6680）；`.network-port-source` 显示「配置文件（config）」；修改端口输入框（1024–65535）与「保存端口」按钮可用 | |
+| L-2 | 在「网络设置」输入新端口（如 6700）并点「保存端口」，先在确认框点「取消」，再重复并点「确定」 | 第一次取消后不发请求、端口不变；第二次确认框文案必须含「已打印的二维码海报将失效」；确认后保存成功并显示「端口已保存为 6700，重启应用后生效；请重启后重新打印二维码海报。」；重启后生效端口变为 6700 | |
+| L-3 | 打开「手机填单」海报页，查看端口区 | 出现 `.poster-port`（配置端口与当前生效端口）与「修改端口」按钮；修改流程复用同一确认文案与重启提示 | |
+| L-4 | 用其它程序占住配置端口（如 6680）后启动桌面程序 | 桌面窗口正常打开；页面顶部出现 `.port-conflict-banner`，文案为「端口 6680 被占用，手机扫码填单当前不可用……」（`GET /api/app/info` 的 `port_conflict=port_in_use`、`lan_available=false`）；服务仅监听 `127.0.0.1` 临时回环端口，局域网其它设备无法访问；`GET /api/qrcode.png` 返回 503 `port_conflict`；释放端口并重启后恢复正常 | |
+| L-5 | 在第一个实例运行时再次双击启动程序（双开） | 第二个实例窗口提示「粘贴单已在运行。请使用已打开的窗口；如需重新打开，请先关闭正在运行的实例。」（`port_conflict=already_running`）；二维码入口不可用；关闭第二个实例不影响第一个 | |
+| L-6 | 设置 `ZTD_HTTP_PORT`（如 9100）后启动，打开「数据安全 → 网络设置」并尝试修改 | `.network-port-source` 显示「环境变量 ZTD_HTTP_PORT（env）」；输入框与「保存端口」均禁用；直接调 `PUT /api/settings/network` 返回 409 `env_override`，配置文件不被改写 | |
+| L-7 | 以 `-headless` 启动并占住配置端口 | headless 保留原有 10 个端口顺延行为，启动日志输出配置端口、实际端口与冲突状态；`/api/app/info` 的 `effective_port` 为实际端口 | |
+
 ## 结果汇总
 
 | 分区 | 通过 | 失败 | 备注 |
@@ -242,6 +259,7 @@ python3 -I scripts/package-acceptance.py --tag v0.0.0 \
 | I 发版后核验 | | | |
 | J 三端验收报告与教程包 | | | |
 | K 数据安全 | | | |
+| L 网络设置与固定端口 | | | |
 
 验收结论：☐ 通过　☐ 有条件通过（附问题清单）　☐ 不通过
 

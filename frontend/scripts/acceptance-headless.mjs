@@ -35,6 +35,9 @@
  *   14 保存示例 PDF（%PDF- 魔数 + 服务端金额大写核对）
  *   15 数据安全（页面概况与 /api/data/info 一致；导出 zip 魔数与条目结构；
  *      损坏备份导入 400 invalid_backup）
+ *   16 网络设置与端口风险提示（/api/app/info 端口字段；数据安全页 .network-settings
+ *      的端口与来源显示；env 覆盖时输入/保存禁用；手机填单页 .poster-port 与
+ *      「修改端口」；二维码 200；修改端口确认文案存在于构建产物）
  *
  * 页面异常（pageerror）并入判定：主流程 / 旧 API 模拟 / /m 三处都挂
  * page.on('pageerror')，全部汇总进最后一步「全程无页面异常」——任何一个来源
@@ -53,7 +56,7 @@
  * - ACCEPTANCE_KEEP=1 保留临时目录（服务数据/原始录像）便于排查。
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import os, { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1775,6 +1778,142 @@ async function main() {
           );
         }
         return `数据概况 data_dir=${info.data_dir}，db=${dbText}，单据 ${info.slip_count} 有效/${info.voided_count} 已作废，schema v${info.schema_version}；导出 zip ${Math.round(zipBuf.length / 1024)} KB，条目 ${names.join(" / ")}，manifest format=${manifest.format}；损坏备份返回 400 invalid_backup`;
+      },
+    );
+
+    // 16 网络设置与端口风险提示。
+    await runStep(
+      {
+        action: "网络设置与端口风险提示",
+        expected:
+          "GET /api/app/info 返回 configured_port/effective_port/port_source/port_conflict/lan_available；GET /api/settings/network 200 且端口与 app/info 一致；数据安全页 .network-settings 的 .network-port-current 含端口数字、.network-port-source 显示 env 来源（headless 由 ZTD_HTTP_PORT 指定）；env 覆盖下 .network-port-input 与 .network-port-save 均禁用且 PUT 返回 409 env_override；手机填单页出现 .poster-port（含配置/生效端口）与「修改端口」按钮（env 下禁用）；GET /api/qrcode.png 正常返回 200；构建产物包含「已打印的二维码海报将失效」确认文案",
+        player: "main",
+        failurePage: () => page,
+      },
+      async (step) => {
+        const infoResp = await fetch(`${base}/api/app/info`);
+        if (!infoResp.ok) {
+          throw new Error(`GET /api/app/info 失败：HTTP ${infoResp.status} ${await infoResp.text()}`);
+        }
+        const appInfo = await infoResp.json();
+        for (const key of ["configured_port", "effective_port"]) {
+          if (!Number.isInteger(appInfo[key]) || appInfo[key] < 1024 || appInfo[key] > 65535) {
+            throw new Error(`GET /api/app/info 的 ${key} 应为 1024–65535 的整数，实际 ${JSON.stringify(appInfo[key])}`);
+          }
+        }
+        if (!["config", "env"].includes(appInfo.port_source)) {
+          throw new Error(`GET /api/app/info 的 port_source 应为 config/env，实际 ${JSON.stringify(appInfo.port_source)}`);
+        }
+        if (appInfo.port_conflict !== "" || appInfo.lan_available !== true) {
+          throw new Error(`headless 正常监听下 port_conflict 应为空且 lan_available=true，实际 ${JSON.stringify(appInfo)}`);
+        }
+
+        const networkResp = await fetch(`${base}/api/settings/network`);
+        if (!networkResp.ok) {
+          throw new Error(`GET /api/settings/network 失败：HTTP ${networkResp.status} ${await networkResp.text()}`);
+        }
+        const network = await networkResp.json();
+        if (
+          network.port !== appInfo.configured_port ||
+          network.effective_port !== appInfo.effective_port ||
+          network.port_source !== appInfo.port_source ||
+          typeof network.restart_required !== "boolean"
+        ) {
+          throw new Error(`GET /api/settings/network 与 /api/app/info 不一致：${JSON.stringify(network)} vs ${JSON.stringify(appInfo)}`);
+        }
+
+        const envPut = await fetch(`${base}/api/settings/network`, {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ port: appInfo.configured_port === 65535 ? 65534 : appInfo.configured_port + 1 }),
+        });
+        const envPutBody = await envPut.json().catch(() => ({}));
+        if (envPut.status !== 409 || envPutBody.error !== "env_override") {
+          throw new Error(`env 覆盖下 PUT /api/settings/network 应返回 409 env_override，实际 HTTP ${envPut.status} ${JSON.stringify(envPutBody)}`);
+        }
+
+        await page.locator(".app-nav button", { hasText: "数据安全" }).click();
+        await page.locator(".data-safety .network-settings").waitFor({ state: "visible", timeout: 10000 });
+        await page.locator(".data-safety .network-port-current").waitFor({ state: "visible", timeout: 10000 });
+        const portCurrentText = (await page.locator(".data-safety .network-port-current").innerText()).replace(/\s+/g, " ").trim();
+        for (const port of [appInfo.configured_port, appInfo.effective_port]) {
+          if (!portCurrentText.includes(String(port))) {
+            throw new Error(`数据安全页 .network-port-current 应包含端口 ${port}：${portCurrentText}`);
+          }
+        }
+        const portSourceText = (await page.locator(".data-safety .network-port-source").innerText()).replace(/\s+/g, " ").trim();
+        if (!portSourceText.includes("env") || !portSourceText.includes("ZTD_HTTP_PORT")) {
+          throw new Error(`数据安全页 .network-port-source 应显示 env 来源（ZTD_HTTP_PORT）：${portSourceText}`);
+        }
+        const portInput = page.locator(".data-safety .network-port-input");
+        if ((await portInput.count()) !== 1 || !(await portInput.isDisabled())) {
+          throw new Error("env 覆盖下数据安全页 .network-port-input 应存在且禁用");
+        }
+        const portSave = page.locator(".data-safety .network-port-save");
+        if ((await portSave.count()) !== 1 || !(await portSave.isDisabled())) {
+          throw new Error("env 覆盖下数据安全页 .network-port-save 应存在且禁用");
+        }
+        step.screenshots.push(
+          await capture(page, "数据安全页网络设置：显示配置/生效端口与 env 来源，输入与保存均禁用", {
+            selector: ".data-safety .network-settings",
+          }),
+        );
+
+        await page.locator(".app-nav button", { hasText: "粘贴单列表" }).click();
+        await page.locator(".list-panel").waitFor({ state: "visible", timeout: 10000 });
+        await page.locator(".list-toolbar").getByRole("button", { name: "手机填单" }).click();
+        await page.locator(".mobile-entry").waitFor({ state: "visible", timeout: 10000 });
+        const posterPort = page.locator(".mobile-entry .poster-port");
+        await posterPort.waitFor({ state: "visible", timeout: 10000 });
+        await page.waitForFunction(
+          (expected) => (document.querySelector(".mobile-entry .poster-port")?.textContent ?? "").includes(expected),
+          String(appInfo.configured_port),
+          { timeout: 10000 },
+        );
+        const posterPortText = (await posterPort.innerText()).replace(/\s+/g, " ").trim();
+        for (const port of [appInfo.configured_port, appInfo.effective_port]) {
+          if (!posterPortText.includes(String(port))) {
+            throw new Error(`手机填单页 .poster-port 应包含端口 ${port}：${posterPortText}`);
+          }
+        }
+        const modifyBtn = page.locator(".mobile-entry").getByRole("button", { name: "修改端口" });
+        if ((await modifyBtn.count()) !== 1) {
+          throw new Error("手机填单页缺少「修改端口」按钮");
+        }
+        if (!(await modifyBtn.isDisabled())) {
+          throw new Error("env 覆盖下手机填单页「修改端口」按钮应禁用");
+        }
+        step.screenshots.push(
+          await capture(page, "手机填单页海报区：显示 .poster-port 与「修改端口」（env 下禁用）", {
+            selector: ".mobile-entry .poster-port-block",
+          }),
+        );
+
+        const qrResp = await fetch(`${base}/api/qrcode.png`);
+        if (qrResp.status !== 200) {
+          throw new Error(`正常状态下 GET /api/qrcode.png 应返回 200，实际 HTTP ${qrResp.status} ${await qrResp.text()}`);
+        }
+        const qrType = qrResp.headers.get("content-type") ?? "";
+        if (!qrType.startsWith("image/png")) {
+          throw new Error(`GET /api/qrcode.png 的 Content-Type 应为 image/png，实际 ${qrType || "空"}`);
+        }
+        const qrPort = qrResp.headers.get("x-effective-port");
+        if (qrPort !== String(appInfo.effective_port)) {
+          throw new Error(`GET /api/qrcode.png 的 X-Effective-Port 应为 ${appInfo.effective_port}，实际 ${qrPort}`);
+        }
+
+        const confirmCopy = "已打印的二维码海报将失效";
+        const assetsDir = path.join(distDir, "assets");
+        if (!existsSync(assetsDir)) {
+          throw new Error(`构建产物目录不存在：${assetsDir}`);
+        }
+        const bundleFiles = readdirSync(assetsDir).filter((name) => name.endsWith(".js"));
+        const confirmFound = bundleFiles.some((name) => readFileSync(path.join(assetsDir, name), "utf8").includes(confirmCopy));
+        if (!confirmFound) {
+          throw new Error(`构建产物中未找到修改端口确认文案「${confirmCopy}」`);
+        }
+
+        return `app/info：配置端口 ${appInfo.configured_port}、生效端口 ${appInfo.effective_port}、来源 ${appInfo.port_source}、无冲突；数据安全页端口/来源正确且 env 下输入与保存禁用（PUT 409 env_override）；手机页 .poster-port「${posterPortText}」与「修改端口」存在（禁用）；二维码 200（X-Effective-Port=${qrPort}）；确认文案存在于 ${bundleFiles.length} 个 JS 产物之一`;
       },
     );
 

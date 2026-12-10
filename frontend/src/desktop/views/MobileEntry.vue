@@ -1,16 +1,18 @@
 <script setup lang="ts">
 // 扫码页：二维码 + 状态 + 可打印的 A4 竖版海报（打印出来贴墙用）。
 
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import QrPoster from "../components/QrPoster.vue";
 import { formatTime } from "../format";
+import { getAppInfo, type AppInfo } from "../api";
+import { useNetworkSettings } from "../network";
 import { useTemplateSettings } from "../templates";
 
 // 二维码由后端按当前局域网 IP 实时生成（GET /api/qrcode.png），因此 IP 变化后
 // 重启应用或点击「刷新二维码」即可得到新地址。「最近一次手机访问」来自
 // GET /api/mobile-status（管理接口，仅本机可读），用于排查「扫码打不开」。
 
-type State = "loading" | "ready" | "no-lan" | "error";
+type State = "loading" | "ready" | "no-lan" | "conflict" | "error";
 
 const emit = defineEmits<{
   (e: "back"): void;
@@ -25,6 +27,39 @@ const candidates = ref<string[]>([]);
 const errorDetail = ref("");
 const lastSeenAt = ref<string | null>(null);
 const lastSeenIP = ref<string | null>(null);
+
+// 端口冲突横幅需要 app info 里的冲突类型与配置端口；读取失败时退回通用文案。
+const appInfo = ref<AppInfo | null>(null);
+
+const {
+  network,
+  loadError: networkLoadError,
+  saving: savingPort,
+  notice: networkNotice,
+  error: networkError,
+  envLocked,
+  refresh: refreshNetwork,
+  save: saveNetworkPort,
+} = useNetworkSettings();
+const portInput = ref("");
+const showPortEditor = ref(false);
+
+watch(network, (value) => {
+  if (value !== null) {
+    portInput.value = String(value.port);
+  }
+});
+
+const conflictMessage = computed(() => {
+  const info = appInfo.value;
+  if (info && info.port_conflict === "already_running") {
+    return "粘贴单已在运行。请使用已打开的窗口；如需重新打开，请先关闭正在运行的实例。";
+  }
+  if (info && info.port_conflict === "port_in_use") {
+    return `端口 ${info.configured_port} 被占用，手机扫码填单当前不可用。请关闭占用该端口的程序后重启，或在「数据安全 → 网络设置」更换端口。`;
+  }
+  return "端口被占用，手机扫码填单当前不可用。请关闭占用该端口的程序或更换端口后重启应用。";
+});
 
 const lastSeenText = computed(() => {
   if (!lastSeenAt.value) {
@@ -62,14 +97,20 @@ async function loadQr(): Promise<void> {
   try {
     const resp = await fetch("/api/qrcode.png", { cache: "no-store" });
     if (!resp.ok) {
+      let code = "";
       let detail = "";
       try {
         const body: { error?: string; detail?: string } = await resp.json();
+        code = body.error ?? "";
         detail = body.detail || body.error || "";
       } catch {
         // 非 JSON 错误体时退回状态码提示。
       }
       errorDetail.value = detail || `请求失败（HTTP ${resp.status}）`;
+      if (resp.status === 503 && code === "port_conflict") {
+        state.value = "conflict";
+        return;
+      }
       state.value = resp.status === 503 ? "no-lan" : "error";
       return;
     }
@@ -103,10 +144,27 @@ async function loadMobileStatus(): Promise<void> {
   }
 }
 
+async function loadAppInfo(): Promise<void> {
+  try {
+    appInfo.value = await getAppInfo();
+  } catch {
+    // 冲突横幅的文案增强；读取失败时退回通用文案。
+  }
+}
+
+async function savePort(): Promise<void> {
+  const saved = await saveNetworkPort(portInput.value);
+  if (saved) {
+    showPortEditor.value = false;
+  }
+}
+
 function refreshAll(): void {
   void loadQr();
   void loadMobileStatus();
   void refreshTemplate();
+  void refreshNetwork();
+  void loadAppInfo();
 }
 
 // 打印海报：靠 @media print 只输出海报，并按 A4 竖版排版。
@@ -155,6 +213,60 @@ onBeforeUnmount(() => {
         若扫码打不开：确认同网段并允许防火墙，或依次尝试下方备选地址。
       </p>
       <p class="last-seen">{{ lastSeenText }}</p>
+
+      <div v-if="state === 'conflict'" class="port-conflict-banner" role="alert">
+        <span class="port-conflict-text">
+          {{ conflictMessage }}
+          <template v-if="!appInfo && errorDetail !== ''">（{{ errorDetail }}）</template>
+        </span>
+      </div>
+
+      <div class="poster-port-block">
+        <div class="poster-port-row">
+          <span v-if="network" class="poster-port">
+            配置端口 {{ network.port }} · 当前生效端口 {{ network.effective_port }}
+          </span>
+          <span v-else class="poster-port">端口读取中…</span>
+          <button
+            type="button"
+            class="btn btn-small"
+            :disabled="network === null || envLocked || savingPort"
+            :title="envLocked ? '当前端口由环境变量 ZTD_HTTP_PORT 指定，界面不可修改' : ''"
+            @click="showPortEditor = !showPortEditor"
+          >
+            修改端口
+          </button>
+        </div>
+        <p v-if="networkLoadError !== ''" class="form-error">{{ networkLoadError }}</p>
+        <p v-else-if="network && network.port_source === 'env'" class="field-tip">
+          当前端口由环境变量 ZTD_HTTP_PORT 指定，界面不可修改。
+        </p>
+        <div v-if="showPortEditor && !envLocked" class="poster-port-editor">
+          <input
+            v-model="portInput"
+            class="network-port-input"
+            type="number"
+            min="1024"
+            max="65535"
+            step="1"
+            inputmode="numeric"
+            :disabled="savingPort"
+          />
+          <button
+            type="button"
+            class="btn btn-primary"
+            :disabled="savingPort"
+            @click="savePort"
+          >
+            {{ savingPort ? "保存中…" : "保存端口" }}
+          </button>
+          <button type="button" class="btn" :disabled="savingPort" @click="showPortEditor = false">
+            取消
+          </button>
+        </div>
+        <p v-if="networkNotice !== ''" class="network-restart-hint">{{ networkNotice }}</p>
+        <p v-if="networkError !== ''" class="form-error">{{ networkError }}</p>
+      </div>
 
       <div v-if="state === 'loading'" class="status">正在生成二维码…</div>
 

@@ -22,6 +22,8 @@ var (
 	ErrUnknownLabelField = errors.New("标签覆盖包含未声明的字段")
 	// ErrInvalidLabel 表示标签值不合法（为空、超长或含换行/控制字符）。
 	ErrInvalidLabel = template.ErrInvalidLabel
+	// ErrInvalidPort 表示 HTTP 端口不在允许范围（1024–65535）。
+	ErrInvalidPort = errors.New("端口不合法")
 	// ErrNoConfigPath 表示未配置 config.json 路径，无法持久化。
 	ErrNoConfigPath = errors.New("未配置 config.json 路径")
 )
@@ -74,6 +76,29 @@ func (s *Settings) Color() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.color
+}
+
+// Port 返回当前配置的 HTTP 端口。
+func (s *Settings) Port() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.port
+}
+
+// SetPort 校验并持久化 HTTP 端口（1024–65535）：先原子写回 config.json，
+// 成功后才更新内存值；写回失败时设置保持不变。端口写回只改
+// doc["http"]["port"]，文件里的其它字段与注释键原样保留。
+func (s *Settings) SetPort(port int) error {
+	if port < MinHTTPPort || port > MaxHTTPPort {
+		return fmt.Errorf("%w：%d（应为 %d–%d）", ErrInvalidPort, port, MinHTTPPort, MaxHTTPPort)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.persistLockedWithPort(s.template, s.labels, s.color, &port); err != nil {
+		return err
+	}
+	s.port = port
+	return nil
 }
 
 // SetTemplate 校验并持久化当前模板：先原子写回 config.json，成功后才更新
@@ -160,6 +185,12 @@ func (s *Settings) SetLabels(templateID string, labels map[string]string) error 
 // 避免新版本读回时与 print.template 冲突。文件不存在时按默认结构重建
 // （http.port 取当前配置端口）。
 func (s *Settings) persistLocked(current string, labels map[string]map[string]string, color string) error {
+	return s.persistLockedWithPort(current, labels, color, nil)
+}
+
+// persistLockedWithPort 与 persistLocked 相同；port 非空时强制更新
+// doc["http"]["port"]（SetPort 专用），否则保留文件中的端口。
+func (s *Settings) persistLockedWithPort(current string, labels map[string]map[string]string, color string, port *int) error {
 	if s.path == "" {
 		return fmt.Errorf("%w，无法保存设置", ErrNoConfigPath)
 	}
@@ -174,9 +205,16 @@ func (s *Settings) persistLocked(current string, labels map[string]map[string]st
 	if doc == nil {
 		doc = map[string]any{}
 	}
-	if _, ok := doc["http"]; !ok {
-		doc["http"] = map[string]any{"port": s.port}
+	http, ok := doc["http"].(map[string]any)
+	if !ok {
+		http = map[string]any{}
 	}
+	if port != nil {
+		http["port"] = *port
+	} else if _, exists := http["port"]; !exists && s.port > 0 {
+		http["port"] = s.port
+	}
+	doc["http"] = http
 	print, ok := doc["print"].(map[string]any)
 	if !ok {
 		print = map[string]any{}

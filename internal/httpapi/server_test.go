@@ -183,6 +183,9 @@ func TestHealthz(t *testing.T) {
 	if body["status"] != "ok" {
 		t.Fatalf("body = %v", body)
 	}
+	if got, want := rec.Header().Get("X-App-Signature"), "zhan-tie-dan"; got != want {
+		t.Fatalf("X-App-Signature = %q, want %q", got, want)
+	}
 }
 
 // TestHTTPServerTimeouts 确认对局域网开放的服务设置了各项超时，

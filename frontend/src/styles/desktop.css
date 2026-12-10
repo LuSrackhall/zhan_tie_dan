@@ -2,7 +2,8 @@
  * token 见 base.css。界面契约（验收脚本依赖）：.app-header h1、.app-nav button、
  * .form-panel、.slip-form、.slip-form .field-tip、.slip-form input[type="date"]、
  * .preview-id、.preview-panel、.pdf-pages、canvas.pdf-page、.slip-row、
- * .state-panel.is-error、.template-switch、.preview-pane、.qr-poster。 */
+ * .state-panel.is-error、.template-switch、.preview-pane、.qr-poster、
+ * .port-conflict-banner、.network-settings、.poster-port。 */
 
 /* ---------- 骨架 ---------- */
 
@@ -1632,6 +1633,154 @@ body,
   .data-info-grid {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+/* ---------- 端口冲突横幅与网络设置 ---------- */
+
+.port-conflict-banner {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  background: var(--warning-soft);
+  border: 1px solid rgb(138 90 18 / 40%);
+  border-left: 4px solid var(--warning);
+  border-radius: var(--radius-btn);
+  color: var(--warning);
+  font-size: 0.86rem;
+  line-height: 1.55;
+}
+
+.port-conflict-banner .port-conflict-text {
+  min-width: 0;
+}
+
+.port-conflict-banner .btn {
+  flex: none;
+  margin-left: auto;
+  background: var(--paper);
+}
+
+.mobile-entry-side .port-conflict-banner {
+  margin: 10px 0 0;
+}
+
+.network-port-current {
+  display: flex;
+  align-items: baseline;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+  font-size: 0.9rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.network-port-current strong {
+  font-family: var(--font-mono);
+  font-size: 0.95rem;
+}
+
+.network-restart-pending {
+  color: var(--warning);
+  font-size: 0.78rem;
+}
+
+.network-port-source {
+  margin: 6px 0 0;
+  color: var(--ink-muted);
+  font-size: 0.8rem;
+  line-height: 1.5;
+}
+
+.network-port-control {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+.network-port-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+}
+
+.network-port-input {
+  width: 140px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-btn);
+  padding: 7px 10px;
+  font: inherit;
+  font-size: 0.9rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  background: #ffffff;
+}
+
+.network-port-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgb(31 92 74 / 14%);
+}
+
+.network-port-input:disabled {
+  background: var(--paper-bg);
+  opacity: 0.7;
+}
+
+.network-restart-hint {
+  margin: 10px 0 0;
+  padding: 8px 10px;
+  border: 1px solid rgb(138 90 18 / 30%);
+  border-radius: var(--radius-btn);
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-size: 0.82rem;
+  line-height: 1.5;
+}
+
+.network-port-error {
+  margin-top: 8px;
+}
+
+/* 手机扫码海报页端口信息 */
+
+.poster-port-block {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line);
+}
+
+.poster-port-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.poster-port {
+  font-size: 0.8rem;
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.poster-port-editor {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.poster-port-editor .network-port-input {
+  width: 120px;
 }
 
 /* ---------- 窄屏：主从退化为单列（与 SlipList.vue 的 NARROW_QUERY 一致） ---------- */

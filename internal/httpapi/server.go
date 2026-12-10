@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/LuSrackhall/zhan_tie_dan/internal/config"
+	"github.com/LuSrackhall/zhan_tie_dan/internal/netbind"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/netinfo"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/pdfgen"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/store"
@@ -38,8 +39,16 @@ type LANIPsFunc func() ([]net.IP, error)
 type Options struct {
 	Logger *slog.Logger
 	Config config.Config
-	Store  *store.Store
-	PDF    PDFRenderer
+	// ConfiguredPort 是配置中的 HTTP 端口；0 表示取 Config.HTTP.Port。
+	ConfiguredPort int
+	// EffectivePort 是实际监听端口；0 表示与 ConfiguredPort 相同。
+	EffectivePort int
+	// PortSource 是端口来源 config|env；为空表示 config。
+	PortSource string
+	// PortConflict 是启动时的端口占用情况：""、port_in_use 或 already_running。
+	PortConflict string
+	Store        *store.Store
+	PDF          PDFRenderer
 	// Settings 是运行时设置（当前模板与标签覆盖）；nil 时按 Config 构建
 	// （不回写配置文件的场景只会影响 PUT 设置端点）。
 	Settings *config.Settings
@@ -67,6 +76,11 @@ type Server struct {
 	pdf      PDFRenderer
 	settings *config.Settings
 	desktop  DesktopActions
+	// 运行态端口信息：配置端口、实际监听端口、来源与启动时的冲突类型。
+	configuredPort int
+	effectivePort  int
+	portSource     string
+	portConflict   string
 	// writeDataDirPointer 写入数据目录指针（测试可替换）。
 	writeDataDirPointer func(string) error
 	lanIP               LANIPFunc
@@ -107,6 +121,18 @@ func New(opts Options) *Server {
 	if writePointer == nil {
 		writePointer = config.WriteDataDirPointer
 	}
+	configuredPort := opts.ConfiguredPort
+	if configuredPort == 0 {
+		configuredPort = opts.Config.HTTP.Port
+	}
+	effectivePort := opts.EffectivePort
+	if effectivePort == 0 {
+		effectivePort = configuredPort
+	}
+	portSource := opts.PortSource
+	if portSource == "" {
+		portSource = config.PortSourceConfig
+	}
 	s := &Server{
 		logger:              logger,
 		cfg:                 opts.Config,
@@ -117,6 +143,10 @@ func New(opts Options) *Server {
 		writeDataDirPointer: writePointer,
 		lanIP:               lanIP,
 		lanIPs:              lanIPs,
+		configuredPort:      configuredPort,
+		effectivePort:       effectivePort,
+		portSource:          portSource,
+		portConflict:        opts.PortConflict,
 		slipEvents:          newSlipEventHub(opts.SSEHeartbeat),
 	}
 
@@ -148,6 +178,8 @@ func New(opts Options) *Server {
 	mux.Handle("PUT /api/settings/template", s.adminOnly(http.HandlerFunc(s.handleSetTemplateSetting)))
 	mux.Handle("PUT /api/settings/template-labels", s.adminOnly(http.HandlerFunc(s.handleSetTemplateLabels)))
 	mux.Handle("PUT /api/settings/print-color", s.adminOnly(http.HandlerFunc(s.handleSetPrintColor)))
+	mux.Handle("GET /api/settings/network", s.adminOnly(http.HandlerFunc(s.handleGetNetworkSetting)))
+	mux.Handle("PUT /api/settings/network", s.adminOnly(http.HandlerFunc(s.handleSetNetworkSetting)))
 	mux.Handle("GET /api/qrcode.png", s.adminOnly(http.HandlerFunc(s.handleQRCode)))
 	mux.Handle("GET /api/mobile-status", s.adminOnly(http.HandlerFunc(s.handleMobileStatus)))
 	// 数据安全：占用概况、备份导出导入与数据目录切换（全部仅本机）。
@@ -185,11 +217,6 @@ func (s *Server) Handler() http.Handler {
 	return s.http.Handler
 }
 
-// Listen 在 0.0.0.0:<port> 上监听（局域网手机需要）。
-func (s *Server) Listen() (net.Listener, error) {
-	return net.Listen("tcp", fmt.Sprintf("0.0.0.0:%d", s.cfg.HTTP.Port))
-}
-
 // Serve 启动服务，ctx 取消后优雅关闭。
 func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 	go func() {
@@ -211,6 +238,9 @@ func (s *Server) Shutdown(ctx context.Context) error {
 }
 
 func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
+	// X-App-Signature 供 netbind 在端口冲突时区分「本应用已在运行」与
+	// 「端口被其它程序占用」。
+	w.Header().Set(netbind.AppSignatureHeader, netbind.AppSignatureValue)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 

@@ -22,6 +22,10 @@ import (
 const (
 	// DefaultHTTPPort 是本机 HTTP 服务默认端口（桌面与手机共用）。
 	DefaultHTTPPort = 6680
+	// MinHTTPPort 是界面可设置的最小端口（低位端口需要管理员权限）。
+	MinHTTPPort = 1024
+	// MaxHTTPPort 是界面可设置的最大端口。
+	MaxHTTPPort = 65535
 	// FileName 是数据目录下的配置文件名。
 	FileName = "config.json"
 	// PointerFileName 是可执行文件同目录下的数据目录指针文件名。
@@ -29,6 +33,23 @@ const (
 	// DefaultPrintColor 是预印墨色的默认值（现绿）。
 	DefaultPrintColor = "#3F7F6E"
 )
+
+// HTTP 端口来源标识（GET /api/app/info 与 GET /api/settings/network 的
+// port_source）。
+const (
+	// PortSourceConfig 表示端口来自 config.json。
+	PortSourceConfig = "config"
+	// PortSourceEnv 表示端口由 ZTD_HTTP_PORT 环境变量指定。
+	PortSourceEnv = "env"
+)
+
+// PortSource 报告 HTTP 端口的来源：ZTD_HTTP_PORT 非空为 env，否则 config。
+func PortSource() string {
+	if os.Getenv("ZTD_HTTP_PORT") != "" {
+		return PortSourceEnv
+	}
+	return PortSourceConfig
+}
 
 // 数据目录来源标识（GET /api/data/info 的 data_dir_source）。
 const (
