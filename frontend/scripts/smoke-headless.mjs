@@ -30,6 +30,9 @@
  *     合计占用大于 0、单据数 ≥ 1、schema 版本 ≥ 4、备份目录非空、无待应用导入。
  * 10. SSE 事件流：GET /api/slips/events 返回 text/event-stream 并先收到连接
  *     注释；随后建单推送 slips-changed 事件（含新单 id 与 action=created）。
+ * 11. 网络设置：GET /api/app/info 含 configured_port/effective_port/port_source/
+ *     port_conflict/lan_available；GET /api/settings/network 返回 200 且与
+ *     app/info 一致（headless 由 ZTD_HTTP_PORT 指定，来源为 env）。
  *
  * 播种的粘贴单与手机表单都按「当前模板」（默认 simple-a4-hw）填齐必填项：金额、
  * 附件数与模板专有字段「证明人」缺一不可，摘要至少 6 个有效字。
@@ -564,6 +567,48 @@ async function checkDataInfo(baseUrl) {
 }
 
 /**
+ * 网络设置：GET /api/app/info 端口字段与 GET /api/settings/network 200。
+ * headless 服务由 ZTD_HTTP_PORT 指定端口，port_source 应为 env；两者端口字段
+ * 必须一致（配置端口默认等于 env 端口，发生顺延时 effective_port 为实际端口）。
+ */
+async function checkNetworkSettings(baseUrl) {
+  const infoResp = await fetch(`${baseUrl}/api/app/info`);
+  if (!infoResp.ok) {
+    throw new Error(`GET /api/app/info 失败：HTTP ${infoResp.status} ${await infoResp.text()}`);
+  }
+  const info = await infoResp.json();
+  for (const key of ["configured_port", "effective_port"]) {
+    if (!Number.isInteger(info[key]) || info[key] < 1024 || info[key] > 65535) {
+      throw new Error(`GET /api/app/info 的 ${key} 应为 1024–65535 的整数，实际 ${JSON.stringify(info[key])}`);
+    }
+  }
+  if (info.port_source !== "env") {
+    throw new Error(`headless 由 ZTD_HTTP_PORT 指定端口，port_source 应为 env，实际 ${JSON.stringify(info.port_source)}`);
+  }
+  if (info.port_conflict !== "" || info.lan_available !== true) {
+    throw new Error(`headless 正常监听下 port_conflict 应为空且 lan_available=true：${JSON.stringify(info)}`);
+  }
+  const networkResp = await fetch(`${baseUrl}/api/settings/network`);
+  if (!networkResp.ok) {
+    throw new Error(`GET /api/settings/network 失败：HTTP ${networkResp.status} ${await networkResp.text()}`);
+  }
+  const network = await networkResp.json();
+  if (
+    network.port !== info.configured_port ||
+    network.effective_port !== info.effective_port ||
+    network.port_source !== info.port_source ||
+    typeof network.restart_required !== "boolean"
+  ) {
+    throw new Error(`GET /api/settings/network 与 /api/app/info 不一致：${JSON.stringify(network)} vs ${JSON.stringify(info)}`);
+  }
+  record(
+    "网络设置（app/info 端口字段 + settings/network 200）",
+    true,
+    `configured_port=${info.configured_port}；effective_port=${info.effective_port}；port_source=${info.port_source}；port_conflict=${info.port_conflict || "空"}；lan_available=${info.lan_available}；restart_required=${network.restart_required}`,
+  );
+}
+
+/**
  * 对照模式：旧 API 删除模拟下预览「必须失败」（验证模拟本身有效）。
  * 若 canvas 在删除全集合后仍渲染成功，说明模拟没有生效或构建已自带降级。
  */
@@ -665,6 +710,9 @@ async function main() {
 
     // 数据安全：GET /api/data/info 基本断言（播种后单据数至少为 1）。
     await checkDataInfo(baseUrl);
+
+    // 网络设置：app/info 端口字段与 settings/network 200（headless 为 env 来源）。
+    await checkNetworkSettings(baseUrl);
 
     // SSE：桌面列表实时刷新依赖的变更事件流最小检查。
     await checkSlipEvents(baseUrl);

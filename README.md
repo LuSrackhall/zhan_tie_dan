@@ -15,6 +15,9 @@
   「数据概况」与导出备份 `manifest.json` 的 `app_version` 中可见；
 - 手机端：与电脑同一局域网时扫码打开网页填单，无需安装 App；手机页不能选模板，
   建单跟随电脑端设定的当前模板；
+- 网络与端口：桌面端固定监听配置端口（默认 6680，范围 1024–65535），端口被占用时
+  不再静默顺延，而是仅监听本机回环临时端口并在界面明确提示（扫码入口不可用）；
+  端口可在「数据安全 → 网络设置」或手机填单海报页修改，修改需确认且重启后生效；
 - 数据安全：桌面端可查看数据目录占用与单据数，导出/导入明文备份包，并更换数据
   目录（多套数据各用各的，导入与更换均重启后生效）；
 - 存储：SQLite 本地数据库，PDF 按记录实时重新生成。
@@ -71,6 +74,28 @@
 `zhan-tie-dan.data-dir` 指针文件（纯文本一行，相对路径按可执行文件目录解析）>
 平台默认（Windows 为 `%LOCALAPPDATA%\ZhanTieDan`，其他平台为启动目录下的 `data/`）。
 
+## 网络与端口
+
+桌面端使用**固定端口**语义：只监听配置端口（默认 6680，允许范围 1024–65535），
+不再为了让程序启动而静默顺延到其它端口——否则已打印的二维码海报（编码了
+IP:端口）会悄悄失效。
+
+- **端口被占用时**：桌面端仍会打开窗口，但 HTTP 服务只监听 `127.0.0.1` 上的临时
+  回环端口（不暴露给局域网），界面顶部显示 `.port-conflict-banner` 冲突横幅：
+  - 占用者是其它程序：「端口 X 被占用，手机扫码填单当前不可用」；
+  - 占用者是本应用的另一实例：「粘贴单已在运行」。
+  此时 `GET /api/qrcode.png` 返回 503 `port_conflict`，手机扫码入口不可用。
+- **修改端口**：入口在「数据安全 → 网络设置」与手机填单海报页。保存前会弹确认框，
+  明确提示「已打印的二维码海报将失效」；保存**重启应用后生效**，重启后请重新打印
+  二维码海报。保存成功后页面显示重启提示。
+- **`ZTD_HTTP_PORT` 环境变量**：存在时覆盖配置端口（来源显示为 `env`），界面只读、
+  禁止修改（与 `ZTD_DATA_DIR` 覆盖数据目录的处理一致）。
+- **headless 模式**（测试/调试）：保留原有的 10 个端口顺延行为，并在启动日志输出
+  配置端口、实际端口与冲突状态，避免破坏测试工具的端口协商。
+- `GET /api/app/info` 与 `GET /api/settings/network` 会返回 `configured_port` /
+  `effective_port` / `port_source`（`config` 或 `env`）/ `port_conflict`
+  （空、`port_in_use` 或 `already_running`）等运行态字段，供界面与外部排查使用。
+
 ## 下载
 
 从 [GitHub Releases](https://github.com/LuSrackhall/zhan_tie_dan/releases/latest) 下载对应平台的 zip，
@@ -107,12 +132,14 @@ Line Tools（macOS）、wails3 CLI（与 go.mod 中 wails 版本一致，当前 
 
 发布前冒烟：`cd frontend && npm run smoke:headless`（无头 Chromium 回归产物静态检查、
 4 模板变体与证明人字段/签字栏差异、预览渲染、窗口 resize 复渲染、旧 WebKit 缺失
-API 模拟、顶栏版本号与 3 页签断言及 GET /api/data/info 数据概况断言；运行依赖见
+API 模拟、顶栏版本号与 3 页签断言、GET /api/data/info 数据概况断言与网络设置
+（app/info 端口字段、settings/network）断言；运行依赖见
 [验收清单](docs/acceptance-checklist.md)的 H 节）。
 
 发布前业务验收：`cd frontend && npm run acceptance:headless -- --browser=chromium`
 （macOS 可加 `--browser=webkit` 验证 WKWebView 形态）。脚本在真实 `-headless`
-服务上走完整业务路径（16 步，含 4 模板切换、预印颜色、版本号/全屏布局/导航结构与数据安全步骤），产出业务验收报告 HTML、
+服务上走完整业务路径（17 步，含 4 模板切换、预印颜色、版本号/全屏布局/导航结构、
+数据安全与网络设置/端口风险提示步骤），产出业务验收报告 HTML、
 两段过程录像、示例 PDF 与用户教程（默认写入 `acceptance-out/`，查看方式见验收清单
 J 节）。CI 的三端 acceptance 矩阵执行的就是同一份脚本。
 
