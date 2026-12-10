@@ -2,7 +2,7 @@
 // 数据安全页：查看数据目录占用与单据概况，导出/导入备份，更换数据目录。
 // 导入与更换数据目录均为暂存机制：重启应用后才生效。
 
-import { onBeforeUnmount, onMounted, ref } from "vue";
+import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
   ApiError,
   changeDataDir,
@@ -15,6 +15,7 @@ import {
   saveBackupFile,
   type DataInfo,
 } from "../api";
+import { useNetworkSettings } from "../network";
 
 type LoadState = "loading" | "ready" | "error";
 type Busy =
@@ -38,6 +39,25 @@ const importPath = ref("");
 const showImportConfirm = ref(false);
 const newDirPath = ref("");
 const showDirConfirm = ref(false);
+
+const {
+  network,
+  loadError: networkLoadError,
+  saving: savingPort,
+  notice: networkNotice,
+  error: networkError,
+  envLocked,
+  refresh: refreshNetwork,
+  save: saveNetworkPort,
+} = useNetworkSettings();
+const portInput = ref("");
+
+// 网络设置是共享状态：保存成功后把输入框同步为新的配置端口。
+watch(network, (value) => {
+  if (value !== null) {
+    portInput.value = String(value.port);
+  }
+});
 
 let copiedTimer: number | undefined;
 
@@ -96,6 +116,7 @@ async function load(): Promise<void> {
   loadError.value = "";
   notice.value = "";
   actionError.value = "";
+  void refreshNetwork();
   try {
     const [data, desktop] = await Promise.all([getDataInfo(), probeDesktopActions()]);
     info.value = data;
@@ -105,6 +126,10 @@ async function load(): Promise<void> {
     loadError.value = errorMessage(err, "读取数据概况失败，请稍后重试");
     state.value = "error";
   }
+}
+
+async function savePort(): Promise<void> {
+  await saveNetworkPort(portInput.value);
 }
 
 async function copyDataDir(): Promise<void> {
@@ -280,7 +305,7 @@ onBeforeUnmount(() => {
       <div>
         <h2>数据安全</h2>
         <p class="panel-sub">
-          查看数据占用，导出/导入备份或更换数据目录；导入与更换目录均需重启应用后生效。
+          查看数据占用，管理网络端口，导出/导入备份或更换数据目录；端口修改、导入与更换目录均需重启应用后生效。
         </p>
       </div>
       <button
@@ -367,6 +392,56 @@ onBeforeUnmount(() => {
       </section>
 
       <div class="data-actions">
+        <section class="settings-block network-settings">
+          <h3>网络设置</h3>
+          <p class="panel-sub">
+            手机扫码填单使用固定端口；修改端口后需重启应用生效，已打印的二维码海报会失效。
+          </p>
+          <p v-if="networkLoadError !== ''" class="form-error">{{ networkLoadError }}</p>
+          <template v-else-if="network">
+            <div class="network-port-current">
+              <span>配置端口 <strong>{{ network.port }}</strong></span>
+              <span>当前生效端口 <strong>{{ network.effective_port }}</strong></span>
+              <span v-if="network.restart_required" class="network-restart-pending">重启后生效</span>
+            </div>
+            <p class="network-port-source">
+              端口来源：{{
+                network.port_source === "env"
+                  ? "环境变量 ZTD_HTTP_PORT（env）"
+                  : "配置文件（config）"
+              }}
+              <template v-if="network.port_source === 'env'">
+                ；当前端口由环境变量 ZTD_HTTP_PORT 指定，界面不可修改。
+              </template>
+            </p>
+            <div class="network-port-control">
+              <label class="network-port-field">
+                <span>端口（1024–65535）</span>
+                <input
+                  v-model="portInput"
+                  class="network-port-input"
+                  type="number"
+                  min="1024"
+                  max="65535"
+                  step="1"
+                  inputmode="numeric"
+                  :disabled="envLocked || savingPort"
+                />
+              </label>
+              <button
+                type="button"
+                class="btn btn-primary network-port-save"
+                :disabled="envLocked || savingPort"
+                @click="savePort"
+              >
+                {{ savingPort ? "保存中…" : "保存端口" }}
+              </button>
+            </div>
+            <p v-if="networkNotice !== ''" class="network-restart-hint">{{ networkNotice }}</p>
+            <p v-if="networkError !== ''" class="form-error network-port-error">{{ networkError }}</p>
+          </template>
+        </section>
+
         <section class="settings-block export-backup">
           <h3>导出备份</h3>
           <p class="panel-sub">
