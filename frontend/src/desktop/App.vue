@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import AppHeader from "./components/AppHeader.vue";
-import type { Slip } from "./api";
+import { getAppInfo, type AppInfo, type Slip } from "./api";
 import { useTemplateSettings } from "./templates";
 import DataSafety from "./views/DataSafety.vue";
 import MobileEntry from "./views/MobileEntry.vue";
@@ -22,6 +22,20 @@ const view = ref<View>({ name: "list" });
 // 列表页用 key 强制重建，保证从预览/新建返回时拿到最新数据。
 const listVersion = ref(0);
 const { refresh, color } = useTemplateSettings();
+
+// 端口冲突状态在启动时读取一次：冲突只会因重启应用而改变，不需要轮询。
+const appInfo = ref<AppInfo | null>(null);
+
+const conflictMessage = computed(() => {
+  const info = appInfo.value;
+  if (!info || info.port_conflict === "") {
+    return "";
+  }
+  if (info.port_conflict === "already_running") {
+    return "粘贴单已在运行。请使用已打开的窗口；如需重新打开，请先关闭正在运行的实例。";
+  }
+  return `端口 ${info.configured_port} 被占用，手机扫码填单当前不可用。请关闭占用该端口的程序后重启，或在「数据安全 → 网络设置」更换端口。`;
+});
 
 // 预印色是全局 CSS 变量：设置加载或保存后同步到根元素，桌面端预印元素即时变色。
 watch(
@@ -57,9 +71,18 @@ function showData(): void {
   view.value = { name: "data" };
 }
 
+async function loadAppInfo(): Promise<void> {
+  try {
+    appInfo.value = await getAppInfo();
+  } catch {
+    // 冲突横幅属于启动增强提示：读取失败时保持隐藏，不影响主流程。
+  }
+}
+
 // 顶栏的模板切换与模板设置页共用同一份设置。
 onMounted(() => {
   void refresh();
+  void loadAppInfo();
 });
 </script>
 
@@ -73,6 +96,14 @@ onMounted(() => {
     />
 
     <main class="app-main">
+      <div
+        v-if="conflictMessage !== '' && view.name !== 'mobile'"
+        class="port-conflict-banner"
+        role="alert"
+      >
+        <span class="port-conflict-text">{{ conflictMessage }}</span>
+        <button type="button" class="btn btn-small" @click="showData">前往网络设置</button>
+      </div>
       <SlipList
         v-if="view.name === 'list'"
         :key="listVersion"

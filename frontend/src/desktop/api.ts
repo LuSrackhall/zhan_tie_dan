@@ -127,9 +127,53 @@ export function checkHealth(): Promise<{ status: string }> {
   return requestJSON("/healthz");
 }
 
-/** 读取程序版本（GET /api/app/info，管理类接口，仅本机可用）。 */
-export function getAppInfo(): Promise<{ version: string }> {
+/** 端口来源：配置文件或环境变量 ZTD_HTTP_PORT 覆盖。 */
+export type PortSource = "config" | "env";
+
+/** 端口冲突状态：空串 = 正常；port_in_use = 被其它程序占用；already_running = 已有本应用实例。 */
+export type PortConflict = "" | "port_in_use" | "already_running";
+
+/** 程序信息（GET /api/app/info，管理类接口，仅本机可用）。 */
+export interface AppInfo {
+  version: string;
+  /** 配置端口（config.json 或 ZTD_HTTP_PORT）。 */
+  configured_port: number;
+  /** 当前实际监听端口；冲突时为本机回环临时端口。 */
+  effective_port: number;
+  port_source: PortSource;
+  port_conflict: PortConflict;
+  /** 局域网手机入口是否可用（冲突时为 false）。 */
+  lan_available: boolean;
+}
+
+/** 读取程序信息与端口状态（GET /api/app/info，管理类接口，仅本机可用）。 */
+export function getAppInfo(): Promise<AppInfo> {
   return requestJSON("/api/app/info");
+}
+
+/** 网络设置（GET/PUT /api/settings/network）。 */
+export interface NetworkSettings {
+  /** 配置端口。 */
+  port: number;
+  /** 当前实际监听端口。 */
+  effective_port: number;
+  port_source: PortSource;
+  /** 配置端口与生效端口不一致时为 true，需重启应用生效。 */
+  restart_required: boolean;
+}
+
+/** 读取端口设置（GET /api/settings/network，管理类接口，仅本机可用）。 */
+export function getNetworkSettings(): Promise<NetworkSettings> {
+  return requestJSON("/api/settings/network");
+}
+
+/** 保存端口（PUT /api/settings/network）；重启应用后生效。 */
+export function setNetworkPort(port: number): Promise<NetworkSettings> {
+  return requestJSON("/api/settings/network", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ port }),
+  });
 }
 
 /** 新建粘贴单（桌面来源）。模板省略时用服务端保存的当前模板。 */
