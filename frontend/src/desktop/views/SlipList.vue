@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { ApiError, checkHealth, listSlips, subscribeSlipEvents, voidSlip, type Slip } from "../api";
+import { amountDisplay } from "../format";
 import PreviewPane from "../components/PreviewPane.vue";
 import SlipRow from "../components/SlipRow.vue";
 
@@ -13,6 +14,8 @@ const emit = defineEmits<{
 type LoadState = "loading" | "ready" | "error";
 /** 列表筛选：默认只看有效；已作废记录保留，可切换查看。 */
 type Filter = "active" | "voided" | "all";
+type SortKey = "created" | "date" | "amount";
+type SortDir = "asc" | "desc";
 
 const FILTERS: { value: Filter; label: string }[] = [
   { value: "active", label: "有效" },
@@ -34,7 +37,12 @@ const filter = ref<Filter>("active");
 const state = ref<LoadState>("loading");
 const errorText = ref("");
 const slips = ref<Slip[]>([]);
+const search = ref("");
+const searchInput = ref<HTMLInputElement | null>(null);
+const sortKey = ref<SortKey>("created");
+const sortDir = ref<SortDir>("desc");
 const selectedId = ref("");
+const listEl = ref<HTMLUListElement | null>(null);
 // confirmingId / voidingId 分开：前者是作废二次确认的行，后者是正在提交的行。
 const confirmingId = ref("");
 const voidingId = ref("");
@@ -42,6 +50,55 @@ const notice = ref("");
 const actionError = ref("");
 
 const selected = computed(() => slips.value.find((slip) => slip.id === selectedId.value) ?? null);
+
+/** 金额排序时空值始终沉底，不随升/降序翻到顶部。 */
+function compareSlips(a: Slip, b: Slip): number {
+  const dir = sortDir.value === "asc" ? 1 : -1;
+  let result = 0;
+  if (sortKey.value === "amount") {
+    if (a.amount_cents === undefined && b.amount_cents === undefined) {
+      result = 0;
+    } else if (a.amount_cents === undefined) {
+      return 1;
+    } else if (b.amount_cents === undefined) {
+      return -1;
+    } else {
+      result = a.amount_cents - b.amount_cents;
+    }
+  } else if (sortKey.value === "date") {
+    if (!a.slip_date && !b.slip_date) {
+      result = 0;
+    } else if (!a.slip_date) {
+      return 1;
+    } else if (!b.slip_date) {
+      return -1;
+    } else {
+      result = a.slip_date.localeCompare(b.slip_date);
+    }
+  } else {
+    result = a.created_at.localeCompare(b.created_at);
+  }
+  if (result === 0) {
+    result = a.id.localeCompare(b.id);
+  }
+  return result * dir;
+}
+
+/** 搜索与排序都只作用于已加载列表（单据量级有限，全部在前端完成）。 */
+const visibleSlips = computed(() => {
+  const keyword = search.value.trim().toLowerCase();
+  const filtered =
+    keyword === ""
+      ? slips.value
+      : slips.value.filter((slip) => {
+          const amount = slip.amount_cents === undefined ? "" : amountDisplay(slip.amount_cents);
+          const amountPlain = slip.amount_cents === undefined ? "" : (slip.amount_cents / 100).toFixed(2);
+          return [slip.id, slip.summary, slip.handler, amount, amountPlain, slip.amount_upper ?? ""].some((value) =>
+            value.toLowerCase().includes(keyword),
+          );
+        });
+  return [...filtered].sort(compareSlips);
+});
 
 // SSE 事件流与后台刷新状态：事件连发时 debounce 合并，刷新期间只排队一次。
 let eventSource: EventSource | null = null;
@@ -148,12 +205,59 @@ watch(filter, () => {
   void load();
 });
 
+// 搜索或排序后选中项可能被隐藏：自动选中当前可见的第一张。
+watch(visibleSlips, (list) => {
+  if (!list.some((slip) => slip.id === selectedId.value)) {
+    selectedId.value = list[0]?.id ?? "";
+  }
+});
+
+function toggleSort(key: SortKey): void {
+  if (sortKey.value === key) {
+    sortDir.value = sortDir.value === "asc" ? "desc" : "asc";
+    return;
+  }
+  sortKey.value = key;
+  sortDir.value = "desc";
+}
+
+function sortIndicator(key: SortKey): string {
+  if (sortKey.value !== key) {
+    return "↕";
+  }
+  return sortDir.value === "asc" ? "↑" : "↓";
+}
+
+function clearSearch(): void {
+  search.value = "";
+  void nextTick(() => searchInput.value?.focus());
+}
+
 function select(slip: Slip): void {
   if (narrow.value) {
     emit("open", slip);
     return;
   }
   selectedId.value = slip.id;
+}
+
+/** 键盘 ↑/↓ 在可见列表内移动选中并保持焦点跟随。 */
+function onRowNavigate(slip: Slip, direction: -1 | 1): void {
+  const list = visibleSlips.value;
+  const index = list.findIndex((item) => item.id === slip.id);
+  if (index < 0 || list.length === 0) {
+    return;
+  }
+  const next = Math.min(list.length - 1, Math.max(0, index + direction));
+  const target = list[next];
+  if (!target) {
+    return;
+  }
+  selectedId.value = target.id;
+  void nextTick(() => {
+    const rows = listEl.value?.querySelectorAll<HTMLElement>(".slip-row");
+    rows?.[next]?.focus();
+  });
 }
 
 function askVoid(slip: Slip): void {
@@ -227,6 +331,14 @@ onBeforeUnmount(() => {
         <span class="list-hint">单击选中预览，双击打开</span>
       </div>
       <div class="list-toolbar">
+        <input
+          ref="searchInput"
+          v-model="search"
+          type="search"
+          class="list-search"
+          placeholder="搜索单号 / 事由 / 经办人"
+          aria-label="搜索粘贴单"
+        />
         <div class="filter-tabs" role="group" aria-label="按状态筛选">
           <button
             v-for="item in FILTERS"
@@ -240,7 +352,7 @@ onBeforeUnmount(() => {
             {{ item.label }}
           </button>
         </div>
-        <span v-if="state === 'ready'" class="list-count">共 {{ slips.length }} 张</span>
+        <span v-if="state === 'ready'" class="list-count">共 {{ visibleSlips.length }} 张</span>
         <button type="button" class="btn" @click="emit('mobile')">手机填单</button>
         <button type="button" class="btn btn-primary" @click="emit('new')">新建粘贴单</button>
       </div>
@@ -286,21 +398,71 @@ onBeforeUnmount(() => {
           </template>
         </div>
 
-        <ul v-else class="slip-list">
-          <SlipRow
-            v-for="slip in slips"
-            :key="slip.id"
-            :slip="slip"
-            :selected="!narrow && slip.id === selectedId"
-            :confirming="confirmingId === slip.id"
-            :voiding="voidingId !== ''"
-            @select="select"
-            @open="emit('open', $event)"
-            @ask-void="askVoid"
-            @cancel-void="cancelVoid"
-            @confirm-void="confirmVoid"
-          />
-        </ul>
+        <div v-else-if="visibleSlips.length === 0" class="state-panel">
+          <p class="state-title">没有匹配的粘贴单</p>
+          <p>没有找到与「{{ search.trim() }}」匹配的单号、事由、经办人或金额。</p>
+          <div class="state-actions">
+            <button type="button" class="btn" @click="clearSearch">清除搜索</button>
+          </div>
+        </div>
+
+        <div v-else class="list-table">
+          <div class="list-table-head" role="row">
+            <div class="head-cell head-date">
+              <button
+                type="button"
+                class="sort-btn"
+                :class="{ 'is-active': sortKey === 'date' }"
+                :aria-pressed="sortKey === 'date'"
+                @click="toggleSort('date')"
+              >
+                日期<span class="sort-indicator" aria-hidden="true">{{ sortIndicator("date") }}</span>
+              </button>
+              <button
+                type="button"
+                class="sort-btn sort-btn-sub"
+                :class="{ 'is-active': sortKey === 'created' }"
+                :aria-pressed="sortKey === 'created'"
+                @click="toggleSort('created')"
+              >
+                创建时间<span class="sort-indicator" aria-hidden="true">{{ sortIndicator("created") }}</span>
+              </button>
+            </div>
+            <div class="head-cell">事由</div>
+            <div class="head-cell head-amount">
+              <button
+                type="button"
+                class="sort-btn"
+                :class="{ 'is-active': sortKey === 'amount' }"
+                :aria-pressed="sortKey === 'amount'"
+                @click="toggleSort('amount')"
+              >
+                金额<span class="sort-indicator" aria-hidden="true">{{ sortIndicator("amount") }}</span>
+              </button>
+            </div>
+            <div class="head-cell">经办人</div>
+            <div class="head-cell">模板</div>
+            <div class="head-cell">状态</div>
+            <div class="head-cell head-actions">操作</div>
+          </div>
+
+          <ul ref="listEl" class="slip-list">
+            <SlipRow
+              v-for="slip in visibleSlips"
+              :key="slip.id"
+              :slip="slip"
+              :selected="!narrow && slip.id === selectedId"
+              :confirming="confirmingId === slip.id"
+              :voiding="voidingId !== ''"
+              @select="select"
+              @open="emit('open', $event)"
+              @navigate="onRowNavigate"
+              @ask-void="askVoid"
+              @cancel-void="cancelVoid"
+              @confirm-void="confirmVoid"
+            />
+          </ul>
+        </div>
       </div>
 
       <PreviewPane v-if="!narrow && selected" :slip="selected" @open="emit('open', $event)" />

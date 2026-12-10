@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { Slip } from "../api";
-import { amountDisplay, fieldLabel, formatTime, sourceLabel, statusLabel } from "../format";
+import { amountDisplay, formatTime, statusLabel } from "../format";
 import Stamp from "./Stamp.vue";
 
 defineProps<{
@@ -12,6 +12,7 @@ defineProps<{
 const emit = defineEmits<{
   (e: "select", slip: Slip): void;
   (e: "open", slip: Slip): void;
+  (e: "navigate", slip: Slip, direction: -1 | 1): void;
   (e: "ask-void", slip: Slip): void;
   (e: "cancel-void"): void;
   (e: "confirm-void", slip: Slip): void;
@@ -24,35 +25,39 @@ const emit = defineEmits<{
     :class="{ 'is-selected': selected, 'is-voided': slip.status === 'voided' }"
     tabindex="0"
     :aria-current="selected ? 'true' : undefined"
+    :data-slip-id="slip.id"
     @click="emit('select', slip)"
     @dblclick="emit('open', slip)"
-    @keydown.enter.prevent="emit('select', slip)"
+    @keydown.enter.prevent="emit('open', slip)"
+    @keydown.down.prevent="emit('navigate', slip, 1)"
+    @keydown.up.prevent="emit('navigate', slip, -1)"
   >
-    <div class="row-main">
+    <div class="row-cell row-cell-date">
+      <span class="row-date">{{ slip.slip_date ?? "—" }}</span>
+      <span class="row-created" :title="'创建 ' + formatTime(slip.created_at)">创建 {{ formatTime(slip.created_at) }}</span>
+    </div>
+    <div class="row-cell row-cell-summary">
       <p class="row-summary" :title="slip.summary">{{ slip.summary }}</p>
-      <div class="row-amount">
-        <span class="amount-lower">{{ slip.amount_cents === undefined ? "—" : amountDisplay(slip.amount_cents) }}</span>
-        <span v-if="slip.amount_upper" class="amount-upper" :title="slip.amount_upper">
-          {{ slip.amount_upper }}
-        </span>
-      </div>
-      <span class="row-chevron" aria-hidden="true">
-        查看<span v-if="slip.status !== 'voided'" class="row-chevron-arrow">›</span>
+      <span class="mono row-id">{{ slip.id }}</span>
+    </div>
+    <div class="row-cell row-cell-amount">
+      <span class="amount-lower" :title="slip.amount_upper || undefined">
+        {{ slip.amount_cents === undefined ? "—" : amountDisplay(slip.amount_cents) }}
       </span>
     </div>
-    <div class="row-meta">
-      <span class="mono row-id">{{ slip.id }}</span>
-      <span>{{ fieldLabel(slip.fields, "handler", "经办人") }}：{{ slip.handler }}</span>
-      <span class="mono">{{ slip.slip_date ?? "—" }}</span>
-      <span class="row-source">{{ sourceLabel(slip.source) }}</span>
-      <span class="row-created">创建 {{ formatTime(slip.created_at) }}</span>
+    <div class="row-cell row-cell-handler">
+      <span class="cell-label">经办人</span>
+      <span class="row-handler-value">{{ slip.handler }}</span>
+    </div>
+    <div class="row-cell row-cell-template">
       <span class="template-tag">{{ slip.template_name || slip.template_id }}</span>
+    </div>
+    <div class="row-cell row-cell-status">
       <Stamp :tone="slip.status === 'voided' ? 'voided' : 'valid'">
         {{ statusLabel(slip.status) }}
       </Stamp>
-      <span v-if="slip.voided_at" class="voided-at">{{ formatTime(slip.voided_at) }} 作废</span>
     </div>
-    <div class="row-actions" :class="{ 'is-open': confirming }" @click.stop @dblclick.stop @keydown.stop>
+    <div class="row-cell row-cell-actions" :class="{ 'is-open': confirming }" @click.stop @dblclick.stop @keydown.stop>
       <template v-if="confirming">
         <span class="confirm-text">确认作废？</span>
         <button
@@ -80,6 +85,9 @@ const emit = defineEmits<{
         <button type="button" class="btn btn-small row-open-btn" @click="emit('open', slip)">
           {{ slip.status === "voided" ? "查看" : "打开" }}
         </button>
+        <span class="row-chevron" aria-hidden="true">
+          查看<span v-if="slip.status !== 'voided'" class="row-chevron-arrow">›</span>
+        </span>
       </template>
     </div>
   </li>

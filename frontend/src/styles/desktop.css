@@ -662,6 +662,111 @@ body,
   white-space: nowrap;
 }
 
+.list-search {
+  width: 220px;
+  min-height: 34px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-btn);
+  padding: 7px 10px;
+  font: inherit;
+  font-size: 0.86rem;
+  color: var(--ink);
+  background: #ffffff;
+  transition:
+    border-color var(--ease),
+    box-shadow var(--ease);
+}
+
+.list-search:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgb(31 92 74 / 14%);
+}
+
+/* 数据表外壳：表头与行共用同一套列宽（--list-columns）。 */
+.list-table {
+  --list-columns: 84px minmax(100px, 2fr) 112px 64px minmax(72px, 1fr) 56px 150px;
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.list-table-head {
+  flex: none;
+  display: grid;
+  grid-template-columns: var(--list-columns);
+  gap: 0 8px;
+  align-items: end;
+  padding: 0 12px 6px;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink-muted);
+  font-size: 0.76rem;
+  letter-spacing: 0.04em;
+}
+
+.head-cell {
+  min-width: 0;
+}
+
+.head-date {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+}
+
+.head-amount {
+  text-align: right;
+}
+
+.head-actions {
+  text-align: right;
+}
+
+.sort-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  border: none;
+  background: transparent;
+  padding: 1px 0;
+  font: inherit;
+  font-size: 0.76rem;
+  color: var(--ink-muted);
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition: color var(--ease);
+}
+
+.sort-btn:hover {
+  color: var(--accent);
+}
+
+.sort-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
+.sort-btn.is-active {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.sort-btn-sub {
+  font-size: 0.7rem;
+  opacity: 0.85;
+}
+
+.sort-indicator {
+  font-family: var(--font-sans);
+  font-size: 0.66rem;
+  line-height: 1;
+}
+
 .list-notice {
   margin: 0 0 8px;
   padding: 8px 10px;
@@ -680,7 +785,7 @@ body,
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 400px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 380px);
   gap: 16px;
   align-items: stretch;
 }
@@ -695,21 +800,25 @@ body,
 .slip-list {
   list-style: none;
   margin: 0;
-  padding: 0 4px 2px 0;
+  padding: 4px 4px 2px 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
   overflow-y: auto;
   min-height: 0;
 }
 
 .slip-row {
   position: relative;
-  padding: 9px 12px 8px;
+  display: grid;
+  grid-template-columns: var(--list-columns);
+  gap: 0 8px;
+  align-items: center;
+  padding: 8px 12px;
   background: var(--paper);
   border: 1px solid var(--line);
   border-left: 3px solid transparent;
-  border-radius: 9px;
+  border-radius: 8px;
   cursor: pointer;
   transition:
     background-color var(--ease),
@@ -733,9 +842,7 @@ body,
 
 .slip-row.is-selected {
   border-color: var(--accent);
-  border-left-width: 4px;
   border-left-color: var(--accent);
-  padding-left: 11px;
   background: #ffffff;
   box-shadow: 0 2px 10px rgb(31 92 74 / 12%);
 }
@@ -750,12 +857,111 @@ body,
   text-decoration-color: rgb(94 107 100 / 45%);
 }
 
-/* 主信息：摘要与金额同行，右侧常驻「查看 ›」指示。 */
-.row-main {
+.row-cell {
+  min-width: 0;
+}
+
+.row-cell-date {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.row-date {
+  font-size: 0.82rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.row-created {
+  font-size: 0.68rem;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.row-cell-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.row-summary {
+  margin: 0;
+  min-width: 0;
+  font-size: 0.9rem;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.row-id {
+  font-size: 0.68rem;
+  color: var(--ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.row-cell-amount {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.amount-lower {
+  font-size: 0.9rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.row-cell-handler {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  font-size: 0.82rem;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.row-handler-value {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cell-label {
+  display: none;
+  color: var(--ink-muted);
+  font-size: 0.7rem;
+}
+
+.row-cell-template {
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.row-cell-template .template-tag {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+}
+
+.row-cell-status {
+  white-space: nowrap;
+}
+
+.row-cell-actions {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+  justify-content: flex-end;
+  gap: 5px;
+  overflow: visible;
+  white-space: nowrap;
 }
 
 .row-chevron {
@@ -764,7 +970,7 @@ body,
   align-items: baseline;
   gap: 2px;
   color: var(--accent);
-  font-size: 0.78rem;
+  font-size: 0.76rem;
   font-weight: 600;
   letter-spacing: 0.04em;
   white-space: nowrap;
@@ -781,93 +987,14 @@ body,
   transform: translateY(1px);
 }
 
-.row-summary {
-  margin: 0;
-  flex: 1;
-  min-width: 0;
-  font-size: 0.92rem;
-  font-weight: 600;
-  line-height: 1.4;
-  color: var(--ink);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.row-amount {
-  flex: none;
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  max-width: 52%;
-}
-
-.amount-lower {
-  font-size: 0.95rem;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.amount-upper {
-  font-size: 0.7rem;
-  color: var(--ink-muted);
-  max-width: 150px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* 次要信息：只占一行；来源/创建时间/模板在右侧预览里看。 */
-.row-meta {
-  margin-top: 3px;
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: center;
-  gap: 3px 10px;
-  font-size: 0.74rem;
-  color: var(--ink-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  width: calc(100% - 60px);
-}
-
-.row-meta > .row-source,
-.row-meta > .row-created,
-.row-meta > .template-tag,
-.row-meta > .voided-at,
-.row-meta > .stamp {
-  display: none;
-}
-
-.row-id {
-  font-size: 0.72rem;
-}
-
-/* 行操作固定在右下角：打开/查看常驻可见，作废仅在悬停/聚焦时出现，避免误触。 */
-.row-actions {
-  position: absolute;
-  right: 10px;
-  bottom: 6px;
-  margin: 0;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 6px;
-}
-
 .row-open-btn {
   color: var(--accent);
   border-color: rgb(31 92 74 / 30%);
   background: #ffffff;
 }
 
+/* 作废按钮悬停/聚焦时出现，避免误触；确认态整体浮在行右侧。 */
 .row-void-btn {
-  position: absolute;
-  right: calc(100% + 6px);
-  bottom: 0;
-  width: max-content;
-  white-space: nowrap;
   opacity: 0;
   visibility: hidden;
   transition:
@@ -877,21 +1004,93 @@ body,
 
 .slip-row:hover .row-void-btn,
 .slip-row:focus-within .row-void-btn,
-.row-actions.is-open .row-void-btn {
+.row-cell-actions.is-open .row-void-btn {
   opacity: 1;
   visibility: visible;
 }
 
-.row-actions.is-open {
+.row-cell-actions.is-open {
+  position: absolute;
+  right: 10px;
+  bottom: 6px;
+  z-index: 2;
   background: var(--paper);
-  padding: 2px 0 2px 10px;
+  border: 1px solid var(--line);
   border-radius: 6px;
+  padding: 3px 6px;
+  box-shadow: 0 2px 10px rgb(28 36 32 / 12%);
 }
 
 .confirm-text {
   font-size: 0.8rem;
   font-weight: 600;
   color: var(--danger);
+}
+
+/* 窄屏：表头隐藏，行退化为卡片式单列布局（保留 .slip-row 结构与按钮）。 */
+@media (max-width: 1099px) {
+  .list-table {
+    display: block;
+  }
+
+  .list-table-head {
+    display: none;
+  }
+
+  .slip-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "summary amount"
+      "date date"
+      "handler status"
+      "template actions";
+    gap: 2px 10px;
+    padding: 9px 12px 8px;
+  }
+
+  .row-cell-summary {
+    grid-area: summary;
+  }
+
+  .row-cell-amount {
+    grid-area: amount;
+    align-self: start;
+  }
+
+  .row-cell-date {
+    grid-area: date;
+    flex-direction: row;
+    align-items: baseline;
+    gap: 8px;
+    margin-top: 2px;
+  }
+
+  .row-cell-handler {
+    grid-area: handler;
+  }
+
+  .row-cell-status {
+    grid-area: status;
+    justify-self: end;
+  }
+
+  .row-cell-template {
+    grid-area: template;
+  }
+
+  .row-cell-actions {
+    grid-area: actions;
+    justify-self: end;
+  }
+
+  .cell-label {
+    display: inline;
+  }
+
+  .row-void-btn {
+    opacity: 1;
+    visibility: visible;
+  }
 }
 
 /* ---------- 列表右侧预览 ---------- */
