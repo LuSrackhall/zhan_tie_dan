@@ -45,12 +45,15 @@ func Listen(configured int, desktop bool) (ln net.Listener, conflict string, err
 		return nil, "", fmt.Errorf("端口不合法：%d（应为 1–65535）", configured)
 	}
 	if desktop {
-		listener, listenErr := net.Listen("tcp", bindAddr("0.0.0.0", configured))
+		// 显式 tcp4：macOS 上 net.Listen("tcp", "0.0.0.0:...") 会退化为 IPv6
+		// wildcard，与其它程序的 IPv4 监听可共存，导致漏报端口冲突；手机入口
+		// 本身只使用 IPv4 局域网地址。
+		listener, listenErr := net.Listen("tcp4", bindAddr("0.0.0.0", configured))
 		if listenErr == nil {
 			return listener, "", nil
 		}
 		conflict = probeConflict(configured)
-		listener, loopbackErr := net.Listen("tcp", "127.0.0.1:0")
+		listener, loopbackErr := net.Listen("tcp4", "127.0.0.1:0")
 		if loopbackErr != nil {
 			return nil, "", fmt.Errorf("配置端口 %d 已被占用（%s），且无法监听本机回环临时端口：%w",
 				configured, conflict, loopbackErr)
@@ -61,7 +64,7 @@ func Listen(configured int, desktop bool) (ln net.Listener, conflict string, err
 	const fallbackSpan = 10
 	var lastErr error
 	for port := configured; port < configured+fallbackSpan && port <= 65535; port++ {
-		listener, listenErr := net.Listen("tcp", bindAddr("0.0.0.0", port))
+		listener, listenErr := net.Listen("tcp4", bindAddr("0.0.0.0", port))
 		if listenErr == nil {
 			return listener, "", nil
 		}

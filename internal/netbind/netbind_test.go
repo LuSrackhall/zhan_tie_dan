@@ -9,7 +9,7 @@ import (
 // freePort 返回一个当前空闲的端口号（先绑定 0 再释放）。
 func freePort(t *testing.T) int {
 	t.Helper()
-	ln, err := net.Listen("tcp", "0.0.0.0:0")
+	ln, err := net.Listen("tcp4", "0.0.0.0:0")
 	if err != nil {
 		t.Fatalf("listen ephemeral: %v", err)
 	}
@@ -46,7 +46,7 @@ func TestListenDesktopBindsConfiguredPort(t *testing.T) {
 // TestListenDesktopPortInUse 验证端口被其它程序占用时回落到回环临时端口，
 // 并返回 port_in_use。
 func TestListenDesktopPortInUse(t *testing.T) {
-	blocker, err := net.Listen("tcp", "0.0.0.0:0")
+	blocker, err := net.Listen("tcp4", "0.0.0.0:0")
 	if err != nil {
 		t.Fatalf("blocker listen: %v", err)
 	}
@@ -76,7 +76,7 @@ func TestListenDesktopPortInUse(t *testing.T) {
 // TestListenDesktopAlreadyRunning 验证占用者返回本应用签名时判定为
 // already_running。
 func TestListenDesktopAlreadyRunning(t *testing.T) {
-	ln, err := net.Listen("tcp", "0.0.0.0:0")
+	ln, err := net.Listen("tcp4", "0.0.0.0:0")
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
@@ -103,7 +103,7 @@ func TestListenHeadlessFallsBack(t *testing.T) {
 	var blocker net.Listener
 	var port int
 	for attempt := 0; attempt < 10; attempt++ {
-		ln, err := net.Listen("tcp", "0.0.0.0:0")
+		ln, err := net.Listen("tcp4", "0.0.0.0:0")
 		if err != nil {
 			t.Fatalf("blocker listen: %v", err)
 		}
