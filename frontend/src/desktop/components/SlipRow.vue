@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { Slip } from "../api";
-import { amountDisplay, formatTime, statusLabel } from "../format";
+import { amountDisplay, fieldLabel, formatTime, statusLabel } from "../format";
 import Stamp from "./Stamp.vue";
 
 defineProps<{
@@ -46,7 +46,7 @@ const emit = defineEmits<{
       </span>
     </div>
     <div class="row-cell row-cell-handler">
-      <span class="cell-label">经办人</span>
+      <span class="cell-label">{{ fieldLabel(slip.fields, "handler", "经办人") }}</span>
       <span class="row-handler-value">{{ slip.handler }}</span>
     </div>
     <div class="row-cell row-cell-template">
