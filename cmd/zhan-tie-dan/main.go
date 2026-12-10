@@ -17,8 +17,10 @@ import (
 	"time"
 
 	"github.com/LuSrackhall/zhan_tie_dan/internal/app"
+	"github.com/LuSrackhall/zhan_tie_dan/internal/config"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/desktop"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/httpapi"
+	"github.com/LuSrackhall/zhan_tie_dan/internal/netbind"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/version"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -55,10 +57,24 @@ func run(headless bool) error {
 		}
 	}()
 
-	server, ln, err := listenWithFallback(a, desk)
+	configuredPort := a.Config.HTTP.Port
+	ln, portConflict, err := netbind.Listen(configuredPort, !headless)
 	if err != nil {
 		return err
 	}
+	effectivePort := ln.Addr().(*net.TCPAddr).Port
+	server := httpapi.New(httpapi.Options{
+		Logger:         a.Logger,
+		Config:         a.Config,
+		Store:          a.Store,
+		PDF:            a.PDF,
+		Settings:       a.Settings,
+		Desktop:        desk,
+		ConfiguredPort: configuredPort,
+		EffectivePort:  effectivePort,
+		PortSource:     config.PortSource(),
+		PortConflict:   portConflict,
+	})
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -67,8 +83,14 @@ func run(headless bool) error {
 			a.Logger.Error("本机服务异常退出", "error", err)
 		}
 	}()
-	addr := fmt.Sprintf("http://127.0.0.1:%d", ln.Addr().(*net.TCPAddr).Port)
-	a.Logger.Info("本机服务已启动", "desktop", addr+"/app/", "mobile", addr+"/m/")
+	addr := fmt.Sprintf("http://127.0.0.1:%d", effectivePort)
+	a.Logger.Info("本机服务已启动",
+		"configured_port", configuredPort, "effective_port", effectivePort,
+		"port_conflict", portConflict, "desktop", addr+"/app/", "mobile", addr+"/m/")
+	if portConflict != "" {
+		a.Logger.Warn("配置端口被占用，服务仅监听本机回环地址，手机入口不可用",
+			"configured_port", configuredPort, "port_conflict", portConflict)
+	}
 
 	if headless {
 		<-ctx.Done()
@@ -117,34 +139,6 @@ func run(headless bool) error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	return server.Shutdown(shutdownCtx)
-}
-
-// listenWithFallback 从配置端口起依次尝试 10 个端口，避开被其他实例或
-// 无关服务占用的端口。
-func listenWithFallback(a *app.App, desk *desktop.Actions) (*httpapi.Server, net.Listener, error) {
-	cfg := a.Config
-	const fallbackSpan = 10
-	var lastErr error
-	for port := cfg.HTTP.Port; port < cfg.HTTP.Port+fallbackSpan && port <= 65535; port++ {
-		cfg.HTTP.Port = port
-		server := httpapi.New(httpapi.Options{
-			Logger:   a.Logger,
-			Config:   cfg,
-			Store:    a.Store,
-			PDF:      a.PDF,
-			Settings: a.Settings,
-			// 桌面原生动作（打印/另存）。headless 下没有 Wails 应用实例，
-			// Actions.CanSave 为 false，另存端点返回 503；打印仍可用。
-			Desktop: desk,
-		})
-		ln, err := server.Listen()
-		if err == nil {
-			return server, ln, nil
-		}
-		lastErr = err
-	}
-	return nil, nil, fmt.Errorf("无法监听本机端口 %d–%d：%w",
-		a.Config.HTTP.Port, a.Config.HTTP.Port+fallbackSpan-1, lastErr)
 }
 
 // waitForDevServer 轮询 Vite 开发服务器，避免窗口先于 vite 就绪打开而白屏。

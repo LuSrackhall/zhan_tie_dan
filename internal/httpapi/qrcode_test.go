@@ -27,6 +27,9 @@ func TestQRCode(t *testing.T) {
 	if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
 		t.Fatalf("Cache-Control = %q", cc)
 	}
+	if got, want := rec.Header().Get("X-Effective-Port"), "6680"; got != want {
+		t.Fatalf("X-Effective-Port = %q, want %q", got, want)
+	}
 	if body := rec.Body.Bytes(); !bytes.HasPrefix(body, pngMagic) {
 		t.Fatalf("body is not a PNG (prefix %q)", body[:min(len(body), 8)])
 	}
@@ -69,4 +72,31 @@ func TestQRCodeLoopbackOnly(t *testing.T) {
 	env := newTestEnv(t)
 	rec := env.do(newRequest(http.MethodGet, "/api/qrcode.png", "", lanAddr))
 	wantError(t, rec, http.StatusForbidden, "loopback_required")
+}
+
+// TestQRCodePortConflict 覆盖端口冲突状态：503 port_conflict + 中文 detail，
+// 不再生成二维码。
+func TestQRCodePortConflict(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		conflict string
+	}{
+		{"端口被其它程序占用", "port_in_use"},
+		{"程序已在运行", "already_running"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newTestEnv(t, func(o *Options) {
+				o.PortConflict = tc.conflict
+			})
+			rec := env.do(newRequest(http.MethodGet, "/api/qrcode.png", "", loopbackAddr))
+			wantError(t, rec, http.StatusServiceUnavailable, "port_conflict")
+			body := decodeError(t, rec)
+			if body.Detail == "" {
+				t.Fatalf("port_conflict detail 为空，want 中文说明（body %s）", rec.Body.String())
+			}
+			if ct := rec.Header().Get("Content-Type"); ct != "application/json; charset=utf-8" {
+				t.Fatalf("Content-Type = %q, want JSON error", ct)
+			}
+		})
+	}
 }
