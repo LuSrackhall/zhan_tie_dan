@@ -28,7 +28,8 @@ const (
 	MaxHTTPPort = 65535
 	// FileName 是数据目录下的配置文件名。
 	FileName = "config.json"
-	// PointerFileName 是可执行文件同目录下的数据目录指针文件名。
+	// PointerFileName 是数据目录指针文件名（用户配置目录与旧版可执行文件
+	// 同目录共用同名文件）。
 	PointerFileName = "zhan-tie-dan.data-dir"
 	// DefaultPrintColor 是预印墨色的默认值（现绿）。
 	DefaultPrintColor = "#3F7F6E"
@@ -55,7 +56,8 @@ func PortSource() string {
 const (
 	// DataDirSourceEnv 表示由 ZTD_DATA_DIR 环境变量指定。
 	DataDirSourceEnv = "env"
-	// DataDirSourcePointer 表示由可执行文件同目录的指针文件指定。
+	// DataDirSourcePointer 表示由数据目录指针文件指定（用户级指针优先，
+	// 旧版可执行文件同目录指针次之）。
 	DataDirSourcePointer = "pointer"
 	// DataDirSourceDefault 表示使用平台默认目录。
 	DataDirSourceDefault = "default"
@@ -406,8 +408,11 @@ func writeDefaultFile(dir, path string) error {
 // executablePath 允许测试替换 os.Executable。
 var executablePath = os.Executable
 
-// DataDir 解析当前数据目录（优先级：ZTD_DATA_DIR > 可执行文件同目录的
-// 指针文件 > 平台默认），不读取 config.json。
+// userConfigDir 允许测试替换 os.UserConfigDir。
+var userConfigDir = os.UserConfigDir
+
+// DataDir 解析当前数据目录（优先级：ZTD_DATA_DIR > 用户级指针文件 >
+// 旧版可执行文件同目录的指针文件 > 平台默认），不读取 config.json。
 func DataDir() (string, error) {
 	dir, _, err := resolveDataDir()
 	return dir, err
@@ -418,15 +423,29 @@ func DataDirFromEnv() bool {
 	return os.Getenv("ZTD_DATA_DIR") != ""
 }
 
-// resolveDataDir 按优先级给出数据目录及其来源：ZTD_DATA_DIR > 可执行文件
-// 同目录的指针文件 > Windows %LOCALAPPDATA%\ZhanTieDan / 其余平台
-// （开发模式）./data。
+// resolveDataDir 按优先级给出数据目录及其来源：ZTD_DATA_DIR > 用户级指针
+// 文件 > 旧版可执行文件同目录的指针文件 > Windows %LOCALAPPDATA%\ZhanTieDan
+// / 其余平台（开发模式）./data。
+//
+// 读到旧版 exe 同目录指针时尽力迁移到用户级指针：迁移失败只忽略，不阻断
+// 启动，仍返回旧指针指向的目录。
 func resolveDataDir() (string, string, error) {
 	if v := os.Getenv("ZTD_DATA_DIR"); v != "" {
 		return v, DataDirSourceEnv, nil
 	}
-	if dir, ok := pointerDataDir(); ok {
-		return dir, DataDirSourcePointer, nil
+	if path, ok := userPointerPath(); ok {
+		if dir, ok := dataDirFromPointerFile(path); ok {
+			return dir, DataDirSourcePointer, nil
+		}
+	}
+	if path, ok := legacyPointerPath(); ok {
+		if dir, ok := dataDirFromPointerFile(path); ok {
+			// 尽力迁移旧指针到用户级位置；失败不阻断启动。
+			if userPath, ok := userPointerPath(); ok {
+				_ = writeDataDirPointer(userPath, dir)
+			}
+			return dir, DataDirSourcePointer, nil
+		}
 	}
 	if runtime.GOOS == "windows" {
 		base := os.Getenv("LOCALAPPDATA")
@@ -438,18 +457,29 @@ func resolveDataDir() (string, string, error) {
 	return "data", DataDirSourceDefault, nil
 }
 
-// pointerDataDir 读取可执行文件同目录的数据目录指针文件。
-func pointerDataDir() (string, bool) {
+// userPointerPath 返回用户配置目录下的数据目录指针路径
+// （os.UserConfigDir()/ZhanTieDan/zhan-tie-dan.data-dir）。无法定位用户
+// 配置目录时 ok=false：跳过用户级指针，不阻断启动。
+func userPointerPath() (string, bool) {
+	cfgDir, err := userConfigDir()
+	if err != nil || cfgDir == "" {
+		return "", false
+	}
+	return filepath.Join(cfgDir, "ZhanTieDan", PointerFileName), true
+}
+
+// legacyPointerPath 返回旧版可执行文件同目录的数据目录指针路径。
+func legacyPointerPath() (string, bool) {
 	exe, err := executablePath()
 	if err != nil {
 		return "", false
 	}
-	return dataDirFromPointerFile(filepath.Join(filepath.Dir(exe), PointerFileName))
+	return filepath.Join(filepath.Dir(exe), PointerFileName), true
 }
 
 // dataDirFromPointerFile 解析指针文件内容：纯文本一行绝对路径；相对路径
-// 按指针文件所在目录（即可执行文件目录）解析。文件不存在、不可读或为空
-// 时返回 ok=false，调用方回退平台默认。
+// 按指针文件所在目录解析。文件不存在、不可读或为空时返回 ok=false，
+// 调用方回退下一优先级。
 func dataDirFromPointerFile(path string) (string, bool) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -468,23 +498,27 @@ func dataDirFromPointerFile(path string) (string, bool) {
 	return target, true
 }
 
-// WriteDataDirPointer 把目标数据目录写成可执行文件同目录的指针文件，
-// 下次启动生效。dir 必须是绝对路径。
+// WriteDataDirPointer 把目标数据目录写成用户级指针文件，下次启动生效。
+// dir 必须是绝对路径。
 func WriteDataDirPointer(dir string) error {
-	exe, err := executablePath()
-	if err != nil {
-		return fmt.Errorf("定位可执行文件失败：%w", err)
+	path, ok := userPointerPath()
+	if !ok {
+		return errors.New("无法定位用户配置目录，不能写入数据目录指针")
 	}
-	return writeDataDirPointer(filepath.Dir(exe), dir)
+	return writeDataDirPointer(path, dir)
 }
 
-// writeDataDirPointer 在 exeDir 下原子写入指针文件。
-func writeDataDirPointer(exeDir, dir string) error {
+// writeDataDirPointer 在 path 位置原子写入指针文件；写入前按 0o700 创建
+// 父目录。
+func writeDataDirPointer(path, dir string) error {
 	if !filepath.IsAbs(dir) {
 		return fmt.Errorf("数据目录必须是绝对路径：%q", dir)
 	}
-	path := filepath.Join(exeDir, PointerFileName)
-	tmp, err := os.CreateTemp(exeDir, ".zhan-tie-dan.data-dir-*")
+	parent := filepath.Dir(path)
+	if err := os.MkdirAll(parent, 0o700); err != nil {
+		return fmt.Errorf("创建数据目录指针目录 %s：%w", parent, err)
+	}
+	tmp, err := os.CreateTemp(parent, ".zhan-tie-dan.data-dir-*")
 	if err != nil {
 		return fmt.Errorf("创建数据目录指针临时文件失败：%w", err)
 	}
