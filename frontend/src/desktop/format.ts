@@ -18,11 +18,6 @@ export function amountDisplay(cents?: number): string {
   return cents === undefined ? "" : `¥${formatCents(cents)}`;
 }
 
-/** 来源的中文标签。 */
-export function sourceLabel(source: string): string {
-  return source === "mobile" ? "手机" : "桌面";
-}
-
 /** 状态的中文标签。 */
 export function statusLabel(status: string): string {
   return status === "voided" ? "已作废" : "有效";

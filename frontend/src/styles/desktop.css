@@ -1028,7 +1028,7 @@ body,
 }
 
 /* 窄屏：表头隐藏，行退化为卡片式单列布局（保留 .slip-row 结构与按钮）。 */
-@media (max-width: 1099px) {
+@media (max-width: 1199px) {
   .list-table {
     display: block;
   }
@@ -1984,7 +1984,7 @@ body,
 
 /* ---------- 窄屏：主从退化为单列（与 SlipList.vue 的 NARROW_QUERY 一致） ---------- */
 
-@media (max-width: 1099px) {
+@media (max-width: 1199px) {
   html,
   body,
   #app {

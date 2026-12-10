@@ -44,7 +44,7 @@ export function usePdfPages(slip: Ref<Slip | null>, container: Ref<HTMLElement |
       // 宽屏时纸张按「视口可用高度」与容器宽度两者取小，避免出现纵向滚动；
       // 窄屏是单列自然滚动布局，不受视口高度约束。
       let heightFitWidth = Number.POSITIVE_INFINITY;
-      if (!window.matchMedia("(max-width: 1099px)").matches) {
+      if (!window.matchMedia("(max-width: 1199px)").matches) {
         const top = host.getBoundingClientRect().top;
         const availableHeight = Math.max(
           240,
