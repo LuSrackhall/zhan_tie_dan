@@ -476,3 +476,155 @@ func TestSettingsColorWithoutPathFails(t *testing.T) {
 		t.Fatalf("写回失败却改动了内存颜色：%q", got)
 	}
 }
+
+// TestSettingsSetPortPersists 覆盖端口写回：只更新 http.port，文件里的注释键、
+// 其它 http 字段、print 段与顶层自定义字段原样保留，重新 Load 能读到新端口。
+func TestSettingsSetPortPersists(t *testing.T) {
+	path := newSettingsFile(t, `{"//":"注释","http":{"port":9000,"//":"端口说明"},"print":{"template":"simple-a4-hw","color":"#3F7F6E"},"custom":{"keep":true}}`)
+	s := NewSettings(Config{
+		HTTP:     HTTP{Port: 9000},
+		Print:    Print{Template: TemplateSimpleHW, Color: DefaultPrintColor},
+		FilePath: path,
+	})
+	if err := s.SetPort(6700); err != nil {
+		t.Fatalf("SetPort: %v", err)
+	}
+	if got := s.Port(); got != 6700 {
+		t.Fatalf("port after set = %d, want 6700", got)
+	}
+
+	doc := readConfigDoc(t, path)
+	if doc["//"] != "注释" {
+		t.Fatalf("配置文件注释丢失：%v", doc["//"])
+	}
+	if custom, _ := doc["custom"].(map[string]any); custom == nil || custom["keep"] != true {
+		t.Fatalf("顶层自定义字段丢失：%v", doc["custom"])
+	}
+	httpDoc, _ := doc["http"].(map[string]any)
+	if httpDoc == nil || httpDoc["port"] != float64(6700) {
+		t.Fatalf("http.port 未更新：%v", doc["http"])
+	}
+	if httpDoc["//"] != "端口说明" {
+		t.Fatalf("http 段注释键丢失：%v", httpDoc)
+	}
+	if printDoc(t, path)["template"] != TemplateSimpleHW {
+		t.Fatalf("print 段被意外改动：%v", printDoc(t, path))
+	}
+
+	t.Setenv("ZTD_DATA_DIR", filepath.Dir(path))
+	t.Setenv("ZTD_HTTP_PORT", "")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.HTTP.Port != 6700 {
+		t.Fatalf("reload port = %d, want 6700", cfg.HTTP.Port)
+	}
+}
+
+// TestSettingsSetPortValidation 覆盖端口范围校验：1024–65535 之外报
+// ErrInvalidPort，且内存与文件不变；边界值可以通过。
+func TestSettingsSetPortValidation(t *testing.T) {
+	path := newSettingsFile(t, `{"http":{"port":6680}}`)
+	s := NewSettings(Config{HTTP: HTTP{Port: 6680}, FilePath: path})
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, port := range []int{0, -1, 1023, 65536, 70000} {
+		if err := s.SetPort(port); !errors.Is(err, ErrInvalidPort) {
+			t.Fatalf("SetPort(%d) = %v，期望 ErrInvalidPort", port, err)
+		}
+	}
+	if got := s.Port(); got != 6680 {
+		t.Fatalf("port changed on rejected set: %d", got)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != string(before) {
+		t.Fatalf("被拒绝的写入改动了配置文件：\n%s", after)
+	}
+
+	for _, port := range []int{MinHTTPPort, MaxHTTPPort} {
+		boundaryPath := newSettingsFile(t, `{"http":{"port":6680}}`)
+		boundary := NewSettings(Config{HTTP: HTTP{Port: 6680}, FilePath: boundaryPath})
+		if err := boundary.SetPort(port); err != nil {
+			t.Fatalf("SetPort(%d) = %v，期望通过", port, err)
+		}
+		if got := boundary.Port(); got != port {
+			t.Fatalf("boundary port = %d, want %d", got, port)
+		}
+	}
+}
+
+// TestSettingsSetPortEnvOverrideUnaffected 覆盖 ZTD_HTTP_PORT 优先级：SetPort
+// 仍写文件，但环境变量存在时 Load 始终读 env；去掉 env 后读到写入的端口。
+func TestSettingsSetPortEnvOverrideUnaffected(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, FileName)
+	if err := os.WriteFile(path, []byte(`{"http":{"port":6680}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ZTD_DATA_DIR", dir)
+	t.Setenv("ZTD_HTTP_PORT", "9100")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.HTTP.Port != 9100 {
+		t.Fatalf("env port = %d, want 9100", cfg.HTTP.Port)
+	}
+
+	s := NewSettings(cfg)
+	if got := s.Port(); got != 9100 {
+		t.Fatalf("settings port = %d, want env 9100", got)
+	}
+	if err := s.SetPort(6700); err != nil {
+		t.Fatalf("SetPort: %v", err)
+	}
+	if doc := readConfigDoc(t, path); doc["http"].(map[string]any)["port"] != float64(6700) {
+		t.Fatalf("SetPort 未写入文件：%v", doc["http"])
+	}
+
+	cfg, err = Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.HTTP.Port != 9100 {
+		t.Fatalf("env 优先级被破坏：port = %d, want 9100", cfg.HTTP.Port)
+	}
+	t.Setenv("ZTD_HTTP_PORT", "")
+	cfg, err = Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.HTTP.Port != 6700 {
+		t.Fatalf("去掉 env 后 port = %d, want 6700", cfg.HTTP.Port)
+	}
+}
+
+// TestSettingsSetPortWithoutPathFails 未配置路径时写回失败，内存端口不变。
+func TestSettingsSetPortWithoutPathFails(t *testing.T) {
+	s := NewSettings(Config{HTTP: HTTP{Port: 6680}})
+	err := s.SetPort(6700)
+	if !errors.Is(err, ErrNoConfigPath) {
+		t.Fatalf("SetPort without path = %v，期望 ErrNoConfigPath", err)
+	}
+	if got := s.Port(); got != 6680 {
+		t.Fatalf("写回失败却改动了内存端口：%d", got)
+	}
+}
+
+// TestPortSource 覆盖端口来源判定：ZTD_HTTP_PORT 非空为 env。
+func TestPortSource(t *testing.T) {
+	t.Setenv("ZTD_HTTP_PORT", "")
+	if got := PortSource(); got != PortSourceConfig {
+		t.Fatalf("PortSource() = %q, want %q", got, PortSourceConfig)
+	}
+	t.Setenv("ZTD_HTTP_PORT", "9100")
+	if got := PortSource(); got != PortSourceEnv {
+		t.Fatalf("PortSource() = %q, want %q", got, PortSourceEnv)
+	}
+}
