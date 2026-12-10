@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -390,13 +391,41 @@ func withExecutable(t *testing.T, exeDir string) {
 	t.Cleanup(func() { executablePath = orig })
 }
 
-// TestDataDirPointerPriority 验证优先级：ZTD_DATA_DIR > 指针文件 > 平台默认。
-func TestDataDirPointerPriority(t *testing.T) {
-	exeDir := t.TempDir()
-	pointerDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(exeDir, PointerFileName), []byte(pointerDir+"\n"), 0o600); err != nil {
+// withUserConfigDir 把 userConfigDir 指向临时目录（模拟用户配置目录）。
+func withUserConfigDir(t *testing.T) string {
+	t.Helper()
+	cfgDir := t.TempDir()
+	orig := userConfigDir
+	userConfigDir = func() (string, error) { return cfgDir, nil }
+	t.Cleanup(func() { userConfigDir = orig })
+	return cfgDir
+}
+
+// userPointerFilePath 返回用户配置目录下的数据目录指针路径。
+func userPointerFilePath(cfgDir string) string {
+	return filepath.Join(cfgDir, "ZhanTieDan", PointerFileName)
+}
+
+// writePointerFile 在 path 写入指针文件（自动创建父目录）。
+func writePointerFile(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestDataDirUserPointerPriority 验证优先级：用户级指针优先于旧版 exe
+// 同目录指针；ZTD_DATA_DIR 仍然最高。
+func TestDataDirUserPointerPriority(t *testing.T) {
+	cfgDir := withUserConfigDir(t)
+	exeDir := t.TempDir()
+	legacyDir := t.TempDir()
+	userDir := t.TempDir()
+	writePointerFile(t, filepath.Join(exeDir, PointerFileName), legacyDir+"\n")
+	writePointerFile(t, userPointerFilePath(cfgDir), userDir+"\n")
 	withExecutable(t, exeDir)
 
 	t.Setenv("ZTD_DATA_DIR", "")
@@ -404,8 +433,8 @@ func TestDataDirPointerPriority(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != pointerDir {
-		t.Fatalf("DataDir = %q, want pointer dir %q", got, pointerDir)
+	if got != userDir {
+		t.Fatalf("DataDir = %q, want 用户级指针目录 %q", got, userDir)
 	}
 	if _, source, err := resolveDataDir(); err != nil || source != DataDirSourcePointer {
 		t.Fatalf("来源 = %q, err = %v, want %q", source, err, DataDirSourcePointer)
@@ -425,12 +454,41 @@ func TestDataDirPointerPriority(t *testing.T) {
 	}
 }
 
-// TestDataDirPointerRelative 验证相对路径按可执行文件目录解析。
-func TestDataDirPointerRelative(t *testing.T) {
+// TestDataDirLegacyPointerMigrates 验证仅有旧版 exe 同目录指针时：目录仍
+// 生效，且首次解析会把指针内容迁移到用户级位置（内容一致）。
+func TestDataDirLegacyPointerMigrates(t *testing.T) {
+	cfgDir := withUserConfigDir(t)
 	exeDir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(exeDir, PointerFileName), []byte("relative-data\n"), 0o600); err != nil {
+	legacyDir := t.TempDir()
+	writePointerFile(t, filepath.Join(exeDir, PointerFileName), legacyDir+"\n")
+	withExecutable(t, exeDir)
+	t.Setenv("ZTD_DATA_DIR", "")
+
+	got, err := DataDir()
+	if err != nil {
 		t.Fatal(err)
 	}
+	if got != legacyDir {
+		t.Fatalf("DataDir = %q, want 旧指针目录 %q", got, legacyDir)
+	}
+	if _, source, err := resolveDataDir(); err != nil || source != DataDirSourcePointer {
+		t.Fatalf("来源 = %q, err = %v, want %q", source, err, DataDirSourcePointer)
+	}
+	data, err := os.ReadFile(userPointerFilePath(cfgDir))
+	if err != nil {
+		t.Fatalf("用户级指针未迁移写入: %v", err)
+	}
+	if gotContent := strings.TrimSpace(string(data)); gotContent != legacyDir {
+		t.Fatalf("迁移后的用户级指针 = %q, want %q", gotContent, legacyDir)
+	}
+}
+
+// TestDataDirLegacyPointerRelative 验证旧指针的相对路径按可执行文件目录
+// 解析；迁移到用户级指针时写解析后的绝对路径，避免改变相对路径语义。
+func TestDataDirLegacyPointerRelative(t *testing.T) {
+	cfgDir := withUserConfigDir(t)
+	exeDir := t.TempDir()
+	writePointerFile(t, filepath.Join(exeDir, PointerFileName), "relative-data\n")
 	withExecutable(t, exeDir)
 	t.Setenv("ZTD_DATA_DIR", "")
 
@@ -442,10 +500,81 @@ func TestDataDirPointerRelative(t *testing.T) {
 	if got != want {
 		t.Fatalf("DataDir = %q, want %q", got, want)
 	}
+	data, err := os.ReadFile(userPointerFilePath(cfgDir))
+	if err != nil {
+		t.Fatalf("用户级指针未迁移写入: %v", err)
+	}
+	if gotContent := strings.TrimSpace(string(data)); gotContent != want {
+		t.Fatalf("迁移后的用户级指针 = %q, want 绝对路径 %q", gotContent, want)
+	}
+}
+
+// TestDataDirUserPointerEmptyFallsBackToLegacy 验证用户级指针为空时回退
+// 旧版 exe 同目录指针。
+func TestDataDirUserPointerEmptyFallsBackToLegacy(t *testing.T) {
+	cfgDir := withUserConfigDir(t)
+	exeDir := t.TempDir()
+	legacyDir := t.TempDir()
+	writePointerFile(t, filepath.Join(exeDir, PointerFileName), legacyDir+"\n")
+	writePointerFile(t, userPointerFilePath(cfgDir), " \n\t")
+	withExecutable(t, exeDir)
+	t.Setenv("ZTD_DATA_DIR", "")
+
+	got, err := DataDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != legacyDir {
+		t.Fatalf("DataDir = %q, want 旧指针目录 %q", got, legacyDir)
+	}
+}
+
+// TestDataDirUserPointerBrokenFallsBackToLegacy 验证用户级指针不可读
+// （路径被目录占用，模拟损坏）时回退旧版 exe 同目录指针。
+func TestDataDirUserPointerBrokenFallsBackToLegacy(t *testing.T) {
+	cfgDir := withUserConfigDir(t)
+	exeDir := t.TempDir()
+	legacyDir := t.TempDir()
+	writePointerFile(t, filepath.Join(exeDir, PointerFileName), legacyDir+"\n")
+	if err := os.MkdirAll(userPointerFilePath(cfgDir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	withExecutable(t, exeDir)
+	t.Setenv("ZTD_DATA_DIR", "")
+
+	got, err := DataDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != legacyDir {
+		t.Fatalf("DataDir = %q, want 旧指针目录 %q", got, legacyDir)
+	}
+}
+
+// TestDataDirUserConfigDirErrorSkipsUserPointer 验证 os.UserConfigDir 失败
+// 时跳过用户级指针、不阻断启动，直接回退旧指针或平台默认。
+func TestDataDirUserConfigDirErrorSkipsUserPointer(t *testing.T) {
+	orig := userConfigDir
+	userConfigDir = func() (string, error) { return "", errors.New("无用户配置目录") }
+	t.Cleanup(func() { userConfigDir = orig })
+	exeDir := t.TempDir()
+	legacyDir := t.TempDir()
+	writePointerFile(t, filepath.Join(exeDir, PointerFileName), legacyDir+"\n")
+	withExecutable(t, exeDir)
+	t.Setenv("ZTD_DATA_DIR", "")
+
+	got, err := DataDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != legacyDir {
+		t.Fatalf("DataDir = %q, want 旧指针目录 %q", got, legacyDir)
+	}
 }
 
 // TestDataDirPointerMissingFallsBack 验证没有指针文件时回退平台默认。
 func TestDataDirPointerMissingFallsBack(t *testing.T) {
+	withUserConfigDir(t)
 	withExecutable(t, t.TempDir())
 	t.Setenv("ZTD_DATA_DIR", "")
 	got, err := DataDir()
@@ -466,22 +595,52 @@ func TestDataDirPointerMissingFallsBack(t *testing.T) {
 	}
 }
 
-// TestWriteDataDirPointer 验证指针文件写入与绝对路径要求。
+// TestWriteDataDirPointer 验证指针写入用户级路径、自动创建目录、0600
+// 权限，并且不再写可执行文件同目录；绝对路径要求保持不变。
 func TestWriteDataDirPointer(t *testing.T) {
+	cfgDir := withUserConfigDir(t)
 	exeDir := t.TempDir()
+	withExecutable(t, exeDir)
 	target := t.TempDir()
-	if err := writeDataDirPointer(exeDir, target); err != nil {
-		t.Fatalf("writeDataDirPointer: %v", err)
+	if err := WriteDataDirPointer(target); err != nil {
+		t.Fatalf("WriteDataDirPointer: %v", err)
 	}
-	data, err := os.ReadFile(filepath.Join(exeDir, PointerFileName))
+	userPath := userPointerFilePath(cfgDir)
+	data, err := os.ReadFile(userPath)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("读取用户级指针: %v", err)
 	}
 	if got := strings.TrimSpace(string(data)); got != target {
 		t.Fatalf("pointer = %q, want %q", got, target)
 	}
-	if err := writeDataDirPointer(exeDir, "relative/path"); err == nil {
-		t.Fatal("writeDataDirPointer should reject relative dir")
+	info, err := os.Stat(userPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Fatalf("指针权限 = %o, want 600", info.Mode().Perm())
+	}
+	if info, err := os.Stat(filepath.Dir(userPath)); err != nil {
+		t.Fatalf("用户级指针目录未创建: %v", err)
+	} else if runtime.GOOS != "windows" && info.Mode().Perm() != 0o700 {
+		t.Fatalf("指针目录权限 = %o, want 700", info.Mode().Perm())
+	}
+	if _, err := os.Stat(filepath.Join(exeDir, PointerFileName)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("不应再写可执行文件同目录指针，Stat err = %v", err)
+	}
+	if err := WriteDataDirPointer("relative/path"); err == nil {
+		t.Fatal("WriteDataDirPointer should reject relative dir")
+	}
+}
+
+// TestWriteDataDirPointerNoUserConfigDir 验证无法定位用户配置目录时
+// WriteDataDirPointer 返回错误而不是写到错误位置。
+func TestWriteDataDirPointerNoUserConfigDir(t *testing.T) {
+	orig := userConfigDir
+	userConfigDir = func() (string, error) { return "", errors.New("无用户配置目录") }
+	t.Cleanup(func() { userConfigDir = orig })
+	if err := WriteDataDirPointer(t.TempDir()); err == nil {
+		t.Fatal("WriteDataDirPointer 应在无用户配置目录时报错")
 	}
 }
 

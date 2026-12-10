@@ -1,6 +1,6 @@
 // Command zhan-tie-dan 是粘贴单桌面客户端入口。Wails v3 窗口只是壳：
 // 界面与业务均由本机 HTTP 服务提供（/app 桌面端、/m 手机端），窗口经
-// Wails 的进程内资产通道加载 /app/，手机在局域网内访问同一服务。
+// 本机 TCP 加载 /app/，手机在局域网内访问同一服务。
 // 以 -headless 启动时只运行 HTTP 服务开窗口，便于测试与调试。
 package main
 
@@ -102,18 +102,15 @@ func run(headless bool) error {
 	wailsApp := application.New(application.Options{
 		Name:        "粘贴单",
 		Description: "原始凭证粘贴单生成与打印工具",
-		Assets: application.AssetOptions{
-			// 窗口走 Wails 的进程内资产通道（不新增 TCP 监听），复用的正是
-			// 本机 HTTP 服务的同一套路由；DesktopAssetHandler 只规范化该通道
-			// 上被 Wails 伪造成 192.0.2.1:1234 的 RemoteAddr（见其注释）。
-			Handler: httpapi.DesktopAssetHandler(server.Handler()),
-		},
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: true,
 		},
 	})
 
-	windowURL := "/app/"
+	// 生产窗口直连本机 TCP 服务：Wails v3.0.0 的 Windows 资产通道会整体缓冲
+	// 响应且不实现 http.Flusher，SSE 无法流式推送；走回环 TCP 后由标准
+	// net/http 直接服务，SSE 在 Windows 上也可用。
+	windowURL := fmt.Sprintf("http://127.0.0.1:%d/app/", effectivePort)
 	if devURL := os.Getenv("FRONTEND_DEVSERVER_URL"); devURL != "" {
 		// wails3 dev 会设置该变量并另起 Vite 开发服务器；窗口直接加载它以获得
 		// HMR，本机 HTTP 服务仍为 /m 与 /api 所用。

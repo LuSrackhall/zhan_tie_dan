@@ -17,8 +17,7 @@ type mobileAccessRecord struct {
 // trackMobileAccess 记录非回环来源对手机端路径的最近一次访问，供
 // GET /api/mobile-status 在桌面「手机扫码」区展示。只统计手机实际会用
 // 的路径（见 isMobilePath）；管理类请求本来就只允许回环来源，不在此列。
-// 进程内桌面通道（Wails 资产服务）的 RemoteAddr 已被 DesktopAssetHandler
-// 规范为回环地址，不会产生记录。
+// 桌面窗口经本机 TCP 回环访问，来源地址天然是回环地址，不会产生记录。
 func (s *Server) trackMobileAccess(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if isMobilePath(r.Method, r.URL.Path) {

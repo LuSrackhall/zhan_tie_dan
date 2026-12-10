@@ -22,7 +22,7 @@ type DesktopActions interface {
 }
 
 // handlePrintSlip 渲染粘贴单 PDF 并用系统默认 PDF 阅读器打开。
-// 管理类接口：仅本机可访问（桌面窗口经 Wails 进程内资产通道）。
+// 管理类接口：仅本机可访问（桌面窗口经本机 TCP 回环访问）。
 func (s *Server) handlePrintSlip(w http.ResponseWriter, r *http.Request) {
 	if !requireJSONHeader(w, r) {
 		return

@@ -20,8 +20,8 @@ func TestIsLoopbackRemote(t *testing.T) {
 		{"[::1]:8080", true},
 		{"192.168.1.20:40000", false},
 		{"203.0.113.9:80", false},
-		// Wails 对进程内 webview 请求伪造 TEST-NET 地址；它只出现在进程内
-		// 通道（由 DesktopAssetHandler 规范化），真实 TCP 客户端不可能是本机。
+		// Wails 曾对进程内 webview 请求伪造 TEST-NET 地址；窗口改走本机
+		// TCP 后该地址只可能来自外部来源，按非回环处理。
 		{"192.0.2.1:1234", false},
 		// 真实 TCP 来源总是数字 IP，主机名一律按非本机处理。
 		{"localhost:6680", false},
