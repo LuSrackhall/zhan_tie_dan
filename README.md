@@ -34,6 +34,10 @@
 标准粘贴单的「金额（大写）」按财务规范填写：最高位单位之前的空位印带圈叉 ⊗，
 金额范围内该写零的位印「零」不留空；大写数字与单位同字号。
 
+`standard-a4-hw` 是四栏签字区（每栏约 68.25mm）：在「模板设置」里自定义签字标签
+建议不超过 6 字；8 字标签会把该栏姓名可用宽度压到不足以显示，机器姓名不印
+（接受现状：窄栏优先保证标签与签字线，默认 3 字标签不受影响）。
+
 ### 从 v0.5.x 升级
 
 - 数据库 schema v4 **不可降级**：升级前请备份整个 `data/` 目录。
@@ -220,13 +224,19 @@ Release 资产共 6 个（验收证据链随版本发布）：
 解压验收包后双击「业务验收报告.html」即可离线查看逐步判定、过程截图与
 「▶ 看本步过程」录像跳转。
 
+重发布约束：CI acceptance 工件保留 90 天，对超过 90 天的旧 tag 重新发布
+（rerun release）会因找不到 main 上对应 run 的工件而失败——需先重新触发该
+commit 的 CI（或重新打 tag/构建）。release job 等待 main CI 的最坏时长按
+20 分钟设计；若 main CI 实际耗时超过等待窗，release job 会失败，待 main CI
+完成后 rerun release job 即可。
+
 Release 创建后，在 macOS 开发机执行发版核验（下载全部 6 个资产 → zip 结构与
 二进制大小校验（程序包根目录 = 平台二进制 + `THIRD_PARTY_LICENSES.md`，不多不少，
 且许可汇总非空）→ macOS 包内二进制 `codesign --verify --strict` → 4 个验收/教程包
 的 `SHA256SUMS` 逐个重算），输出可直接粘贴进验收记录的结论：
 
 ```bash
-scripts/verify-release.sh v0.6.0   # 换成当前发版 tag
+scripts/verify-release.sh v0.7.3   # 换成当前发版 tag
 ```
 
 PR 与 main 的持续集成由 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 负责：

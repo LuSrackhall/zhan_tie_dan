@@ -230,9 +230,13 @@ jobs:
         run: |
           set -euo pipefail
           for attempt in $(seq 1 40); do
-            line="$(gh run list --commit "$GITHUB_SHA" --branch main --workflow CI \
+            if ! line="$(gh run list --commit "$GITHUB_SHA" --branch main --workflow CI \
               --json databaseId,event,status,conclusion --limit 20 \
-              --jq 'first(.[] | select(.event == "push")) | "\(.databaseId) \(.status) \(.conclusion // "")"')"
+              --jq 'first(.[] | select(.event == "push")) | "\(.databaseId) \(.status) \(.conclusion // "")"')"; then
+              echo "第 $attempt/40 次：gh 调用失败，30 秒后重试..." >&2
+              sleep 30
+              continue
+            fi
             run_id="${line%% *}"
             status="${line#* }"
             status="${status%% *}"

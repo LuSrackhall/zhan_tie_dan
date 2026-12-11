@@ -1,0 +1,9 @@
+{
+  "report": "业务验收报告.html",
+  "tutorial": "粘贴单使用教程.html",
+  "mainVideo": "验收过程录像.webm",
+  "mobileVideo": "手机侧录像.webm",
+  "pdf": "示例粘贴单.pdf",
+  "acceptanceFiles": ["业务验收报告.html", "验收过程录像.webm", "手机侧录像.webm", "示例粘贴单.pdf"],
+  "tutorialFiles": ["粘贴单使用教程.html", "验收过程录像.webm", "示例粘贴单.pdf"]
+}
