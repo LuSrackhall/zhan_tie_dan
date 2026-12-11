@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 /**
  * 三端验收的 HTML 渲染：业务验收报告与粘贴单使用教程。
  *
@@ -13,12 +15,16 @@
  * 秒数，教程只引用业务步骤。
  */
 
-/** 交付文件名（打包脚本 scripts/package-acceptance.py 与之保持一致）。 */
-export const REPORT_NAME = "业务验收报告.html";
-export const TUTORIAL_NAME = "粘贴单使用教程.html";
-export const MAIN_VIDEO_NAME = "验收过程录像.webm";
-export const MOBILE_VIDEO_NAME = "手机侧录像.webm";
-export const PDF_NAME = "示例粘贴单.pdf";
+/** 交付文件名单源：scripts/acceptance-files.json（打包脚本 scripts/package-acceptance.py 共用）。 */
+const DELIVERY_FILES = JSON.parse(
+  readFileSync(new URL("../../../scripts/acceptance-files.json", import.meta.url), "utf8"),
+);
+
+export const REPORT_NAME = DELIVERY_FILES.report;
+export const TUTORIAL_NAME = DELIVERY_FILES.tutorial;
+export const MAIN_VIDEO_NAME = DELIVERY_FILES.mainVideo;
+export const MOBILE_VIDEO_NAME = DELIVERY_FILES.mobileVideo;
+export const PDF_NAME = DELIVERY_FILES.pdf;
 
 const CIRCLED = "①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑮⑯⑰⑱⑲⑳";
 
