@@ -1,6 +1,6 @@
 /* 设计 token（账簿纸感）：桌面端与手机端共用。
  * 手机端只消费 --accent / --ink / --ink-muted 三个变量；其余是桌面端用的语义色。
- * 预印绿 --preprint 与 PDF 里的 InkPreprinted 是同一个值（#3F7F6E）。 */
+ * 预印绿 --preprint 可配置（默认 #3F7F6E），PDF 预印墨色由 print.color 注入。 */
 
 :root {
   color-scheme: light;

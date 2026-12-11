@@ -331,14 +331,13 @@ async function sampleCanvasInk(page, selector) {
       if (near(r, g, b, GREEN, 24)) {
         greenPixels += 1;
       }
-      // 不同平台对 CJK 小字的栅格化差异很大：macOS 上黑色文字有大量纯黑
-      // 像素核，Linux/FreeType 上几乎都是 100–200 的灰色抗锯齿像素。按
-      // 「三通道接近（差 ≤16）且不超过 200」统计中性深色即可覆盖两种渲染；
-      // 绿 #3F7F6E 与自定义棕 #8A5A2B 等彩色预印墨的通道差远大于 16，
-      // 连抗锯齿边缘都不会被计入。
+      // 只统计近黑的中性色像素：三通道接近（差 ≤16）且最大通道 ≤80。
+      // 黑色文字在各平台都会保留近黑像素核；而 #A6A6A6 灰色签名姓名
+      // （最大通道 166）等灰色预印文字不会被计入，绿 #3F7F6E 与自定义棕
+      // #8A5A2B 等彩色预印墨的通道差远大于 16，连抗锯齿边缘也不会命中。
       const maxChannel = Math.max(r, g, b);
       const minChannel = Math.min(r, g, b);
-      if (maxChannel <= 200 && maxChannel - minChannel <= 16) {
+      if (maxChannel <= 80 && maxChannel - minChannel <= 16) {
         darkPixels += 1;
       }
     }
@@ -349,6 +348,11 @@ async function sampleCanvasInk(page, selector) {
 function inkPixelThreshold(sample) {
   return Math.max(200, Math.floor(sample.total * 0.0002));
 }
+
+// 近黑文字像素的最低存在性下限：判据收紧到 maxChannel≤80 后，Linux/FreeType
+// 上 CJK 小字的近黑像素核很少（历史实测仅几十个），这里只验证「确实画出了
+// 黑色录入文字」；灰色签名姓名 #A6A6A6 不满足上面的判据，无法凑出这些像素。
+const MIN_DARK_TEXT_PIXELS = 10;
 
 /**
  * 等待 canvas 像素分布满足条件后用最后一次采样做断言：PDF 渲染分块推进，
@@ -981,7 +985,7 @@ async function main() {
           "canvas.pdf-page",
           (sample) =>
             sample.greenPixels >= inkPixelThreshold(sample) &&
-            sample.darkPixels >= inkPixelThreshold(sample),
+            sample.darkPixels >= MIN_DARK_TEXT_PIXELS,
         );
         if (!baseline) {
           throw new Error("未找到预览 PDF canvas，无法采样预印色");
@@ -990,12 +994,12 @@ async function main() {
         if (baseline.greenPixels < baselineThreshold) {
           throw new Error(`默认色预览中未采样到足够的预印绿像素（${baseline.greenPixels} < ${baselineThreshold}）`);
         }
-        if (baseline.darkPixels < 100) {
-          throw new Error(`默认色预览中未采样到足够的黑色文字像素（${baseline.darkPixels} < 100）`);
+        if (baseline.darkPixels < MIN_DARK_TEXT_PIXELS) {
+          throw new Error(`默认色预览中未采样到黑色文字像素（${baseline.darkPixels} < ${MIN_DARK_TEXT_PIXELS}）`);
         }
         // 改色后的文字断言以改色前为基线（不同平台字体栅格化差异大），
-        // 只要求同量级即可，避免 Linux 上纯黑像素核极少导致误判。
-        const baselineTextFloor = Math.max(50, Math.floor(baseline.darkPixels * 0.5));
+        // 只要求同量级即可，避免 Linux 上近黑像素核极少导致误判。
+        const baselineTextFloor = Math.max(MIN_DARK_TEXT_PIXELS, Math.floor(baseline.darkPixels * 0.5));
         if (baseline.targetPixels >= baselineThreshold) {
           throw new Error(`改色前预览不应出现 ${CUSTOM_PRINT_COLOR} 像素（${baseline.targetPixels}）`);
         }
@@ -2122,7 +2126,7 @@ async function main() {
     }
   }
 
-  const reportHtml = renderAcceptanceReportHtml({
+  const reportModel = {
     meta: {
       title: "粘贴单业务验收报告",
       lede: `业务验收（${options.browser}）：在真实 -headless 服务与 go:embed 打包产物上走完整业务路径，逐项记录判定、过程截图与录像时间点。`,
@@ -2146,10 +2150,16 @@ async function main() {
     selfCheck: { issues: selfCheckIssues },
     passedCount,
     failedCount,
-  });
-  const hasExternalRefs = /https?:\/\//.test(reportHtml);
+  };
+  // 先渲染草稿再检测外部引用：正则只匹配 src/href 属性里的 http(s) 地址，
+  // 正文错误文本中的 http://127.0.0.1 不算外部资源引用。发现外部引用时把
+  // 问题补进自检并重渲染，确保报告页「报告自检」区块与退出码一致。
+  const draftReportHtml = renderAcceptanceReportHtml(reportModel);
+  const hasExternalRefs = /\b(?:src|href)\s*=\s*["']https?:\/\/[^"']*["']/i.test(draftReportHtml);
+  let reportHtml = draftReportHtml;
   if (hasExternalRefs) {
     selfCheckIssues.push("报告包含外部资源引用（应为离线自包含）");
+    reportHtml = renderAcceptanceReportHtml(reportModel);
   }
   writeFileSync(path.join(outDir, REPORT_NAME), reportHtml, "utf8");
 

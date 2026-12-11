@@ -25,14 +25,23 @@
 
 import argparse
 import hashlib
+import json
 import os
 import sys
 import zipfile
 
 PLATFORMS = ("linux-chromium", "macos-webkit", "windows-chromium")
-ACCEPTANCE_FILES = ("业务验收报告.html", "验收过程录像.webm", "手机侧录像.webm", "示例粘贴单.pdf")
+
+# 交付文件名单源：与 frontend/scripts/lib/acceptance-html.mjs 共用同一份 JSON。
+with open(
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "acceptance-files.json"),
+    encoding="utf-8",
+) as handle:
+    DELIVERY_FILES = json.load(handle)
+
+ACCEPTANCE_FILES = tuple(DELIVERY_FILES["acceptanceFiles"])
+TUTORIAL_FILES = tuple(DELIVERY_FILES["tutorialFiles"])
 TUTORIAL_SOURCE_PLATFORM = "windows-chromium"
-TUTORIAL_FILES = ("粘贴单使用教程.html", "验收过程录像.webm", "示例粘贴单.pdf")
 SUMS_NAME = "SHA256SUMS"
 
 

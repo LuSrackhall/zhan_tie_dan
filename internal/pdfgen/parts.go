@@ -184,6 +184,8 @@ func (g *Generator) drawTitle(ctx *canvas.Context, s string, centerX, baseline, 
 // 浅灰（InkSignatureName）印在线上方、线的左段，右侧保留至少 sigHandArea
 // 供手写签字；姓名过长时截断为省略号，手写区不被挤掉。没有姓名（复核、
 // 批准）时只画标签与线。
+// 窄栏（standard-a4-hw 四栏，约 68.25mm）下若自定义标签过长导致姓名可用
+// 宽度不足，姓名不印（优先保证标签与签字线）；默认 3 字标签不受影响。
 func (g *Generator) drawSignature(ctx *canvas.Context, x, baseline, w float64, label, name string) {
 	labelFace := g.pre(labelPt, canvas.FontRegular)
 	nameFace := g.sig(labelPt, canvas.FontRegular)
