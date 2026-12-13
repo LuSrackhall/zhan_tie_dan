@@ -44,3 +44,14 @@ tasks:
       - task: install:frontend:deps
     cmds:
       - npm run dev
+
+  generate:icons:
+    summary: 从 build/appicon.png 生成 Windows .ico 与 macOS .icns
+    dir: build
+    sources:
+      - appicon.png
+    generates:
+      - darwin/icons.icns
+      - windows/icon.ico
+    cmds:
+      - wails3 generate icons -input appicon.png -macfilename darwin/icons.icns -windowsfilename windows/icon.ico

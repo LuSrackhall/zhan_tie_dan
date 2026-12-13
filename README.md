@@ -169,6 +169,9 @@ $env:VERSION='v0.1.0'; wails3 task build  # PowerShell：环境变量形式
 依赖：Go 1.26+、Node.js 20.19+（Vite 8 要求）、gcc（Windows，CGO）或 Xcode Command
 Line Tools（macOS）、wails3 CLI（与 go.mod 中 wails 版本一致，当前 v3.0.0）。
 
+应用图标源为 `build/appicon.png`（矢量源 `build/appicon.svg`），修改后运行
+`wails3 task common:generate:icons` 重新生成平台图标（Windows `.ico`、macOS `.icns`）。
+
 发布前冒烟：`cd frontend && npm run smoke:headless`（无头 Chromium 回归产物静态检查、
 4 模板变体与证明人字段/签字栏差异、预览渲染、窗口 resize 复渲染、旧 WebKit 缺失
 API 模拟、顶栏版本号与 3 页签断言、GET /api/data/info 数据概况断言与网络设置
