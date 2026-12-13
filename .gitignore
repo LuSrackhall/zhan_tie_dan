@@ -68,6 +68,7 @@ build/linux/bin/
 *.AppImage
 *.deb
 *.rpm
+*.syso
 
 # ================= 本地运行数据（SQLite、生成的 PDF） =================
 # dev 模式 ./data：数据库 + pdfs/，绝不入库（可能含真实财务数据）

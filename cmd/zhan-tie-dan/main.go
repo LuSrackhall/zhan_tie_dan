@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/LuSrackhall/zhan_tie_dan/internal/app"
+	"github.com/LuSrackhall/zhan_tie_dan/internal/appicon"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/config"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/desktop"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/httpapi"
@@ -102,6 +103,7 @@ func run(headless bool) error {
 	wailsApp := application.New(application.Options{
 		Name:        "粘贴单",
 		Description: "原始凭证粘贴单生成与打印工具",
+		Icon:        appicon.PNG,
 		Mac: application.MacOptions{
 			ApplicationShouldTerminateAfterLastWindowClosed: true,
 		},

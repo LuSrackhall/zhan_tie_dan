@@ -16,13 +16,27 @@ tasks:
     deps:
       - task: common:go:mod:tidy
       - task: common:build:frontend
+      - task: common:generate:icons
     cmds:
+      - task: generate:syso
       - go build {{.BUILD_FLAGS}} -o "{{.OUTPUT}}.exe" ./cmd/zhan-tie-dan
+      - cmd: powershell Remove-item cmd/zhan-tie-dan/*.syso
+        platforms: [windows]
+      - cmd: rm -f cmd/zhan-tie-dan/*.syso
+        platforms: [linux, darwin]
     vars:
       OUTPUT: '{{.OUTPUT | default .DEFAULT_OUTPUT}}'
       BUILD_FLAGS: '{{if eq .DEV "true"}}{{if .EXTRA_TAGS}}-tags {{.EXTRA_TAGS}} {{end}}-buildvcs=false -gcflags=all="-l"{{else}}-tags production{{if .EXTRA_TAGS}},{{.EXTRA_TAGS}}{{end}} -trimpath -buildvcs=false -ldflags="-w -s -H windowsgui -X github.com/LuSrackhall/zhan_tie_dan/internal/version.Version={{.APP_VERSION}}"{{end}}'
     env:
       CGO_ENABLED: 1
+
+  generate:syso:
+    summary: 生成带应用图标与 manifest 的 Windows 资源对象
+    dir: build
+    cmds:
+      - wails3 generate syso -arch {{.ARCH}} -icon windows/icon.ico -manifest windows/wails.exe.manifest -out ../cmd/zhan-tie-dan/wails_windows_{{.ARCH}}.syso
+    vars:
+      ARCH: '{{.ARCH | default ARCH}}'
 
   run:
     summary: 运行构建产物
