@@ -454,7 +454,29 @@ func resolveDataDir() (string, string, error) {
 		}
 		return filepath.Join(base, "ZhanTieDan"), DataDirSourceDefault, nil
 	}
-	return "data", DataDirSourceDefault, nil
+	return defaultDataDir(), DataDirSourceDefault, nil
+}
+
+// inAppBundle 报告可执行文件是否位于 macOS .app 包内
+// （…/zhan-tie-dan.app/Contents/MacOS/zhan-tie-dan）。
+func inAppBundle() bool {
+	exe, err := executablePath()
+	if err != nil {
+		return false
+	}
+	return strings.Contains(filepath.ToSlash(exe), ".app/Contents/MacOS/")
+}
+
+// defaultDataDir 返回平台默认数据目录。macOS .app 经 Finder 启动时 cwd 是
+// 只读的 /，相对目录 data 建不出来，改落到
+// ~/Library/Application Support/ZhanTieDan/data；userConfigDir 失败则退回 data。
+func defaultDataDir() string {
+	if runtime.GOOS == "darwin" && inAppBundle() {
+		if dir, err := userConfigDir(); err == nil && dir != "" {
+			return filepath.Join(dir, "ZhanTieDan", "data")
+		}
+	}
+	return "data"
 }
 
 // userPointerPath 返回用户配置目录下的数据目录指针路径

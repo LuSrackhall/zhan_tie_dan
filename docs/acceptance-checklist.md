@@ -139,7 +139,7 @@
 | G-2 | 首次启动防火墙弹窗点「拒绝」，用手机扫码；随后按部署文档 §3 恢复为「允许」后重试 | 拒绝期间手机打不开 `/m`；按文档操作后手机可正常扫码打开 | |
 | G-3 | 手机与 Mac 连同一 Wi-Fi，扫码打开 `/m` 并提交一张粘贴单 | `/m` 正常打开、建单成功；桌面「手机扫码」区显示「最近一次手机访问：〈时间〉（来自 〈手机 IP〉）」 | |
 | G-4 | 存在多个候选地址时按页面提示逐个尝试备选地址 | 提示文案覆盖「同一 Wi-Fi / macOS 防火墙允许 / 逐个尝试备选地址」三项，且备选地址可用 | |
-| G-5 | 对 v0.1.1 macOS 发布包执行 `codesign --verify --strict zhan-tie-dan` | 校验通过（ad-hoc 签名），Gatekeeper 首次打开指引与文档一致 | |
+| G-5 | 对 v0.1.1 macOS 发布包执行 `codesign --verify --strict zhan-tie-dan.app` | 校验通过（ad-hoc 签名），Gatekeeper 首次打开指引与文档一致 | |
 
 ## H. 发布前脚本化 headless 冒烟（自动项，开发机执行）
 
@@ -178,7 +178,7 @@
 
 | 编号 | 步骤 | 预期结果 | 实测结果 |
 |---|---|---|---|
-| I-1 | 在仓库根目录执行 `scripts/verify-release.sh <tag>`（如 `scripts/verify-release.sh v0.7.3`；需已登录 `gh`） | 退出码 0：6 个 zip 全部下载成功；双平台包 `unzip -t` 完整性通过、根目录含对应平台二进制（`zhan-tie-dan.exe` / `zhan-tie-dan`）与 `THIRD_PARTY_LICENSES.md` 且不多不少、许可汇总非空、二进制大小在合理区间，macOS 包内二进制 `codesign --verify --strict` 通过（ad-hoc）；3 个验收包与 1 个教程包 `unzip -t` 通过、包内文件清单与约定一致、`SHA256SUMS` 与包内文件逐个重算一致、PDF 以 `%PDF-` 开头且 HTML/录像非空；输出「核验结论」表格，可整段粘贴到本清单/PR 描述 | |
+| I-1 | 在仓库根目录执行 `scripts/verify-release.sh <tag>`（如 `scripts/verify-release.sh v0.7.3`；需已登录 `gh`） | 退出码 0：6 个 zip 全部下载成功；Windows 程序包 `unzip -t` 完整性通过、根目录含 `zhan-tie-dan.exe` 与 `THIRD_PARTY_LICENSES.md` 且不多不少、许可汇总非空、二进制大小在合理区间；macOS 程序包顶层仅 `zhan-tie-dan.app/` 与 `THIRD_PARTY_LICENSES.md`，`.app` 内含 `Contents/MacOS/zhan-tie-dan`、`Contents/Info.plist`（CFBundleIconFile=icons、CFBundleExecutable=zhan-tie-dan、CFBundleIdentifier=com.lusrackhall.zhantiedan、CFBundleName=粘贴单）、`Contents/Resources/icons.icns`、`Contents/_CodeSignature/CodeResources`，主二进制可执行且大小在合理区间，`codesign --verify --strict zhan-tie-dan.app` 通过（ad-hoc）；3 个验收包与 1 个教程包 `unzip -t` 通过、包内文件清单与约定一致、`SHA256SUMS` 与包内文件逐个重算一致、PDF 以 `%PDF-` 开头且 HTML/录像非空；输出「核验结论」表格，可整段粘贴到本清单/PR 描述 | |
 
 ## J. 三端自动验收报告与教程包怎么看（自动项，CI / Release 产出）
 

@@ -107,7 +107,11 @@
 macOS `~/Library/Application Support/ZhanTieDan`、Linux `~/.config/ZhanTieDan`）>
 旧版 exe 同目录的 `zhan-tie-dan.data-dir` 指针文件（读取成功后自动迁移复制到用户级
 位置，相对路径按 exe 目录解析）> 平台默认（Windows 为 `%LOCALAPPDATA%\ZhanTieDan`，
-其他平台为启动目录下的 `data/`）。「更换数据目录」只写用户级指针。
+macOS 的 `.app` 包内为 `~/Library/Application Support/ZhanTieDan/data`，其他平台为
+启动目录下的 `data/`）。「更换数据目录」只写用户级指针。
+
+旧版（v0.7.4 及更早）macOS 默认从启动目录的 `data/` 读数据；升级到 `.app` 后如列表为空，
+在「数据安全 → 更换数据目录」选择原来的 `data/` 目录并重启即可。
 
 回滚说明：v0.7.2 及更早版本不读取用户级指针；从 v0.7.3 回滚旧版后，程序会使用旧 exe
 同目录指针或平台默认目录，数据不会丢失，但需在「数据安全 → 更换数据目录」重新选择
@@ -138,18 +142,19 @@ IP:端口）会悄悄失效。
 ## 下载
 
 从 [GitHub Releases](https://github.com/LuSrackhall/zhan_tie_dan/releases/latest) 下载对应平台的 zip，
-解压即用（未做代码签名，首次打开的提示与走法见部署文档）：
+解压即用（未做开发者签名/公证，首次打开的提示与走法见部署文档）：
 
-- Windows 10/11（x64）：`zhan-tie-dan-<版本>-windows-amd64.zip`
-- macOS（Apple Silicon）：`zhan-tie-dan-<版本>-macos-arm64.zip`
+- Windows 10/11（x64）：`zhan-tie-dan-<版本>-windows-amd64.zip`（解压得到 `zhan-tie-dan.exe`）
+- macOS（Apple Silicon）：`zhan-tie-dan-<版本>-macos-arm64.zip`（解压得到 `zhan-tie-dan.app`）
 
-两个 zip 的根目录除平台二进制外都附带 `THIRD_PARTY_LICENSES.md`（随二进制分发的
-第三方组件的版本、许可类型与许可全文）。
+两个 zip 的根目录都附带 `THIRD_PARTY_LICENSES.md`（随程序包分发的第三方组件的版本、
+许可类型与许可全文）。macOS 的 `zhan-tie-dan.app` 是标准应用包，Dock/Finder 显示应用图标。
 
 ## 构建
 
 ```bash
-wails3 task build        # 产物在 bin/；Windows 也可用 scripts/build-windows.ps1
+wails3 task build            # 产物在 bin/；Windows 也可用 scripts/build-windows.ps1
+wails3 task darwin:package   # macOS 应用包：bin/zhan-tie-dan.app（图标 + Info.plist + ad-hoc 签名）
 ```
 
 版本号通过环境变量注入（`wails3 task build VERSION=...` 的命令行参数形式不生效）：
@@ -234,8 +239,9 @@ commit 的 CI（或重新打 tag/构建）。release job 等待 main CI 的最�
 完成后 rerun release job 即可。
 
 Release 创建后，在 macOS 开发机执行发版核验（下载全部 6 个资产 → zip 结构与
-二进制大小校验（程序包根目录 = 平台二进制 + `THIRD_PARTY_LICENSES.md`，不多不少，
-且许可汇总非空）→ macOS 包内二进制 `codesign --verify --strict` → 4 个验收/教程包
+大小校验（Windows 包根目录 = `zhan-tie-dan.exe` + `THIRD_PARTY_LICENSES.md`；
+macOS 包顶层 = `zhan-tie-dan.app/` + `THIRD_PARTY_LICENSES.md`，`.app` 结构、Info.plist
+字段与 `codesign --verify --strict`（ad-hoc））→ 4 个验收/教程包
 的 `SHA256SUMS` 逐个重算），输出可直接粘贴进验收记录的结论：
 
 ```bash

@@ -149,48 +149,50 @@ jobs:
           go install "github.com/wailsapp/wails/v3/cmd/wails3@${wails_version}"
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
-      # 与仓库 Taskfile 对齐：wails3 task build（macOS 上即 darwin:build），
-      # 产出裸可执行文件 bin/zhan-tie-dan（非 .app 打包，仓库 Taskfile 无打包步骤）。
-      - name: Build (wails3 task build)
-        run: wails3 task build VERSION="${VERSION}"
+      # 与仓库 Taskfile 对齐：wails3 task darwin:package 完成
+      # 前端构建 → go build → 生成图标 → 组 zhan-tie-dan.app → ad-hoc 签名。
+      - name: Build (wails3 task darwin:package)
+        run: wails3 task darwin:package
 
-      # v0.1.1 热修：打包前对裸可执行文件与（如存在）.app 内主二进制做
-      # ad-hoc 签名（codesign --sign -），让二进制带稳定身份，降低 macOS
-      # 防火墙/AMFI 对未签名可执行文件的入站拦截风险；仍不做开发者签名
-      # 与公证，Gatekeeper 首次打开指引不变。
-      - name: Ad-hoc codesign (macOS)
+      - name: Verify ad-hoc codesign (macOS)
         run: |
           set -euo pipefail
-          shopt -s nullglob
-          bins=(bin/zhan-tie-dan)
-          for app in bin/*.app; do
-            bins+=("$app"/Contents/MacOS/*)
-          done
-          for bin in "${bins[@]}"; do
-            codesign --force --sign - "$bin"
-            codesign --verify --strict "$bin"
-            echo "ad-hoc signed: $bin"
-          done
+          codesign --verify --strict --verbose=2 bin/zhan-tie-dan.app
+          sig="$(codesign -d --verbose=2 bin/zhan-tie-dan.app 2>&1)"
+          case "$sig" in
+            *"Signature=adhoc"*) ;;
+            *) echo "错误：zhan-tie-dan.app 不是 ad-hoc 签名" >&2; exit 1 ;;
+          esac
 
       - name: Package zip
         run: |
           set -euo pipefail
           mkdir -p dist
           asset="dist/zhan-tie-dan-${VERSION}-macos-arm64.zip"
-          # zip 根目录 = 平台二进制 + 第三方许可汇总（与 scripts/verify-release.sh 的结构核验一致）。
-          (cd bin && zip -X "../${asset}" zhan-tie-dan)
+          # zip 根目录 = zhan-tie-dan.app + 第三方许可汇总（与 scripts/verify-release.sh 的结构核验一致）。
+          (cd bin && zip -X -r "../${asset}" zhan-tie-dan.app)
           zip -X -j "${asset}" THIRD_PARTY_LICENSES.md
-          # 打包后立即核对 zip 条目：根目录恰为这两个文件，不多不少、许可汇总非空。
-          entries="$(unzip -Z1 "${asset}" | LC_ALL=C sort | tr '\n' ' ')"
-          if [ "${entries}" != "THIRD_PARTY_LICENSES.md zhan-tie-dan " ]; then
-            echo "错误：zip 条目不符，实际：${entries}" >&2
+          # 打包后立即核对 zip 顶层：只允许 zhan-tie-dan.app 与 THIRD_PARTY_LICENSES.md。
+          tops="$(unzip -Z1 "${asset}" | cut -d/ -f1 | LC_ALL=C sort -u | tr '\n' ' ')"
+          if [ "${tops}" != "THIRD_PARTY_LICENSES.md zhan-tie-dan.app " ]; then
+            echo "错误：zip 顶层不符，实际：${tops}" >&2
             exit 1
           fi
+          for required in \
+            zhan-tie-dan.app/Contents/MacOS/zhan-tie-dan \
+            zhan-tie-dan.app/Contents/Info.plist \
+            zhan-tie-dan.app/Contents/Resources/icons.icns \
+            zhan-tie-dan.app/Contents/_CodeSignature/CodeResources; do
+            if ! unzip -Z1 "${asset}" | grep -qxF "${required}"; then
+              echo "错误：zip 缺少必需文件 ${required}" >&2
+              exit 1
+            fi
+          done
           if [ "$(unzip -p "${asset}" THIRD_PARTY_LICENSES.md | wc -c | tr -d ' ')" -le 0 ]; then
             echo "错误：THIRD_PARTY_LICENSES.md 在 zip 中为空" >&2
             exit 1
           fi
-          echo "zip 条目：${entries}"
+          echo "zip 顶层：${tops}"
           ls -lh dist/
 
       - name: Upload artifact
@@ -316,7 +318,7 @@ jobs:
           | 资产 | 内容 | 说明 |
           | --- | --- | --- |
           | zhan-tie-dan-${version}-windows-amd64.zip | Windows 10/11（x64）程序 | 解压得到 zhan-tie-dan.exe 与 THIRD_PARTY_LICENSES.md，双击 exe 运行 |
-          | zhan-tie-dan-${version}-macos-arm64.zip | macOS（Apple Silicon）程序 | 解压得到 zhan-tie-dan 可执行文件与 THIRD_PARTY_LICENSES.md |
+          | zhan-tie-dan-${version}-macos-arm64.zip | macOS（Apple Silicon）程序 | 解压得到 zhan-tie-dan.app 与 THIRD_PARTY_LICENSES.md |
           | zhan-tie-dan-tutorial-${version}.zip | 使用教程包 | 粘贴单使用教程.html + 演示录像 + 示例 PDF |
           | zhan-tie-dan-acceptance-${version}-linux-chromium.zip | Linux 验收包 | 业务验收报告 + 过程录像 + 手机侧录像 + 示例 PDF |
           | zhan-tie-dan-acceptance-${version}-windows-chromium.zip | Windows 验收包 | 同上（Windows 运行时证据） |
@@ -346,11 +348,11 @@ jobs:
           ### macOS 使用说明
 
           - 本版本为 Apple Silicon（arm64）构建，仅做 ad-hoc 签名（codesign），未公证；Intel Mac 请从源码构建。
-          - 解压后在「终端」进入解压目录，先清除隔离标记再运行：
-            xattr -dr com.apple.quarantine zhan-tie-dan
-            chmod +x zhan-tie-dan && ./zhan-tie-dan
+          - 解压得到 zhan-tie-dan.app。首次打开如被 Gatekeeper 拦截，可右键选「打开」，或到「系统设置 → 隐私与安全性」点「仍要打开」。
+          - 也可在「终端」清除隔离标记后打开：
+            xattr -dr com.apple.quarantine zhan-tie-dan.app && open zhan-tie-dan.app
           - 首次运行请允许系统「传入连接」防火墙询问，否则手机无法扫码访问。
-          - 数据目录为启动目录下的 data/（可用环境变量 ZTD_DATA_DIR 覆盖）。
+          - 数据目录为 ~/Library/Application Support/ZhanTieDan/data（可用环境变量 ZTD_DATA_DIR 覆盖）。
 
           完整部署与故障排查说明见仓库 docs/ 目录。
           EOF
