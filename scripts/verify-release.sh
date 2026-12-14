@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # 发版后核验：下载 GitHub Release 的全部 6 个资产（双平台程序包、3 个验收包、
-# 1 个教程包），校验 zip 结构（程序包根目录 = 平台二进制 + THIRD_PARTY_LICENSES.md，
-# 不多不少；许可汇总非空）、二进制大小、macOS 代码签名，以及 4 个验收/教程包
-# 内的 SHA256SUMS，输出可粘贴进验收记录的结论（见 docs/acceptance-checklist.md
-# 的 I 节）。只在开发机（macOS）执行；不会运行下载的二进制。
+# 1 个教程包），校验 zip 结构（Windows 程序包根目录 = zhan-tie-dan.exe +
+# THIRD_PARTY_LICENSES.md，不多不少；macOS 程序包顶层 = zhan-tie-dan.app/ +
+# THIRD_PARTY_LICENSES.md，.app 内含 Info.plist / icons.icns / 主可执行文件且
+# ad-hoc 签名有效；许可汇总非空）、二进制大小，以及 4 个验收/教程包内的
+# SHA256SUMS，输出可粘贴进验收记录的结论（见 docs/acceptance-checklist.md 的 I 节）。
+# 只在开发机（macOS）执行；不会运行下载的二进制。
 #
 # 用法：scripts/verify-release.sh <tag>（示例：scripts/verify-release.sh v0.7.3）
 set -euo pipefail
@@ -160,34 +162,123 @@ verify_asset() {
   fi
 }
 
+# 核验 macOS .app 程序包：zip 完整性、顶层结构（只允许 THIRD_PARTY_LICENSES.md
+# 与 zhan-tie-dan.app/）、必需文件、Info.plist 字段、可执行文件大小与 ad-hoc
+# 代码签名。结果写入全局变量 mac_status 与 mac_signature。
+mac_status="失败（见上方 FAIL 行）"
+mac_signature="—"
+verify_macos_asset() {
+  local asset="$1"
+  local zip="$tmp/$asset"
+  [ -f "$zip" ] || return 0
+
+  if unzip -tq "$zip" >/dev/null 2>&1; then
+    pass "macos-arm64：zip 完整性（unzip -t）"
+  else
+    fail "macos-arm64：zip 已损坏（unzip -t 失败）"
+    return 0
+  fi
+
+  local entries tops
+  entries="$(unzip -Z1 "$zip")"
+  tops="$(printf '%s\n' "$entries" | cut -d/ -f1 | LC_ALL=C sort -u | tr '\n' ' ')"
+  if [ "$tops" != "THIRD_PARTY_LICENSES.md zhan-tie-dan.app " ]; then
+    fail "macos-arm64：zip 顶层结构不符，只应包含 THIRD_PARTY_LICENSES.md 与 zhan-tie-dan.app/，实际：$(echo "$entries" | tr '\n' ' ')"
+    return 0
+  fi
+  pass "macos-arm64：zip 顶层结构正确（THIRD_PARTY_LICENSES.md + zhan-tie-dan.app/，不多不少）"
+
+  local required
+  for required in \
+    zhan-tie-dan.app/Contents/MacOS/zhan-tie-dan \
+    zhan-tie-dan.app/Contents/Info.plist \
+    zhan-tie-dan.app/Contents/Resources/icons.icns \
+    zhan-tie-dan.app/Contents/_CodeSignature/CodeResources; do
+    if ! printf '%s\n' "$entries" | grep -qxF "$required"; then
+      fail "macos-arm64：zip 缺少必需文件 ${required}"
+      return 0
+    fi
+  done
+  pass "macos-arm64：必需文件齐全（Contents/MacOS/zhan-tie-dan、Info.plist、icons.icns、_CodeSignature/CodeResources）"
+
+  local out="$tmp/extract-macos-arm64"
+  mkdir -p "$out"
+  unzip -q "$zip" -d "$out"
+
+  local app="$out/zhan-tie-dan.app"
+  local bin="$app/Contents/MacOS/zhan-tie-dan"
+  local plist="$app/Contents/Info.plist"
+
+  if [ ! -f "$bin" ]; then
+    fail "macos-arm64：解压后未找到 zhan-tie-dan.app/Contents/MacOS/zhan-tie-dan"
+    return 0
+  fi
+  if [ ! -x "$bin" ]; then
+    fail "macos-arm64：zhan-tie-dan.app/Contents/MacOS/zhan-tie-dan 不可执行"
+    return 0
+  fi
+  pass "macos-arm64：主可执行文件存在且可执行"
+
+  if [ ! -s "$out/$licenses_file" ]; then
+    fail "macos-arm64：${licenses_file} 为空或不存在"
+    return 0
+  fi
+  pass "macos-arm64：${licenses_file} 非空（$(human_size "$(file_size "$out/$licenses_file")")）"
+
+  local size
+  size="$(file_size "$bin")"
+  if [ "$size" -lt "$min_bin_size" ] || [ "$size" -gt "$max_bin_size" ]; then
+    fail "macos-arm64：主二进制大小异常（$(human_size "$size")，期望 5~200 MiB）"
+    return 0
+  fi
+  pass "macos-arm64：主二进制大小合理（$(human_size "$size")）"
+
+  if ! command -v plutil >/dev/null 2>&1; then
+    fail "macos-arm64：当前系统无 plutil，无法校验 Info.plist"
+    return 0
+  fi
+  local pair field want got
+  for pair in \
+    "CFBundleIconFile|icons" \
+    "CFBundleExecutable|zhan-tie-dan" \
+    "CFBundleIdentifier|com.lusrackhall.zhantiedan" \
+    "CFBundleName|粘贴单"; do
+    field="${pair%%|*}"
+    want="${pair#*|}"
+    got="$(plutil -extract "$field" raw "$plist" 2>/dev/null || true)"
+    if [ "$got" != "$want" ]; then
+      fail "macos-arm64：Info.plist ${field} = ${got}，期望 ${want}"
+      return 0
+    fi
+  done
+  pass "macos-arm64：Info.plist 字段正确（CFBundleIconFile=icons、CFBundleExecutable=zhan-tie-dan、CFBundleIdentifier=com.lusrackhall.zhantiedan、CFBundleName=粘贴单）"
+
+  if ! command -v codesign >/dev/null 2>&1; then
+    echo "SKIP  macos-arm64：当前系统无 codesign（仅 macOS 可校验签名）"
+    mac_signature="跳过（非 macOS 环境）"
+  elif codesign --verify --strict "$app" 2>"$tmp/codesign.err"; then
+    local csout
+    csout="$(codesign -d --verbose=2 "$app" 2>&1 || true)"
+    case "$csout" in
+      *"Signature=adhoc"*) mac_signature="ad-hoc codesign 校验通过" ;;
+      *) mac_signature="codesign 校验通过（非 ad-hoc）" ;;
+    esac
+    pass "macos-arm64：codesign --verify --strict 通过（${mac_signature}）"
+  else
+    fail "macos-arm64：codesign --verify --strict 失败：$(cat "$tmp/codesign.err")"
+    mac_signature="codesign 校验失败"
+    return 0
+  fi
+
+  mac_status="通过（unzip -t + .app 结构 + Info.plist + 许可汇总非空 + 大小）"
+}
+
 echo "-- Windows 资产核验"
 verify_asset "$win_asset" "zhan-tie-dan.exe" "windows-amd64"
 win_status="$asset_status"
 
 echo "-- macOS 资产核验"
-verify_asset "$mac_asset" "zhan-tie-dan" "macos-arm64"
-mac_status="$asset_status"
-mac_bin="$verified_bin"
-mac_signature="—"
-
-if [ -n "$mac_bin" ]; then
-  if command -v codesign >/dev/null 2>&1; then
-    if codesign --verify --strict "$mac_bin" 2>"$tmp/codesign.err"; then
-      if codesign -d --verbose=2 "$mac_bin" 2>&1 | grep -q "Signature=adhoc"; then
-        mac_signature="ad-hoc codesign 校验通过"
-      else
-        mac_signature="codesign 校验通过（非 ad-hoc）"
-      fi
-      pass "macos-arm64：codesign --verify --strict 通过（${mac_signature}）"
-    else
-      fail "macos-arm64：codesign --verify --strict 失败：$(cat "$tmp/codesign.err")"
-      mac_signature="codesign 校验失败"
-    fi
-  else
-    echo "SKIP  macos-arm64：当前系统无 codesign（仅 macOS 可校验签名）"
-    mac_signature="跳过（非 macOS 环境）"
-  fi
-fi
+verify_macos_asset "$mac_asset"
 
 # 核验单个验收/教程包：zip 完整性、包内文件清单与 scripts/package-acceptance.py
 # 的约定一致、SHA256SUMS 与包内文件逐个重算一致、PDF/HTML/录像非空。

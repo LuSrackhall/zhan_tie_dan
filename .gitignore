@@ -61,6 +61,8 @@ build/bin/
 build/darwin/bin/
 build/windows/bin/
 build/linux/bin/
+build/darwin/icons.icns
+build/windows/icon.ico
 *.app/
 *.dmg
 *.msi

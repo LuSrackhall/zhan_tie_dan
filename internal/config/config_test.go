@@ -595,6 +595,52 @@ func TestDataDirPointerMissingFallsBack(t *testing.T) {
 	}
 }
 
+// TestDataDirAppBundleDefault 验证 macOS .app 包内的默认数据目录为
+// ~/Library/Application Support/ZhanTieDan/data，来源仍是 default。
+func TestDataDirAppBundleDefault(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("仅 darwin 有 .app 包默认数据目录")
+	}
+	cfgDir := withUserConfigDir(t)
+	withExecutable(t, filepath.Join(t.TempDir(), "zhan-tie-dan.app", "Contents", "MacOS"))
+	t.Setenv("ZTD_DATA_DIR", "")
+
+	got, err := DataDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(cfgDir, "ZhanTieDan", "data")
+	if got != want {
+		t.Fatalf("DataDir = %q, want %q", got, want)
+	}
+	if _, source, err := resolveDataDir(); err != nil || source != DataDirSourceDefault {
+		t.Fatalf("来源 = %q, err = %v, want %q", source, err, DataDirSourceDefault)
+	}
+}
+
+// TestDataDirAppBundleUserConfigDirError 验证 .app 包内 userConfigDir 失败时退回 data。
+func TestDataDirAppBundleUserConfigDirError(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("仅 darwin 有 .app 包默认数据目录")
+	}
+	orig := userConfigDir
+	userConfigDir = func() (string, error) { return "", errors.New("无用户配置目录") }
+	t.Cleanup(func() { userConfigDir = orig })
+	withExecutable(t, filepath.Join(t.TempDir(), "zhan-tie-dan.app", "Contents", "MacOS"))
+	t.Setenv("ZTD_DATA_DIR", "")
+
+	got, err := DataDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "data" {
+		t.Fatalf("DataDir = %q, want data", got)
+	}
+	if _, source, err := resolveDataDir(); err != nil || source != DataDirSourceDefault {
+		t.Fatalf("来源 = %q, err = %v, want %q", source, err, DataDirSourceDefault)
+	}
+}
+
 // TestWriteDataDirPointer 验证指针写入用户级路径、自动创建目录、0600
 // 权限，并且不再写可执行文件同目录；绝对路径要求保持不变。
 func TestWriteDataDirPointer(t *testing.T) {
