@@ -43,7 +43,7 @@ async function onSwitch(event: Event): Promise<void> {
 <template>
   <header class="app-header">
     <div class="brand">
-      <h1>原始凭证粘贴单</h1>
+      <h1>凭证助手</h1>
       <span class="brand-sub">新建 · 预览 · 打印</span>
       <span v-if="appVersion !== ''" class="app-version brand-sub" title="程序版本">{{
         appVersion

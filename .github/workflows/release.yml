@@ -311,7 +311,7 @@ jobs:
           set -euo pipefail
           version="${GITHUB_REF_NAME}"
           cat > release-notes.md <<EOF
-          ## 粘贴单 ${version}
+          ## 凭证助手 ${version}
 
           绿色免安装版：下载对应平台的 zip，解压即用；数据只存本机，不出内网。
 
@@ -359,6 +359,6 @@ jobs:
 
           gh release create "${version}" dist/* \
             --repo "${GITHUB_REPOSITORY}" \
-            --title "粘贴单 ${version}" \
+            --title "凭证助手 ${version}" \
             --notes-file release-notes.md \
             --verify-tag

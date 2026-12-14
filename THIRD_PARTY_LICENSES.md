@@ -1,6 +1,6 @@
 # 第三方许可汇总（THIRD_PARTY_LICENSES.md）
 
-本文件随粘贴单（ZhanTieDan）的 Windows / macOS 发布包一起分发，列出随二进制分发的全部第三方组件及其许可全文。
+本文件随凭证助手（ZhanTieDan）的 Windows / macOS 发布包一起分发，列出随二进制分发的全部第三方组件及其许可全文。
 发布物是单二进制：前端由 Vite 打包后经 Go `go:embed` 内嵌，Go 依赖静态链接。
 
 ## 生成方式与日期

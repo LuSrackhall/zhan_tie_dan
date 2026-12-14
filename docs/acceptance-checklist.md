@@ -1,4 +1,4 @@
-# 验收清单：Windows / macOS 真机（粘贴单 v0.7.3）
+# 验收清单：Windows / macOS 真机（凭证助手 v0.7.3）
 
 > 使用方式：发布/部署前在目标电脑上按清单逐项执行，把每项结果
 > （通过/失败 + 备注）记入「实测结果」列。失败项应回到对应实现或
@@ -38,7 +38,7 @@
 | A-4 | 首次启动后查看 `%LOCALAPPDATA%\ZhanTieDan\` | 自动生成 `config.json`、`zhan-tie-dan.db`（及 `-wal`/`-shm`） | |
 | A-5 | 首次启动时观察防火墙弹窗（或按文档 §5 建立入站规则） | 已放行专用网络 TCP 端口（默认 6680） | |
 | A-6 | 按部署文档 §3–§4 在一台**全新电脑**上完整走一遍安装流程 | 文档步骤可照做、无缺页；WebView2 检测与安装说明有效 | |
-| A-7 | 核对版本号展示：顶栏小字、窗口标题、数据安全页「数据概况」与导出备份 `manifest.json` | 四处版本一致（`app_version`）；窗口标题为「粘贴单 v0.7.3」；顶栏 `.app-version` 文本非空 | |
+| A-7 | 核对版本号展示：顶栏小字、窗口标题、数据安全页「数据概况」与导出备份 `manifest.json` | 四处版本一致（`app_version`）；窗口标题为「凭证助手 v0.7.3」；顶栏 `.app-version` 文本非空 | |
 
 ## B. 桌面端全链路（选模板 → 新建 → 预览 → 打印/另存）
 
@@ -178,7 +178,7 @@
 
 | 编号 | 步骤 | 预期结果 | 实测结果 |
 |---|---|---|---|
-| I-1 | 在仓库根目录执行 `scripts/verify-release.sh <tag>`（如 `scripts/verify-release.sh v0.7.3`；需已登录 `gh`） | 退出码 0：6 个 zip 全部下载成功；Windows 程序包 `unzip -t` 完整性通过、根目录含 `zhan-tie-dan.exe` 与 `THIRD_PARTY_LICENSES.md` 且不多不少、许可汇总非空、二进制大小在合理区间；macOS 程序包顶层仅 `zhan-tie-dan.app/` 与 `THIRD_PARTY_LICENSES.md`，`.app` 内含 `Contents/MacOS/zhan-tie-dan`、`Contents/Info.plist`（CFBundleIconFile=icons、CFBundleExecutable=zhan-tie-dan、CFBundleIdentifier=com.lusrackhall.zhantiedan、CFBundleName=粘贴单）、`Contents/Resources/icons.icns`、`Contents/_CodeSignature/CodeResources`，主二进制可执行且大小在合理区间，`codesign --verify --strict zhan-tie-dan.app` 通过（ad-hoc）；3 个验收包与 1 个教程包 `unzip -t` 通过、包内文件清单与约定一致、`SHA256SUMS` 与包内文件逐个重算一致、PDF 以 `%PDF-` 开头且 HTML/录像非空；输出「核验结论」表格，可整段粘贴到本清单/PR 描述 | |
+| I-1 | 在仓库根目录执行 `scripts/verify-release.sh <tag>`（如 `scripts/verify-release.sh v0.7.3`；需已登录 `gh`） | 退出码 0：6 个 zip 全部下载成功；Windows 程序包 `unzip -t` 完整性通过、根目录含 `zhan-tie-dan.exe` 与 `THIRD_PARTY_LICENSES.md` 且不多不少、许可汇总非空、二进制大小在合理区间；macOS 程序包顶层仅 `zhan-tie-dan.app/` 与 `THIRD_PARTY_LICENSES.md`，`.app` 内含 `Contents/MacOS/zhan-tie-dan`、`Contents/Info.plist`（CFBundleIconFile=icons、CFBundleExecutable=zhan-tie-dan、CFBundleIdentifier=com.lusrackhall.zhantiedan、CFBundleName=凭证助手）、`Contents/Resources/icons.icns`、`Contents/_CodeSignature/CodeResources`，主二进制可执行且大小在合理区间，`codesign --verify --strict zhan-tie-dan.app` 通过（ad-hoc）；3 个验收包与 1 个教程包 `unzip -t` 通过、包内文件清单与约定一致、`SHA256SUMS` 与包内文件逐个重算一致、PDF 以 `%PDF-` 开头且 HTML/录像非空；输出「核验结论」表格，可整段粘贴到本清单/PR 描述 | |
 
 ## J. 三端自动验收报告与教程包怎么看（自动项，CI / Release 产出）
 
@@ -269,6 +269,16 @@ python3 -I scripts/package-acceptance.py --tag v0.0.0 \
 | M-3 | 按 K-11 演练旧 exe 同目录指针升级 | 用户级指针自动生成且内容一致，列表沿用旧数据目录；证据留档 | |
 | M-4 | 按 K-12 演练升级后列表为空的恢复路径 | 重新选择旧数据目录并重启后列表恢复，用户级指针指向旧目录 | |
 
+## N. 托盘常驻（v0.7.5 新增）
+
+> 目标：确认关闭主窗口只隐藏到托盘、本机 HTTP 服务继续可用，托盘菜单可打开主窗口与退出。
+> 人工验证证据要求（各平台人工验证记录）：逐平台记录验证环境（系统版本）、验证日期
+> 与截图或录屏证据；无真机验证的平台如实注明「未验证」及原因，不得虚报。
+
+| 编号 | 步骤 | 预期结果 | 实测结果 |
+|---|---|---|---|
+| N-1 | 启动非 headless 桌面程序 → 关闭主窗口 → 查看进程与 `curl http://127.0.0.1:<端口>/api/app/info` → 托盘菜单点「打开主窗口」 → 托盘菜单点「退出」 | 窗口消失但进程仍在、`/api/app/info` 仍返回 200；托盘有图标，菜单有「打开主窗口」「退出」；点「打开主窗口」窗口恢复；点「退出」后进程结束 | macOS 27.2 图形会话（2026-12-15）：通过（托盘菜单含「打开主窗口」「退出」；关窗后窗口消失、进程仍在、`/api/app/info` 仍返回 200；「打开主窗口」窗口恢复；「退出」进程结束）。Windows：未验证（无 Windows 真机）；Linux：未验证（无 Linux 真机） |
+
 ## 结果汇总
 
 | 分区 | 通过 | 失败 | 备注 |
@@ -286,6 +296,7 @@ python3 -I scripts/package-acceptance.py --tag v0.0.0 \
 | K 数据安全 | | | |
 | L 网络设置与固定端口 | | | |
 | M v0.7.3 真机回归 | | | |
+| N 托盘常驻 | | | |
 
 验收结论：☐ 通过　☐ 有条件通过（附问题清单）　☐ 不通过
 

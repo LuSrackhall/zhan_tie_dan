@@ -130,7 +130,7 @@ async function handleRestart(): Promise<void> {
 <template>
   <main class="mobile-app">
     <header class="app-header screen-only">
-      <h1>原始凭证粘贴单</h1>
+      <h1>凭证助手</h1>
       <p v-if="template">{{ template.template_name }} · 填单后生成 A4 粘贴单</p>
     </header>
 

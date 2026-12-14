@@ -1,4 +1,4 @@
-﻿# 在 Windows 本机构建「粘贴单」客户端单文件 exe（Wails v3）。
+﻿# 在 Windows 本机构建「凭证助手」客户端单文件 exe（Wails v3）。
 #
 # 等价于在仓库根目录执行 `wails3 task build`：Windows 上走 build/windows/Taskfile.yml
 # 的 windows:build（go mod tidy → npm ci（首次）→ npm run build → go build -tags production）。

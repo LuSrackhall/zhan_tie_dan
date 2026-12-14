@@ -5,9 +5,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleName</key>
-	<string>粘贴单</string>
+	<string>凭证助手</string>
 	<key>CFBundleDisplayName</key>
-	<string>粘贴单</string>
+	<string>凭证助手</string>
 	<key>CFBundleExecutable</key>
 	<string>zhan-tie-dan</string>
 	<key>CFBundleIdentifier</key>

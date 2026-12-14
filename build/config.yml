@@ -36,7 +36,7 @@ dev_mode:
 
 info:
   companyName: "LuSrackhall"
-  productName: "粘贴单"
+  productName: "凭证助手"
   productIdentifier: "com.lusrackhall.zhantiedan"
   description: "原始凭证粘贴单生成与打印工具"
   copyright: ""

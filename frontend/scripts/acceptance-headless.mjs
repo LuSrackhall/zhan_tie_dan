@@ -701,7 +701,7 @@ async function main() {
         await page.goto(`${base}/app/`, { waitUntil: "domcontentloaded" });
         await page.locator(".slip-row", { hasText: seed.id }).first().waitFor({ state: "visible", timeout: 20000 });
         const title = (await page.locator(".app-header h1").innerText()).trim();
-        if (!title.includes("原始凭证粘贴单")) {
+        if (!title.includes("凭证助手")) {
           throw new Error(`首页标题异常：${title}`);
         }
         const templateSelect = page.locator(".template-switch");
