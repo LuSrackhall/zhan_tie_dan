@@ -171,12 +171,23 @@ func setupSystemTray(wailsApp *application.App, mainWindow *application.WebviewW
 	tray.AttachWindow(mainWindow).WindowOffset(4)
 
 	mainWindow.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
-		if quitting.Load() {
-			return
-		}
-		mainWindow.Hide()
-		e.Cancel()
+		handleWindowClosing(quitting.Load(), func() { mainWindow.Hide() }, e.Cancel)
 	})
+}
+
+// shouldCancelWindowClose 判断 WindowClosing 事件是否应被取消：退出流程中（quitting=true）
+// 放行窗口关闭；否则隐藏主窗口并取消关闭事件。
+func shouldCancelWindowClose(quitting bool) bool {
+	return !quitting
+}
+
+// handleWindowClosing 执行 WindowClosing 回调的判定。
+func handleWindowClosing(quitting bool, hide, cancel func()) {
+	if !shouldCancelWindowClose(quitting) {
+		return
+	}
+	hide()
+	cancel()
 }
 
 // waitForDevServer 轮询 Vite 开发服务器，避免窗口先于 vite 就绪打开而白屏。
