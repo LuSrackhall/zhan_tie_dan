@@ -1,6 +1,6 @@
-# Windows 构建与部署指南（粘贴单 v1）
+# Windows 构建与部署指南（凭证助手 v1）
 
-> 适用对象：在 Windows 电脑上构建、部署和维护「粘贴单」客户端的人员。
+> 适用对象：在 Windows 电脑上构建、部署和维护「凭证助手」客户端的人员。
 > 相关文件：[`scripts/build-windows.ps1`](../scripts/build-windows.ps1)（构建脚本）、
 > [`docs/acceptance-checklist.md`](./acceptance-checklist.md)（验收清单）。
 >
@@ -127,6 +127,10 @@ powershell -ExecutionPolicy Bypass -File scripts/build-windows.ps1 -Output bin/z
    ```powershell
    .\zhan-tie-dan.exe -headless 2> ztd.log
    ```
+
+5. 程序为托盘常驻：关闭主窗口只是隐藏到通知区域的托盘图标，本机 HTTP 服务与手机
+   扫码保持可用；单击托盘图标可切换窗口显隐，托盘菜单有「打开主窗口」与「退出」，
+   要完全退出请用托盘菜单「退出」。
 
 ## 4. WebView2 运行时
 

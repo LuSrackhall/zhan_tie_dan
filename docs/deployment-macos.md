@@ -1,6 +1,6 @@
-# macOS 部署指南（粘贴单 v1）
+# macOS 部署指南（凭证助手 v1）
 
-> 适用对象：在 Apple Silicon Mac 上使用「粘贴单」的用户。
+> 适用对象：在 Apple Silicon Mac 上使用「凭证助手」的用户。
 > 相关文件：[`docs/deployment-windows.md`](./deployment-windows.md)（Windows 指南，通用概念互通）、
 > [`.github/workflows/release.yml`](../.github/workflows/release.yml)（发布流水线）。
 >
@@ -38,6 +38,9 @@
 4. 首次运行 macOS 会询问是否允许程序接受传入网络连接（防火墙）：**选择「允许」**，
    否则手机无法通过局域网打开页面（同 Windows 指南 §5 的扫码说明）。若曾误点
    「拒绝」，按 §3 的步骤恢复。
+5. 程序为托盘常驻：关闭主窗口只是隐藏到菜单栏的托盘图标，本机 HTTP 服务与手机扫码
+   保持可用；单击托盘图标可切换窗口显隐，托盘菜单有「打开主窗口」与「退出」，要
+   完全退出请用托盘菜单「退出」。
 
 ## 3. 让手机连得上这台 Mac（扫码排障）
 

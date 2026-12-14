@@ -45,7 +45,7 @@ let previousTitle = "";
 
 onMounted(() => {
   previousTitle = document.title;
-  document.title = `粘贴单 ${props.slip.id}`;
+  document.title = `凭证助手 ${props.slip.id}`;
   void renderPdf();
 });
 

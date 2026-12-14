@@ -13,6 +13,8 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -24,6 +26,7 @@ import (
 	"github.com/LuSrackhall/zhan_tie_dan/internal/netbind"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/version"
 	"github.com/wailsapp/wails/v3/pkg/application"
+	"github.com/wailsapp/wails/v3/pkg/events"
 )
 
 func main() {
@@ -101,12 +104,14 @@ func run(headless bool) error {
 	}
 
 	wailsApp := application.New(application.Options{
-		Name:        "粘贴单",
+		Name:        "凭证助手",
 		Description: "原始凭证粘贴单生成与打印工具",
 		Icon:        appicon.PNG,
 		Mac: application.MacOptions{
-			ApplicationShouldTerminateAfterLastWindowClosed: true,
+			ApplicationShouldTerminateAfterLastWindowClosed: false,
 		},
+		Windows: application.WindowsOptions{DisableQuitOnLastWindowClosed: true},
+		Linux:   application.LinuxOptions{DisableQuitOnLastWindowClosed: true},
 	})
 
 	// 生产窗口直连本机 TCP 服务：Wails v3.0.0 的 Windows 资产通道会整体缓冲
@@ -120,8 +125,8 @@ func run(headless bool) error {
 		waitForDevServer(devURL, 15*time.Second, a)
 	}
 
-	wailsApp.Window.NewWithOptions(application.WebviewWindowOptions{
-		Title:      "粘贴单 " + version.Display(),
+	mainWindow := wailsApp.Window.NewWithOptions(application.WebviewWindowOptions{
+		Title:      "凭证助手 " + version.Display(),
 		Width:      1080,
 		Height:     760,
 		StartState: application.WindowStateMaximised,
@@ -130,6 +135,7 @@ func run(headless bool) error {
 			TitleBar: application.MacTitleBarDefault,
 		},
 	})
+	setupSystemTray(wailsApp, mainWindow)
 
 	if err := wailsApp.Run(); err != nil {
 		return err
@@ -138,6 +144,39 @@ func run(headless bool) error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	return server.Shutdown(shutdownCtx)
+}
+
+// setupSystemTray 创建系统托盘：关窗只隐藏主窗口，托盘菜单可打开主窗口或退出应用。
+func setupSystemTray(wailsApp *application.App, mainWindow *application.WebviewWindow) {
+	tray := wailsApp.SystemTray.New()
+	tray.SetTooltip("凭证助手")
+	if runtime.GOOS == "darwin" {
+		tray.SetTemplateIcon(appicon.TrayTemplatePNG)
+	} else {
+		tray.SetIcon(appicon.TrayPNG)
+	}
+
+	var quitting atomic.Bool
+	menu := wailsApp.NewMenu()
+	menu.Add("打开主窗口").OnClick(func(_ *application.Context) {
+		mainWindow.Show()
+		mainWindow.Focus()
+	})
+	menu.AddSeparator()
+	menu.Add("退出").OnClick(func(_ *application.Context) {
+		quitting.Store(true)
+		wailsApp.Quit()
+	})
+	tray.SetMenu(menu)
+	tray.AttachWindow(mainWindow).WindowOffset(4)
+
+	mainWindow.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) {
+		if quitting.Load() {
+			return
+		}
+		mainWindow.Hide()
+		e.Cancel()
+	})
 }
 
 // waitForDevServer 轮询 Vite 开发服务器，避免窗口先于 vite 就绪打开而白屏。
