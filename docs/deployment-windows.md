@@ -162,7 +162,7 @@ winget install --id Microsoft.EdgeWebView2Runtime
 - **防火墙**：首次运行选择「允许访问」即可。错过弹窗时，以管理员身份执行：
 
   ```powershell
-  New-NetFirewallRule -DisplayName "粘贴单（ZhanTieDan）" -Direction Inbound `
+  New-NetFirewallRule -DisplayName "凭证助手（ZhanTieDan）" -Direction Inbound `
     -Protocol TCP -LocalPort 6680 -Action Allow -Profile Private
   ```
 

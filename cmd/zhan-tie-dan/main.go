@@ -1,4 +1,4 @@
-// Command zhan-tie-dan 是粘贴单桌面客户端入口。Wails v3 窗口只是壳：
+// Command zhan-tie-dan 是凭证助手桌面客户端入口。Wails v3 窗口只是壳：
 // 界面与业务均由本机 HTTP 服务提供（/app 桌面端、/m 手机端），窗口经
 // 本机 TCP 加载 /app/，手机在局域网内访问同一服务。
 // 以 -headless 启动时只运行 HTTP 服务开窗口，便于测试与调试。
