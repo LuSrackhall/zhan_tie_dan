@@ -242,7 +242,7 @@ verify_macos_asset() {
     "CFBundleIconFile|icons" \
     "CFBundleExecutable|zhan-tie-dan" \
     "CFBundleIdentifier|com.lusrackhall.zhantiedan" \
-    "CFBundleName|粘贴单"; do
+    "CFBundleName|凭证助手"; do
     field="${pair%%|*}"
     want="${pair#*|}"
     got="$(plutil -extract "$field" raw "$plist" 2>/dev/null || true)"
@@ -251,7 +251,7 @@ verify_macos_asset() {
       return 0
     fi
   done
-  pass "macos-arm64：Info.plist 字段正确（CFBundleIconFile=icons、CFBundleExecutable=zhan-tie-dan、CFBundleIdentifier=com.lusrackhall.zhantiedan、CFBundleName=粘贴单）"
+  pass "macos-arm64：Info.plist 字段正确（CFBundleIconFile=icons、CFBundleExecutable=zhan-tie-dan、CFBundleIdentifier=com.lusrackhall.zhantiedan、CFBundleName=凭证助手）"
 
   if ! command -v codesign >/dev/null 2>&1; then
     echo "SKIP  macos-arm64：当前系统无 codesign（仅 macOS 可校验签名）"

@@ -178,7 +178,7 @@
 
 | 编号 | 步骤 | 预期结果 | 实测结果 |
 |---|---|---|---|
-| I-1 | 在仓库根目录执行 `scripts/verify-release.sh <tag>`（如 `scripts/verify-release.sh v0.7.3`；需已登录 `gh`） | 退出码 0：6 个 zip 全部下载成功；Windows 程序包 `unzip -t` 完整性通过、根目录含 `zhan-tie-dan.exe` 与 `THIRD_PARTY_LICENSES.md` 且不多不少、许可汇总非空、二进制大小在合理区间；macOS 程序包顶层仅 `zhan-tie-dan.app/` 与 `THIRD_PARTY_LICENSES.md`，`.app` 内含 `Contents/MacOS/zhan-tie-dan`、`Contents/Info.plist`（CFBundleIconFile=icons、CFBundleExecutable=zhan-tie-dan、CFBundleIdentifier=com.lusrackhall.zhantiedan、CFBundleName=粘贴单）、`Contents/Resources/icons.icns`、`Contents/_CodeSignature/CodeResources`，主二进制可执行且大小在合理区间，`codesign --verify --strict zhan-tie-dan.app` 通过（ad-hoc）；3 个验收包与 1 个教程包 `unzip -t` 通过、包内文件清单与约定一致、`SHA256SUMS` 与包内文件逐个重算一致、PDF 以 `%PDF-` 开头且 HTML/录像非空；输出「核验结论」表格，可整段粘贴到本清单/PR 描述 | |
+| I-1 | 在仓库根目录执行 `scripts/verify-release.sh <tag>`（如 `scripts/verify-release.sh v0.7.3`；需已登录 `gh`） | 退出码 0：6 个 zip 全部下载成功；Windows 程序包 `unzip -t` 完整性通过、根目录含 `zhan-tie-dan.exe` 与 `THIRD_PARTY_LICENSES.md` 且不多不少、许可汇总非空、二进制大小在合理区间；macOS 程序包顶层仅 `zhan-tie-dan.app/` 与 `THIRD_PARTY_LICENSES.md`，`.app` 内含 `Contents/MacOS/zhan-tie-dan`、`Contents/Info.plist`（CFBundleIconFile=icons、CFBundleExecutable=zhan-tie-dan、CFBundleIdentifier=com.lusrackhall.zhantiedan、CFBundleName=凭证助手）、`Contents/Resources/icons.icns`、`Contents/_CodeSignature/CodeResources`，主二进制可执行且大小在合理区间，`codesign --verify --strict zhan-tie-dan.app` 通过（ad-hoc）；3 个验收包与 1 个教程包 `unzip -t` 通过、包内文件清单与约定一致、`SHA256SUMS` 与包内文件逐个重算一致、PDF 以 `%PDF-` 开头且 HTML/录像非空；输出「核验结论」表格，可整段粘贴到本清单/PR 描述 | |
 
 ## J. 三端自动验收报告与教程包怎么看（自动项，CI / Release 产出）
 
