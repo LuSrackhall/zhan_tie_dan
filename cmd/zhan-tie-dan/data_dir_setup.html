@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>凭证助手 · 绑定数据目录</title>
+<style>
+  html, body { height: 100%; margin: 0; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; background: #f6f4ee; color: #2b2a26; }
+  .data-dir-setup { height: 100%; box-sizing: border-box; padding: 36px 44px; display: flex; flex-direction: column; gap: 14px; }
+  h1 { font-size: 22px; margin: 0; }
+  p { margin: 0; line-height: 1.6; font-size: 14px; }
+  .hint { color: #6b6658; }
+  .path { padding: 10px 12px; border: 1px solid #c9c2ad; border-radius: 6px; background: #fff; min-height: 20px; word-break: break-all; }
+  .actions { display: flex; gap: 10px; margin-top: auto; }
+  button { font-size: 14px; padding: 8px 18px; border-radius: 6px; border: 1px solid #8a7f63; background: #fff; cursor: pointer; }
+  button.primary { background: #3f7f6e; border-color: #3f7f6e; color: #fff; }
+  button:disabled { opacity: .45; cursor: default; }
+  .error { color: #b23a2b; min-height: 20px; }
+</style>
+</head>
+<body>
+<div class="data-dir-setup">
+  <h1>绑定数据目录</h1>
+  <p>使用前请先绑定数据目录（存放全部单据数据）。</p>
+  <p class="hint">选一个空文件夹（或不存在的新文件夹）= 新建一套空数据；选已有数据的文件夹 = 接续已有数据。</p>
+  <p class="hint">之后可在 数据安全 → 更换数据目录 修改。</p>
+  <div class="path" id="selected-path">尚未选择数据目录</div>
+  <p class="error" id="error-text"></p>
+  <div class="actions">
+    <button type="button" id="pick-button">选择数据目录…</button>
+    <button type="button" id="confirm-button" class="primary" disabled>确认</button>
+  </div>
+</div>
+<script>
+  let selected = "";
+  const pathEl = document.getElementById("selected-path");
+  const errEl = document.getElementById("error-text");
+  const pickBtn = document.getElementById("pick-button");
+  const confirmBtn = document.getElementById("confirm-button");
+
+  pickBtn.addEventListener("click", async () => {
+    errEl.textContent = "";
+    try {
+      const res = await fetch("/api/setup/pick-directory", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+      const data = await res.json();
+      if (!res.ok) { errEl.textContent = data.detail || data.error || "选择目录失败"; return; }
+      if (data.ok && data.path) { selected = data.path; pathEl.textContent = data.path; confirmBtn.disabled = false; }
+    } catch (e) { errEl.textContent = String(e); }
+  });
+
+  confirmBtn.addEventListener("click", async () => {
+    if (!selected) return;
+    errEl.textContent = "";
+    confirmBtn.disabled = true;
+    try {
+      const res = await fetch("/api/setup/bind", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path: selected }) });
+      const data = await res.json();
+      if (!res.ok) { errEl.textContent = data.detail || data.error || "绑定失败"; confirmBtn.disabled = false; return; }
+      document.body.innerHTML = '<div class="data-dir-setup"><h1>数据目录已绑定</h1><p>正在进入凭证助手…</p></div>';
+    } catch (e) { errEl.textContent = String(e); confirmBtn.disabled = false; }
+  });
+</script>
+</body>
+</html>

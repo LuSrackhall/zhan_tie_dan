@@ -3,6 +3,7 @@ package httpapi
 import (
 	"net/http"
 
+	"github.com/LuSrackhall/zhan_tie_dan/internal/config"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/version"
 )
 
@@ -15,11 +16,16 @@ type appInfoJSON struct {
 	PortSource     string `json:"port_source"`
 	PortConflict   string `json:"port_conflict"`
 	LANAvailable   bool   `json:"lan_available"`
+	DataDirBound   bool   `json:"data_dir_bound"`
 }
 
 // handleAppInfo 返回程序版本与端口运行态（GET /api/app/info）。管理类接口：
 // 仅本机可访问。
 func (s *Server) handleAppInfo(w http.ResponseWriter, r *http.Request) {
+	source := s.cfg.DataDirSource
+	if source == "" {
+		source = config.DataDirSourceDefault
+	}
 	writeJSON(w, http.StatusOK, appInfoJSON{
 		Version:        version.Display(),
 		ConfiguredPort: s.configuredPort,
@@ -27,5 +33,6 @@ func (s *Server) handleAppInfo(w http.ResponseWriter, r *http.Request) {
 		PortSource:     s.portSource,
 		PortConflict:   s.portConflict,
 		LANAvailable:   s.portConflict == "",
+		DataDirBound:   source != config.DataDirSourceDefault,
 	})
 }

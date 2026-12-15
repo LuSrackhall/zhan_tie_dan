@@ -45,6 +45,9 @@ func TestAppInfo(t *testing.T) {
 	if !body.LANAvailable {
 		t.Fatal("lan_available = false, want true")
 	}
+	if body.DataDirBound {
+		t.Fatal("data_dir_bound = true, want false for default source")
+	}
 
 	// 管理类接口：局域网来源必须拒绝。
 	rec = env.do(newRequest(http.MethodGet, "/api/app/info", "", lanAddr))

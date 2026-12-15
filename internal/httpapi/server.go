@@ -47,8 +47,11 @@ type Options struct {
 	PortSource string
 	// PortConflict 是启动时的端口占用情况：""、port_in_use 或 already_running。
 	PortConflict string
-	Store        *store.Store
-	PDF          PDFRenderer
+	// DataDirID 是 healthz 响应头 X-Data-Dir-ID 的数据目录指纹；
+	// 空时取 config.DataDirFingerprint(Config.DataDir)。
+	DataDirID string
+	Store     *store.Store
+	PDF       PDFRenderer
 	// Settings 是运行时设置（当前模板与标签覆盖）；nil 时按 Config 构建
 	// （不回写配置文件的场景只会影响 PUT 设置端点）。
 	Settings *config.Settings
@@ -81,6 +84,8 @@ type Server struct {
 	effectivePort  int
 	portSource     string
 	portConflict   string
+	// dataDirID 是 healthz 的 X-Data-Dir-ID 指纹，netbind 用它区分数据目录。
+	dataDirID string
 	// writeDataDirPointer 写入数据目录指针（测试可替换）。
 	writeDataDirPointer func(string) error
 	lanIP               LANIPFunc
@@ -133,6 +138,10 @@ func New(opts Options) *Server {
 	if portSource == "" {
 		portSource = config.PortSourceConfig
 	}
+	dataDirID := opts.DataDirID
+	if dataDirID == "" {
+		dataDirID = config.DataDirFingerprint(opts.Config.DataDir)
+	}
 	s := &Server{
 		logger:              logger,
 		cfg:                 opts.Config,
@@ -147,6 +156,7 @@ func New(opts Options) *Server {
 		effectivePort:       effectivePort,
 		portSource:          portSource,
 		portConflict:        opts.PortConflict,
+		dataDirID:           dataDirID,
 		slipEvents:          newSlipEventHub(opts.SSEHeartbeat),
 	}
 
@@ -239,8 +249,9 @@ func (s *Server) Shutdown(ctx context.Context) error {
 
 func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 	// X-App-Signature 供 netbind 在端口冲突时区分「本应用已在运行」与
-	// 「端口被其它程序占用」。
+	// 「端口被其它程序占用」；X-Data-Dir-ID 指纹再区分是否同一数据目录。
 	w.Header().Set(netbind.AppSignatureHeader, netbind.AppSignatureValue)
+	w.Header().Set(netbind.DataDirIDHeader, s.dataDirID)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 

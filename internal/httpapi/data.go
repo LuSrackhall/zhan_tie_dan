@@ -14,6 +14,7 @@ import (
 
 	"github.com/LuSrackhall/zhan_tie_dan/internal/config"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/datafs"
+	"github.com/LuSrackhall/zhan_tie_dan/internal/instance"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/store"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/version"
 )
@@ -25,6 +26,7 @@ const maxBackupUpload = 1 << 30 // 1 GiB
 type dataInfoJSON struct {
 	DataDir       string `json:"data_dir"`
 	DataDirSource string `json:"data_dir_source"`
+	DataDirBound  bool   `json:"data_dir_bound"`
 	DBBytes       int64  `json:"db_bytes"`
 	ConfigBytes   int64  `json:"config_bytes"`
 	FontsBytes    int64  `json:"fonts_bytes"`
@@ -61,6 +63,7 @@ func (s *Server) handleDataInfo(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, dataInfoJSON{
 		DataDir:       s.cfg.DataDir,
 		DataDirSource: dataDirSource,
+		DataDirBound:  dataDirSource != config.DataDirSourceDefault,
 		DBBytes:       dbBytes,
 		ConfigBytes:   configBytes,
 		FontsBytes:    fontsBytes,
@@ -164,6 +167,10 @@ func (s *Server) handleDataChangeDir(w http.ResponseWriter, r *http.Request) {
 		default:
 			writeError(w, http.StatusBadRequest, "invalid_path", err.Error())
 		}
+		return
+	}
+	if instance.InUse(target) {
+		writeError(w, http.StatusConflict, "data_dir_in_use", "该数据目录正在被另一实例使用，请换一个目录")
 		return
 	}
 	if err := s.writeDataDirPointer(target); err != nil {

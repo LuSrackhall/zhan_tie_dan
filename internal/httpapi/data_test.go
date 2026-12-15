@@ -18,6 +18,7 @@ import (
 
 	"github.com/LuSrackhall/zhan_tie_dan/internal/config"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/datafs"
+	"github.com/LuSrackhall/zhan_tie_dan/internal/instance"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/slip"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/store"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/template"
@@ -131,6 +132,9 @@ func TestDataInfo(t *testing.T) {
 	}
 	if info.DataDirSource != config.DataDirSourceDefault {
 		t.Fatalf("data_dir_source = %q, want %q", info.DataDirSource, config.DataDirSourceDefault)
+	}
+	if info.DataDirBound {
+		t.Fatal("data_dir_bound = true, want false for default source")
 	}
 	if info.SlipCount != 1 || info.VoidedCount != 1 {
 		t.Fatalf("counts = %d/%d, want 1/1", info.SlipCount, info.VoidedCount)
@@ -302,6 +306,39 @@ func TestDataChangeDir(t *testing.T) {
 	}
 	if body["restart_required"] != true || wrote != target {
 		t.Fatalf("body = %v, wrote = %q", body, wrote)
+	}
+}
+
+func TestDataInfoDataDirBound(t *testing.T) {
+	env := newTestEnv(t, func(o *Options) { o.Config.DataDirSource = config.DataDirSourceEnv })
+	rec := env.do(newRequest(http.MethodGet, "/api/data/info", "", loopbackAddr))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var info dataInfoJSON
+	if err := json.Unmarshal(rec.Body.Bytes(), &info); err != nil {
+		t.Fatal(err)
+	}
+	if !info.DataDirBound {
+		t.Fatal("data_dir_bound = false, want true for env source")
+	}
+}
+
+func TestDataChangeDirRejectsInUse(t *testing.T) {
+	var wrote bool
+	env := newTestEnv(t, func(o *Options) {
+		o.DataDirPointer = func(string) error { wrote = true; return nil }
+	})
+	target := t.TempDir()
+	release, err := instance.Acquire(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	rec := env.do(postJSON("/api/data/change-dir", fmt.Sprintf(`{"path":%q}`, target), loopbackAddr))
+	wantError(t, rec, http.StatusConflict, "data_dir_in_use")
+	if wrote {
+		t.Fatal("占用时不应写入数据目录指针")
 	}
 }
 

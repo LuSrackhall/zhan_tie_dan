@@ -53,7 +53,7 @@ watch(network, (value) => {
 const conflictMessage = computed(() => {
   const info = appInfo.value;
   if (info && info.port_conflict === "already_running") {
-    return "粘贴单已在运行。请使用已打开的窗口；如需重新打开，请先关闭正在运行的实例。";
+    return "凭证助手已在运行。请使用已打开的窗口；如需重新打开，请先关闭正在运行的实例。";
   }
   if (info && info.port_conflict === "port_in_use") {
     return `端口 ${info.configured_port} 被占用，手机扫码填单当前不可用。请关闭占用该端口的程序后重启，或在「数据安全 → 网络设置」更换端口。`;

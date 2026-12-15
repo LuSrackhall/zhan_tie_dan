@@ -24,7 +24,7 @@ func (s *Server) handleQRCode(w http.ResponseWriter, r *http.Request) {
 		detail := "端口被占用，手机扫码填单不可用"
 		switch s.portConflict {
 		case netbind.ConflictAlreadyRunning:
-			detail = "粘贴单已在运行，手机扫码填单不可用"
+			detail = "凭证助手已在运行，手机扫码填单不可用"
 		case netbind.ConflictPortInUse:
 			detail = fmt.Sprintf("端口 %d 被占用，手机扫码填单不可用", s.configuredPort)
 		}

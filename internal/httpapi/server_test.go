@@ -186,6 +186,9 @@ func TestHealthz(t *testing.T) {
 	if got, want := rec.Header().Get("X-App-Signature"), "zhan-tie-dan"; got != want {
 		t.Fatalf("X-App-Signature = %q, want %q", got, want)
 	}
+	if got, want := rec.Header().Get("X-Data-Dir-ID"), config.DataDirFingerprint(env.srv.cfg.DataDir); got != want {
+		t.Fatalf("X-Data-Dir-ID = %q, want %q", got, want)
+	}
 }
 
 // TestHTTPServerTimeouts 确认对局域网开放的服务设置了各项超时，

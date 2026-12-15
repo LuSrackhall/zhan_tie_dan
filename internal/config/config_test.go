@@ -1,6 +1,8 @@
 package config
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -706,5 +708,90 @@ func TestValidateFile(t *testing.T) {
 	}
 	if err := ValidateFile(invalid); err == nil {
 		t.Fatal("ValidateFile should reject unknown template")
+	}
+}
+
+// TestDataDirState 覆盖 env / pointer / default 三态下 Bound 的取值：
+// env 与 pointer 算已绑定，default 算未绑定。
+func TestDataDirState(t *testing.T) {
+	t.Setenv("ZTD_DATA_DIR", t.TempDir())
+	st, err := GetDataDirState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !st.Bound || st.Source != DataDirSourceEnv {
+		t.Fatalf("env state = %+v, want bound/env", st)
+	}
+
+	cfgDir := withUserConfigDir(t)
+	withExecutable(t, t.TempDir())
+	t.Setenv("ZTD_DATA_DIR", "")
+	st, err = GetDataDirState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Bound || st.Source != DataDirSourceDefault {
+		t.Fatalf("default state = %+v, want unbound/default", st)
+	}
+
+	target := t.TempDir()
+	writePointerFile(t, userPointerFilePath(cfgDir), target+"\n")
+	st, err = GetDataDirState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !st.Bound || st.Source != DataDirSourcePointer || st.Dir != target {
+		t.Fatalf("pointer state = %+v, want bound/pointer/%q", st, target)
+	}
+}
+
+// TestDataDirFingerprint 验证指纹的确定性、symlink 一致与 Windows 小写规范化。
+func TestDataDirFingerprint(t *testing.T) {
+	dir := t.TempDir()
+	want := func(path string) string {
+		sum := sha256.Sum256([]byte(path))
+		return hex.EncodeToString(sum[:])[:16]
+	}
+	resolved, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := DataDirFingerprint(dir); got != want(resolved) {
+		t.Fatalf("fingerprint = %q, want %q", got, want(resolved))
+	}
+	if DataDirFingerprint(dir) != DataDirFingerprint(dir) {
+		t.Fatal("fingerprint not deterministic")
+	}
+	link := filepath.Join(t.TempDir(), "link")
+	if runtime.GOOS != "windows" {
+		if err := os.Symlink(dir, link); err != nil {
+			t.Skipf("symlink: %v", err)
+		}
+		if DataDirFingerprint(dir) != DataDirFingerprint(link) {
+			t.Fatal("symlink fingerprint differs")
+		}
+	}
+	if dataDirFingerprint("/tmp/AbC", "windows") != dataDirFingerprint("/tmp/abc", "windows") {
+		t.Fatal("windows fingerprint should be case-insensitive")
+	}
+	if dataDirFingerprint("/tmp/AbC", "linux") == dataDirFingerprint("/tmp/abc", "linux") {
+		t.Fatal("non-windows fingerprint should be case-sensitive")
+	}
+}
+
+// TestDefaultDataDirHasData 验证旧默认数据判断：默认目录有 zhan-tie-dan.db 才是老用户。
+func TestDefaultDataDirHasData(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if DefaultDataDirHasData() {
+		t.Fatal("empty cwd should not report default data")
+	}
+	if err := os.MkdirAll(DefaultDataDir(), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(DefaultDataDir(), "zhan-tie-dan.db"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !DefaultDataDirHasData() {
+		t.Fatal("default data should be detected after writing zhan-tie-dan.db")
 	}
 }

@@ -144,6 +144,8 @@ export interface AppInfo {
   port_conflict: PortConflict;
   /** 局域网手机入口是否可用（冲突时为 false）。 */
   lan_available: boolean;
+  /** 数据目录是否已绑定（data_dir_source != "default"）。 */
+  data_dir_bound: boolean;
 }
 
 /** 读取程序信息与端口状态（GET /api/app/info，管理类接口，仅本机可用）。 */
@@ -307,6 +309,8 @@ export interface DataInfo {
   data_dir: string;
   /** 数据目录来源：env（环境变量）、pointer（指针文件）或 default（平台默认）。 */
   data_dir_source: string;
+  /** 数据目录是否已绑定：data_dir_source != "default"。 */
+  data_dir_bound: boolean;
   db_bytes: number;
   config_bytes: number;
   fonts_bytes: number;

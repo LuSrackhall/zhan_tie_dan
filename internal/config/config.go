@@ -6,6 +6,8 @@
 package config
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -421,6 +423,59 @@ func DataDir() (string, error) {
 // DataDirFromEnv 报告数据目录是否由 ZTD_DATA_DIR 环境变量指定（优先级最高）。
 func DataDirFromEnv() bool {
 	return os.Getenv("ZTD_DATA_DIR") != ""
+}
+
+// DataDirState 是数据目录绑定状态的快照。
+type DataDirState struct {
+	// Dir 是解析后的数据目录（不保证存在）。
+	Dir string
+	// Source 是数据目录来源：env、pointer 或 default。
+	Source string
+	// Bound 报告数据目录是否已绑定：env、pointer 算已绑定，default 算未绑定。
+	Bound bool
+}
+
+// GetDataDirState 返回当前数据目录及其绑定状态。
+func GetDataDirState() (DataDirState, error) {
+	dir, source, err := resolveDataDir()
+	if err != nil {
+		return DataDirState{}, err
+	}
+	return DataDirState{Dir: dir, Source: source, Bound: source != DataDirSourceDefault}, nil
+}
+
+// DefaultDataDir 返回平台默认数据目录（未绑定时的回退位置）。
+func DefaultDataDir() string {
+	return defaultDataDir()
+}
+
+// DefaultDataDirHasData 报告平台默认数据目录下是否已有旧数据库文件：
+// 是则说明是从旧版本升级来的老用户，应自动认领而不弹引导。
+func DefaultDataDirHasData() bool {
+	info, err := os.Stat(filepath.Join(defaultDataDir(), "zhan-tie-dan.db"))
+	return err == nil && !info.IsDir()
+}
+
+// DataDirFingerprint 返回数据目录的稳定指纹：canonical 化（Abs →
+// EvalSymlinks，失败用 Abs 结果）后 sha256，取前 16 个 hex 字符。
+// Windows 上先转小写，保证同一路径的大小写不同写法得到同一指纹。
+func DataDirFingerprint(dir string) string {
+	return dataDirFingerprint(dir, runtime.GOOS)
+}
+
+func dataDirFingerprint(dir, goos string) string {
+	canonical := dir
+	if abs, err := filepath.Abs(canonical); err == nil {
+		canonical = abs
+	}
+	if resolved, err := filepath.EvalSymlinks(canonical); err == nil {
+		canonical = resolved
+	}
+	if goos == "windows" {
+		canonical = strings.ToLower(canonical)
+	}
+	sum := sha256.Sum256([]byte(canonical))
+	return hex.EncodeToString(sum[:])[:16]
 }
 
 // resolveDataDir 按优先级给出数据目录及其来源：ZTD_DATA_DIR > 用户级指针

@@ -12,7 +12,9 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"sync/atomic"
 	"syscall"
@@ -23,6 +25,7 @@ import (
 	"github.com/LuSrackhall/zhan_tie_dan/internal/config"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/desktop"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/httpapi"
+	"github.com/LuSrackhall/zhan_tie_dan/internal/instance"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/netbind"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/version"
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -39,6 +42,66 @@ func main() {
 }
 
 func run(headless bool) error {
+	if !headless {
+		// 数据目录绑定判定必须在 app.Open()/config.Load()/store.Open 之前：
+		// 未绑定前不创建任何默认目录文件。
+		state, err := config.GetDataDirState()
+		if err != nil {
+			return err
+		}
+		if !state.Bound {
+			if state.Source == config.DataDirSourceDefault && config.DefaultDataDirHasData() {
+				// 老用户：默认目录已有旧库，自动写用户级指针认领，不弹引导。
+				absDir, err := filepath.Abs(state.Dir)
+				if err != nil {
+					return err
+				}
+				if err := config.WriteDataDirPointer(absDir); err != nil {
+					return err
+				}
+			} else {
+				// 全新未绑定：先走数据目录绑定引导，绑定成功后重新进入正常启动。
+				if _, err := runDataDirSetup(); err != nil {
+					return err
+				}
+				return relaunchAfterDataDirSetup()
+			}
+		}
+	}
+
+	// 按数据目录单实例：Wails 的 SingleInstance 锁在 application.New 里抢。
+	// 必须放在 app.Open() 之前——第二个实例会在 application.New 内
+	// notifyFirstInstance 后 os.Exit(0)，不走 app.Open 的 ApplyPendingImport 等副作用。
+	// headless 不设 SingleInstance（测试可并行）。
+	var wailsApp *application.App
+	var mainWindow *application.WebviewWindow
+	if !headless {
+		dataDir, err := config.DataDir()
+		if err != nil {
+			return err
+		}
+		wailsApp = application.New(application.Options{
+			Name:        "凭证助手",
+			Description: "原始凭证粘贴单生成与打印工具",
+			Icon:        appicon.PNG,
+			Mac: application.MacOptions{
+				ApplicationShouldTerminateAfterLastWindowClosed: false,
+			},
+			Windows: application.WindowsOptions{DisableQuitOnLastWindowClosed: true},
+			Linux:   application.LinuxOptions{DisableQuitOnLastWindowClosed: true},
+			SingleInstance: &application.SingleInstanceOptions{
+				UniqueID: instance.UniqueID(dataDir),
+				OnSecondInstanceLaunch: func(application.SecondInstanceData) {
+					if mainWindow != nil {
+						mainWindow.Show()
+						mainWindow.Focus()
+					}
+				},
+				ExitCode: 0,
+			},
+		})
+	}
+
 	a, err := app.Open()
 	if err != nil {
 		return err
@@ -61,8 +124,14 @@ func run(headless bool) error {
 		}
 	}()
 
+	// 数据目录级的实例探针锁（供「更换数据目录」提示另一实例占用，不替代 Wails 锁）。
+	if release, err := instance.Acquire(a.Config.DataDir); err == nil {
+		defer release()
+	}
+
 	configuredPort := a.Config.HTTP.Port
-	ln, portConflict, err := netbind.Listen(configuredPort, !headless)
+	dataDirID := config.DataDirFingerprint(a.Config.DataDir)
+	ln, portConflict, err := netbind.Listen(configuredPort, !headless, dataDirID)
 	if err != nil {
 		return err
 	}
@@ -78,6 +147,7 @@ func run(headless bool) error {
 		EffectivePort:  effectivePort,
 		PortSource:     config.PortSource(),
 		PortConflict:   portConflict,
+		DataDirID:      dataDirID,
 	})
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -103,17 +173,6 @@ func run(headless bool) error {
 		return server.Shutdown(shutdownCtx)
 	}
 
-	wailsApp := application.New(application.Options{
-		Name:        "凭证助手",
-		Description: "原始凭证粘贴单生成与打印工具",
-		Icon:        appicon.PNG,
-		Mac: application.MacOptions{
-			ApplicationShouldTerminateAfterLastWindowClosed: false,
-		},
-		Windows: application.WindowsOptions{DisableQuitOnLastWindowClosed: true},
-		Linux:   application.LinuxOptions{DisableQuitOnLastWindowClosed: true},
-	})
-
 	// 生产窗口直连本机 TCP 服务：Wails v3.0.0 的 Windows 资产通道会整体缓冲
 	// 响应且不实现 http.Flusher，SSE 无法流式推送；走回环 TCP 后由标准
 	// net/http 直接服务，SSE 在 Windows 上也可用。
@@ -125,7 +184,7 @@ func run(headless bool) error {
 		waitForDevServer(devURL, 15*time.Second, a)
 	}
 
-	mainWindow := wailsApp.Window.NewWithOptions(application.WebviewWindowOptions{
+	mainWindow = wailsApp.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:      "凭证助手 " + version.Display(),
 		Width:      1080,
 		Height:     760,
@@ -144,6 +203,21 @@ func run(headless bool) error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	return server.Shutdown(shutdownCtx)
+}
+
+// relaunchAfterDataDirSetup 在首次绑定完成后以同一可执行文件重新进入启动流程
+// （新进程会读到刚写入的数据目录指针，进入正常主界面；用户无需手动重启）。
+func relaunchAfterDataDirSetup() error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	cmd := exec.Command(exe, os.Args[1:]...)
+	cmd.Stdin = os.Stdin
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	cmd.Env = os.Environ()
+	return cmd.Run()
 }
 
 // setupSystemTray 创建系统托盘：关窗只隐藏主窗口，托盘菜单可打开主窗口或退出应用。
