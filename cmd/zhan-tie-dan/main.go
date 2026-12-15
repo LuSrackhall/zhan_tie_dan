@@ -89,11 +89,22 @@ func run(headless bool, dataDir string) error {
 				}
 			} else {
 				// 全新未绑定：先走数据目录绑定引导，绑定成功后重新进入正常启动。
-				if _, err := runDataDirSetup(); err != nil {
+				boundDir, err := runDataDirSetup()
+				if err != nil {
 					return err
 				}
-				return relaunchAfterDataDirSetup()
+				return relaunchWithDataDir(boundDir)
 			}
+		}
+		// 启动第一入口 = 工作目录选择页：无 --data-dir 且已绑定（含既有
+		// pointer）时先选工作目录；--data-dir 显式指定与 ZTD_DATA_DIR 直接
+		// 进入主界面（测试路径）。
+		if shouldRunWorkDirChooser(headless, dataDir) {
+			chosen, err := runWorkDirChooser()
+			if err != nil {
+				return err
+			}
+			return relaunchWithDataDir(chosen)
 		}
 	}
 
@@ -233,19 +244,27 @@ func run(headless bool, dataDir string) error {
 	return server.Shutdown(shutdownCtx)
 }
 
-// relaunchAfterDataDirSetup 在首次绑定完成后以同一可执行文件重新进入启动流程
-// （新进程会读到刚写入的数据目录指针，进入正常主界面；用户无需手动重启）。
-func relaunchAfterDataDirSetup() error {
+// relaunchWithDataDir 以同一可执行文件加 --data-dir <dir> 重新进入启动流程
+// （新进程会跳过工作目录选择页，直接进入该工作目录的主窗口；用户无需手动重启）。
+func relaunchWithDataDir(dir string) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	cmd := exec.Command(exe, os.Args[1:]...)
+	args := append([]string{}, os.Args[1:]...)
+	args = append(args, "--data-dir", dir)
+	cmd := exec.Command(exe, args...)
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	cmd.Env = os.Environ()
 	return cmd.Run()
+}
+
+// shouldRunWorkDirChooser 判断本次启动是否先显示工作目录选择页：无
+// --data-dir 且非 ZTD_DATA_DIR（显式环境变量直接进主界面，测试路径）。
+func shouldRunWorkDirChooser(headless bool, dataDir string) bool {
+	return !headless && strings.TrimSpace(dataDir) == "" && !config.DataDirFromEnv()
 }
 
 // setupSystemTray 创建系统托盘：关窗只隐藏主窗口，托盘菜单可打开主窗口或退出应用。

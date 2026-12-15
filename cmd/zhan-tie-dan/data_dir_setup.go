@@ -31,6 +31,8 @@ const (
 type dataDirSetupDeps struct {
 	validateChangeDir   func(string) (string, error)
 	writeDataDirPointer func(string) error
+	addDataDirBinding   func(string, string) error
+	setDefaultDataDir   func(string) error
 	pickDirectory       func(string) (string, bool, error)
 	onBound             func(string)
 }
@@ -71,7 +73,9 @@ func newDataDirSetupHandler(deps dataDirSetupDeps) http.Handler {
 
 	mux.HandleFunc("POST /api/setup/bind", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			Path string `json:"path"`
+			Path        string `json:"path"`
+			Name        string `json:"name"`
+			MakeDefault bool   `json:"make_default"`
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -98,6 +102,22 @@ func newDataDirSetupHandler(deps dataDirSetupDeps) http.Handler {
 				writeSetupError(w, http.StatusBadRequest, "invalid_path", err.Error())
 			}
 			return
+		}
+		if deps.addDataDirBinding != nil {
+			if err := deps.addDataDirBinding(abs, req.Name); err != nil {
+				if errors.Is(err, config.ErrInvalidDataDirName) {
+					writeSetupError(w, http.StatusBadRequest, "invalid_name", err.Error())
+					return
+				}
+				writeSetupError(w, http.StatusInternalServerError, "data_dirs_write_failed", "写入工作目录注册表失败")
+				return
+			}
+		}
+		if req.MakeDefault && deps.setDefaultDataDir != nil {
+			if err := deps.setDefaultDataDir(abs); err != nil {
+				writeSetupError(w, http.StatusInternalServerError, "data_dirs_write_failed", "设置默认工作目录失败")
+				return
+			}
 		}
 		if err := deps.writeDataDirPointer(abs); err != nil {
 			writeSetupError(w, http.StatusInternalServerError, "pointer_write_failed", "写入数据目录设置失败")
@@ -136,6 +156,8 @@ func runDataDirSetup() (string, error) {
 	handler := newDataDirSetupHandler(dataDirSetupDeps{
 		validateChangeDir:   datafs.ValidateChangeDir,
 		writeDataDirPointer: config.WriteDataDirPointer,
+		addDataDirBinding:   func(path, name string) error { return config.AddDataDirBinding(path, name) },
+		setDefaultDataDir:   config.SetDefaultDataDir,
 		pickDirectory:       (&desktop.Actions{}).PickDirectory,
 		onBound: func(dir string) {
 			select {

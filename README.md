@@ -121,7 +121,7 @@ macOS 的 `.app` 包内为 `~/Library/Application Support/ZhanTieDan/data`，其
 - **首次启动先绑定数据目录**：全新安装（无数据目录指针、无 `ZTD_DATA_DIR`）启动时不落默认
   目录、不创建数据，先显示 `.data-dir-setup`「绑定数据目录」引导窗口：选择空文件夹 =
   新建一套空数据，选择已有数据的文件夹 = 接续已有数据，确认后才进入主界面；不选则无法
-  使用。之后可在 数据安全 → 更换数据目录 修改。老用户（无指针但平台默认目录已有旧库）
+  使用。之后可在主窗口顶栏的「工作目录」切换器或「工作目录管理」区修改。老用户（无指针但平台默认目录已有旧库）
   自动写指针认领，不弹引导。`ZTD_DATA_DIR` 视为已绑定。
 - **按数据目录单实例**：同一数据目录同一时刻只允许一个运行实例。再次启动会把原窗口
   （包括已隐藏到托盘的窗口）唤起并置前，第二个进程立即退出；不同数据目录可各起一个
@@ -134,10 +134,16 @@ macOS 的 `.app` 包内为 `~/Library/Application Support/ZhanTieDan/data`，其
   空目录=新建一套数据、选已有目录=接续数据；「在新窗口打开」用同一可执行文件带
   `--data-dir <path>` 启动独立客户端实例；「设为默认」写默认数据目录（无参数启动使用）；
   「移除绑定」只删绑定、不删数据文件。同一数据目录不能双开，重复打开只唤起该目录已有窗口。
-  注册表在 `os.UserConfigDir()/ZhanTieDan/data-dirs.json`（version 1，`default` + `dirs`），
+  注册表在 `os.UserConfigDir()/ZhanTieDan/data-dirs.json`（version 2，`default` + `dirs:[{path,name}]`，兼容读 v1），
   原子写、按规范化路径去重；旧 `zhan-tie-dan.data-dir` 指针视为默认目录项。
 - **`--data-dir <abs>`**：最高优先（高于 `ZTD_DATA_DIR`），按已绑定处理、不弹引导；
   启动前经 `datafs.ValidateChangeDir` 校验。无参数启动用默认数据目录。
+
+### 工作目录（v0.7.6 补充 2）
+
+- **工作目录 = 有名字的数据目录**：`data-dirs.json` v2 的 dirs 每项 `{path,name}`（兼容读 v1 字符串数组）；添加时起名（默认文件夹名，≤32 字符），可重命名 `rename`、可设一个为默认。
+- **启动第一入口 = 工作目录选择页**：无 `--data-dir` 且已绑定时先显示「凭证助手 · 选择工作目录」窗口（`.workdir-chooser`）：列出全部工作目录（`.workdir-item` 名称/路径/`.workdir-running` 运行状态，默认项 `.workdir-default` 置顶），顶部主按钮 `.workdir-enter-default`「进入默认工作目录」，其它目录 `.workdir-open`「打开」，底部 `.workdir-new`「新建工作目录…」；默认工作目录已开窗口则切到该窗口（不新开）。全新无工作目录仍走 `.data-dir-setup` 首启页（选文件夹后必填/可改「名称」输入+「设为默认」勾选）。`--data-dir` 显式指定与 `ZTD_DATA_DIR` 仍直接进主界面。
+- **主窗口顶栏「工作目录」切换器**（`.workdir-switcher`）：点另一个工作目录 → 立即打开（或切到）该目录的独立窗口，当前窗口不变、无需重启。原「数据安全 → 更换数据目录」入口取消，改为「工作目录管理」区 `.workdir-manager`：重命名 `.workdir-rename`、设为默认 `.workdir-default`、移除登记 `.workdir-remove`（只删登记不删文件）。
 
 回滚说明：v0.7.2 及更早版本不读取用户级指针；从 v0.7.3 回滚旧版后，程序会使用旧 exe
 同目录指针或平台默认目录，数据不会丢失，但需在「数据安全 → 更换数据目录」重新选择

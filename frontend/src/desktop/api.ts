@@ -338,6 +338,7 @@ export function getDataInfo(): Promise<DataInfo> {
 /** 已绑定数据目录项（GET /api/data/dirs 的 dirs 元素）。 */
 export interface DataDirBinding {
   path: string;
+  name: string;
   is_default: boolean;
   is_current: boolean;
   in_use: boolean;
@@ -356,11 +357,20 @@ export function getDataDirs(): Promise<DataDirsInfo> {
 }
 
 /** 把一个数据目录加入注册表（先经 ValidateChangeDir 校验）。 */
-export function addDataDir(path: string): Promise<{ added: boolean; path: string }> {
+export function addDataDir(path: string, name = ""): Promise<{ added: boolean; path: string }> {
   return requestJSON("/api/data/dirs", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ path }),
+    body: JSON.stringify({ path, name }),
+  });
+}
+
+/** 重命名一个已绑定工作目录。 */
+export function renameDataDir(path: string, name: string): Promise<{ renamed: boolean }> {
+  return requestJSON("/api/data/dirs/rename", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path, name }),
   });
 }
 

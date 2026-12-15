@@ -2,6 +2,7 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -74,7 +75,7 @@ func TestDataDirRegistryCRUD(t *testing.T) {
 		t.Fatalf("no default expected before SetDefaultDataDir: %+v", bindings)
 	}
 
-	// 注册表 JSON 形状：version=1、default、dirs。
+	// 注册表 JSON 形状：version=2、default、dirs 的元素为 {path,name}。
 	raw, err := os.ReadFile(dataDirsFileForTest(t, cfgDir))
 	if err != nil {
 		t.Fatal(err)
@@ -83,11 +84,16 @@ func TestDataDirRegistryCRUD(t *testing.T) {
 	if err := json.Unmarshal(raw, &decoded); err != nil {
 		t.Fatal(err)
 	}
-	if decoded["version"] != float64(1) {
-		t.Fatalf("version = %v, want 1", decoded["version"])
+	if decoded["version"] != float64(2) {
+		t.Fatalf("version = %v, want 2", decoded["version"])
 	}
-	if dirs, ok := decoded["dirs"].([]any); !ok || len(dirs) != 2 {
+	dirs, ok := decoded["dirs"].([]any)
+	if !ok || len(dirs) != 2 {
 		t.Fatalf("dirs = %v, want 2 items", decoded["dirs"])
+	}
+	first, ok := dirs[0].(map[string]any)
+	if !ok || first["name"] == "" || first["path"] == "" {
+		t.Fatalf("dirs[0] = %v, want {path,name}", dirs[0])
 	}
 
 	if err := SetDefaultDataDir(dirB); err != nil {
@@ -203,5 +209,79 @@ func TestDataDirOverride(t *testing.T) {
 	SetDataDirOverride("")
 	if got, _, _ := resolveDataDir(); got == override {
 		t.Fatal("clearing override should restore ZTD_DATA_DIR")
+	}
+}
+
+// TestDataDirBindingNameAndRename 验证工作目录名称的默认值、重命名与校验。
+func TestDataDirBindingNameAndRename(t *testing.T) {
+	withUserConfigDir(t)
+	withExecutable(t, t.TempDir())
+	t.Setenv("ZTD_DATA_DIR", "")
+	dir := filepath.Join(t.TempDir(), "报表目录")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := AddDataDirBinding(dir, "  年度报表  "); err != nil {
+		t.Fatal(err)
+	}
+	bindings, err := ListDataDirBindings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(bindings) != 1 || bindings[0].Name != "年度报表" {
+		t.Fatalf("named binding = %+v", bindings)
+	}
+
+	if err := RenameDataDirBinding(dir, "新名字"); err != nil {
+		t.Fatal(err)
+	}
+	bindings, _ = ListDataDirBindings()
+	if bindings[0].Name != "新名字" {
+		t.Fatalf("renamed binding = %+v", bindings)
+	}
+
+	if err := AddDataDirBinding(dir, "   "); !errors.Is(err, ErrInvalidDataDirName) {
+		t.Fatalf("blank name err = %v, want ErrInvalidDataDirName", err)
+	}
+	if err := AddDataDirBinding(dir, strings.Repeat("长", MaxDataDirNameRunes+1)); !errors.Is(err, ErrInvalidDataDirName) {
+		t.Fatalf("long name err = %v, want ErrInvalidDataDirName", err)
+	}
+
+	defaultDir := t.TempDir()
+	if err := AddDataDirBinding(defaultDir); err != nil {
+		t.Fatal(err)
+	}
+	bindings, _ = ListDataDirBindings()
+	foundDefaultName := false
+	for _, b := range bindings {
+		if b.Path == defaultDir && b.Name == filepath.Base(defaultDir) {
+			foundDefaultName = true
+		}
+	}
+	if !foundDefaultName {
+		t.Fatalf("default name not derived from folder: %+v", bindings)
+	}
+}
+
+// TestDataDirRegistryReadsV1Layout 验证 v1 字符串数组格式仍可读取并派生名称。
+func TestDataDirRegistryReadsV1Layout(t *testing.T) {
+	cfgDir := withUserConfigDir(t)
+	withExecutable(t, t.TempDir())
+	t.Setenv("ZTD_DATA_DIR", "")
+	dir := t.TempDir()
+	path := dataDirsFileForTest(t, cfgDir)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"version":1,"default":"`+dir+`","dirs":["`+dir+`"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	bindings, err := ListDataDirBindings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(bindings) != 1 || bindings[0].Path != dir || bindings[0].Name != filepath.Base(dir) || !bindings[0].IsDefault {
+		t.Fatalf("v1 bindings = %+v", bindings)
 	}
 }

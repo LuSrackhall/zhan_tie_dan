@@ -2189,3 +2189,97 @@ body,
     break-after: avoid;
   }
 }
+
+/* ---------- 工作目录切换器（v0.7.6 补充 2） ---------- */
+
+.workdir-switcher {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.workdir-switcher-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid #c9c2ad;
+  border-radius: 6px;
+  background: #fff;
+  color: #2b2a26;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.workdir-switcher-label {
+  color: #6b6658;
+}
+
+.workdir-switcher-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 30;
+  min-width: 320px;
+  max-height: 360px;
+  overflow-y: auto;
+  border: 1px solid #c9c2ad;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+}
+
+.workdir-switcher-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 12px;
+  border: none;
+  border-bottom: 1px solid #eee8d8;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.workdir-switcher-item:hover {
+  background: #f4f0e4;
+}
+
+.workdir-switcher-item.is-current {
+  font-weight: 600;
+}
+
+.workdir-switcher-item-name {
+  font-weight: 600;
+}
+
+.workdir-switcher-item-path {
+  color: #6b6658;
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.workdir-switcher-current-badge,
+.workdir-switcher-running {
+  border-radius: 4px;
+  padding: 1px 6px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.workdir-switcher-current-badge {
+  background: #e7f1ec;
+  color: #2f5d50;
+}
+
+.workdir-switcher-running {
+  background: #f3e9c8;
+  color: #6a5417;
+}
+
+.workdir-switcher-error {
+  margin: 6px 12px;
+  color: #b23a2b;
+  font-size: 12px;
+}

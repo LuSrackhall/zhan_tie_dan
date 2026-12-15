@@ -21,7 +21,7 @@ func TestDataDirSetupPage(t *testing.T) {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	body := rec.Body.String()
-	for _, want := range []string{"data-dir-setup", "使用前请先绑定数据目录（存放全部单据数据）", "选择数据目录…", "确认", "数据安全 → 更换数据目录"} {
+	for _, want := range []string{"data-dir-setup", "使用前请先绑定数据目录（存放全部单据数据）", "选择数据目录…", "确认", "名称", "设为默认"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("page missing %q", want)
 		}
@@ -100,5 +100,32 @@ func TestDataDirSetupPickDirectory(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/setup/pick-directory", strings.NewReader(`{}`)))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "/tmp/picked") {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestDataDirSetupBindWithNameAndDefault(t *testing.T) {
+	target := filepath.Join(t.TempDir(), "workdir-a")
+	var gotPath, gotName string
+	var defaultCalled string
+	h := newDataDirSetupHandler(dataDirSetupDeps{
+		validateChangeDir:   datafs.ValidateChangeDir,
+		writeDataDirPointer: func(string) error { return nil },
+		addDataDirBinding: func(path, name string) error {
+			gotPath, gotName = path, name
+			return nil
+		},
+		setDefaultDataDir: func(path string) error { defaultCalled = path; return nil },
+	})
+	rec := httptest.NewRecorder()
+	body := fmt.Sprintf(`{"path":%q,"name":"我的工作目录","make_default":true}`, target)
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/setup/bind", strings.NewReader(body)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if gotPath != target || gotName != "我的工作目录" {
+		t.Fatalf("addDataDirBinding = %q, %q", gotPath, gotName)
+	}
+	if defaultCalled != target {
+		t.Fatalf("setDefaultDataDir = %q, want %q", defaultCalled, target)
 	}
 }

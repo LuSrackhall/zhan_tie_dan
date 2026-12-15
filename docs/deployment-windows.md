@@ -198,6 +198,8 @@ winget install --id Microsoft.EdgeWebView2Runtime
 > 更换数据目录选到被另一实例占用的目录会返回 409 `data_dir_in_use`。
 >
 > v0.7.6 补充 1：数据安全 → «数据目录管理» 列出已绑定数据目录，「添加数据目录…」添加，「在新窗口打开」以 `--data-dir <path>` 启动该目录的独立窗口（同目录重复打开只唤起原窗口），「设为默认」设默认数据目录，「移除绑定」只删绑定不删数据文件；注册表为 `os.UserConfigDir()\ZhanTieDan\data-dirs.json`。`--data-dir <abs>` 优先于 `ZTD_DATA_DIR`，按已绑定处理、不弹引导。
+>
+> v0.7.6 补充 2：工作目录 = 有名字的数据目录（`data-dirs.json` v2 的 `{path,name}`）；启动第一入口为「凭证助手 · 选择工作目录」窗口（`.workdir-chooser`：默认项置顶 `.workdir-enter-default`「进入默认工作目录」、其余 `.workdir-open`「打开」、底部 `.workdir-new`「新建工作目录…」）；主窗口顶栏 `.workdir-switcher`「工作目录」切换器点另一目录立即开（或切到）独立窗口、无需重启；原「数据安全 → 更换数据目录」入口取消，改为「工作目录管理」区 `.workdir-manager`（重命名 `.workdir-rename`、设为默认 `.workdir-default`、移除登记 `.workdir-remove`）。
 
 **备份（建议每周/每月一次）**：
 

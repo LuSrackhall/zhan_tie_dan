@@ -299,6 +299,11 @@ python3 -I scripts/package-acceptance.py --tag v0.0.0 \
 | O-10 | 对第 2 个目录点「在新窗口打开」 | 以 `--data-dir <path>` 启动独立进程，新窗口数据目录为该目录；两个数据目录实例并存、互不影响 | |
 | O-11 | 同一数据目录（含已运行实例）再次点「在新窗口打开」/ 再次启动 | 只唤起该目录的已有窗口，不出现第二窗口/服务（同一数据目录仍单实例） | |
 | O-12 | 设为默认数据目录 / 移除绑定 / `--data-dir <abs>` 启动 | 设为默认写 data-dirs.json 的 default 与用户级指针、无参数启动生效；移除绑定只删绑定不删文件（当前目录 400 `cannot_remove_current`）；`--data-dir` 优先于 ZTD_DATA_DIR、按已绑定处理不弹引导 | |
+| O-13 | 无 `--data-dir` 且已绑定启动 | 先出现「凭证助手 · 选择工作目录」窗口（`.workdir-chooser`）：列出全部工作目录（`.workdir-item`：name、path、`.workdir-running` 运行状态、`.workdir-default` 默认标）；默认项置顶主按钮 `.workdir-enter-default`「进入默认工作目录」，其它目录行 `.workdir-open`「打开」，底部 `.workdir-new`「新建工作目录…」 | |
+| O-14 | 全新环境启动 → `.data-dir-setup` 选文件夹 | 首启页有必填/可改的「名称」输入（默认文件夹名）与「设为默认」勾选；成功后 AddDataDirBinding 并进入该目录主界面；data-dirs.json 为 v2 `{path,name}` | |
+| O-15 | 默认工作目录已有窗口时点「进入默认工作目录」 | 切到已打开的窗口（不新开）；未开则打开该目录窗口 | |
+| O-16 | 主窗口顶栏 `.workdir-switcher` 点另一工作目录 | 立即打开（或切到）该目录的独立窗口；当前窗口不变、无重启 | |
+| O-17 | 工作目录管理区 `.workdir-manager`：重命名 `.workdir-rename` / 设为默认 `.workdir-default` / 移除登记 `.workdir-remove` | 重命名生效；设默认生效；移除只删登记不删文件；不再出现「重启后生效」文案 | |
 
 ## 结果汇总
 

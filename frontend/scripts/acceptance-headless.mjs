@@ -1863,7 +1863,7 @@ async function main() {
           throw new Error(`GET /api/data/dirs 响应不符：${JSON.stringify(dirsBody)}`);
         }
         for (const item of dirsBody.dirs) {
-          if (typeof item.path !== "string" || typeof item.is_default !== "boolean" || typeof item.is_current !== "boolean" || typeof item.in_use !== "boolean") {
+          if (typeof item.path !== "string" || typeof item.name !== "string" || item.name === "" || typeof item.is_default !== "boolean" || typeof item.is_current !== "boolean" || typeof item.in_use !== "boolean") {
             throw new Error(`GET /api/data/dirs 的 dirs 元素不符：${JSON.stringify(item)}`);
           }
         }
@@ -1872,6 +1872,15 @@ async function main() {
         }
         if (!(await page.locator(".data-safety .data-dir-manager .data-dir-add").count())) {
           throw new Error("数据目录管理缺少 .data-dir-add 添加数据目录… 按钮");
+        }
+        if (!(await page.locator(".data-safety .workdir-manager .workdir-rename").count())) {
+          throw new Error("工作目录管理缺少 .workdir-rename 重命名按钮");
+        }
+        if (!(await page.locator(".app-header .workdir-switcher").count())) {
+          throw new Error("主窗口顶栏缺少 .workdir-switcher 工作目录切换器");
+        }
+        if ((await page.locator(".data-safety .change-data-dir").count()) > 0) {
+          throw new Error("数据安全页不应再出现旧的 .change-data-dir 更换数据目录入口");
         }
         const infoText = (await page.locator(".data-safety .data-info").innerText()).replace(/\s+/g, " ").trim();
         if (!infoText.includes("目录来源")) {

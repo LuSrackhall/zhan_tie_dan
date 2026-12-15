@@ -86,6 +86,7 @@
   「设为默认」设为无参数启动的默认数据目录，「移除绑定」只删绑定不删数据文件；
   注册表为 `os.UserConfigDir()/ZhanTieDan/data-dirs.json`。`--data-dir <abs>` 启动
   优先于 `ZTD_DATA_DIR`，按已绑定处理、不弹引导。
+- **工作目录（v0.7.6 补充 2）**：工作目录 = 有名字的数据目录，`data-dirs.json` v2 每项 `{path,name}`；启动第一入口为「凭证助手 · 选择工作目录」窗口（`.workdir-chooser`，默认项置顶 `.workdir-enter-default`「进入默认工作目录」、其余 `.workdir-open`「打开」、底部 `.workdir-new`「新建工作目录…」）；主窗口顶栏 `.workdir-switcher`「工作目录」切换器点另一目录立即开（或切到）独立窗口，无需重启；原「数据安全 → 更换数据目录」入口取消，改为「工作目录管理」区（`.workdir-manager`：重命名 `.workdir-rename`、设为默认 `.workdir-default`、移除登记 `.workdir-remove`）。
 - 可用环境变量 `ZTD_DATA_DIR` 指定任意数据目录，`ZTD_HTTP_PORT` 覆盖端口
   （默认 6680；桌面模式固定端口，被占用时仅监听本机回环临时端口并在界面提示，
   可在「数据安全 → 网络设置」修改后重启；headless 模式保留 10 个端口顺延，

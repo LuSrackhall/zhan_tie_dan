@@ -61,8 +61,10 @@ type Options struct {
 	DataDirPointer func(string) error
 	// ListDataDirBindings 读取数据目录注册表；nil 时使用 config.ListDataDirBindings。
 	ListDataDirBindings func() ([]config.DataDirBinding, error)
-	// AddDataDirBinding 添加数据目录绑定；nil 时使用 config.AddDataDirBinding。
-	AddDataDirBinding func(string) error
+	// AddDataDirBinding 添加数据目录绑定（path, name）；nil 时使用 config.AddDataDirBinding。
+	AddDataDirBinding func(string, string) error
+	// RenameDataDirBinding 重命名数据目录绑定；nil 时使用 config.RenameDataDirBinding。
+	RenameDataDirBinding func(string, string) error
 	// RemoveDataDirBinding 移除数据目录绑定；nil 时使用 config.RemoveDataDirBinding。
 	RemoveDataDirBinding func(string) error
 	// SetDefaultDataDir 设置默认数据目录；nil 时使用 config.SetDefaultDataDir。
@@ -100,7 +102,8 @@ type Server struct {
 	writeDataDirPointer func(string) error
 	// 数据目录注册表相关操作（测试可替换）。
 	listDataDirBindings  func() ([]config.DataDirBinding, error)
-	addDataDirBinding    func(string) error
+	addDataDirBinding    func(string, string) error
+	renameDataDirBinding func(string, string) error
 	removeDataDirBinding func(string) error
 	setDefaultDataDir    func(string) error
 	openDataDirWindow    func(string) error
@@ -148,7 +151,11 @@ func New(opts Options) *Server {
 	}
 	addBinding := opts.AddDataDirBinding
 	if addBinding == nil {
-		addBinding = config.AddDataDirBinding
+		addBinding = func(path, name string) error { return config.AddDataDirBinding(path, name) }
+	}
+	renameBinding := opts.RenameDataDirBinding
+	if renameBinding == nil {
+		renameBinding = config.RenameDataDirBinding
 	}
 	removeBinding := opts.RemoveDataDirBinding
 	if removeBinding == nil {
@@ -188,6 +195,7 @@ func New(opts Options) *Server {
 		writeDataDirPointer:  writePointer,
 		listDataDirBindings:  listBindings,
 		addDataDirBinding:    addBinding,
+		renameDataDirBinding: renameBinding,
 		removeDataDirBinding: removeBinding,
 		setDefaultDataDir:    setDefault,
 		openDataDirWindow:    openWindow,
@@ -243,6 +251,7 @@ func New(opts Options) *Server {
 	mux.Handle("POST /api/data/dirs", s.adminOnly(http.HandlerFunc(s.handleDataDirsAdd)))
 	mux.Handle("POST /api/data/dirs/open", s.adminOnly(http.HandlerFunc(s.handleDataDirsOpen)))
 	mux.Handle("POST /api/data/dirs/default", s.adminOnly(http.HandlerFunc(s.handleDataDirsDefault)))
+	mux.Handle("POST /api/data/dirs/rename", s.adminOnly(http.HandlerFunc(s.handleDataDirsRename)))
 	mux.Handle("POST /api/data/dirs/remove", s.adminOnly(http.HandlerFunc(s.handleDataDirsRemove)))
 	// 桌面动作桥接（保存备份、目录/文件选择对话框）。
 	mux.Handle("POST /api/data/save-backup", s.adminOnly(http.HandlerFunc(s.handleDataSaveBackup)))

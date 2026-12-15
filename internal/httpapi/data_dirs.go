@@ -15,6 +15,7 @@ import (
 // dataDirJSON 是 GET /api/data/dirs 的 dirs 数组元素。
 type dataDirJSON struct {
 	Path      string `json:"path"`
+	Name      string `json:"name"`
 	IsDefault bool   `json:"is_default"`
 	IsCurrent bool   `json:"is_current"`
 	InUse     bool   `json:"in_use"`
@@ -27,9 +28,10 @@ type dataDirsJSON struct {
 	Dirs    []dataDirJSON `json:"dirs"`
 }
 
-// dataDirPathRequest 是 /api/data/dirs* 的 {"path"} 请求体。
+// dataDirPathRequest 是 /api/data/dirs* 的 {"path","name"} 请求体。
 type dataDirPathRequest struct {
 	Path string `json:"path"`
+	Name string `json:"name"`
 }
 
 // sameDataDir 按 DataDirFingerprint 的规范化口径比较两个数据目录。
@@ -54,6 +56,7 @@ func (s *Server) handleDataDirsList(w http.ResponseWriter, r *http.Request) {
 		}
 		dirs = append(dirs, dataDirJSON{
 			Path:      b.Path,
+			Name:      b.Name,
 			IsDefault: b.IsDefault,
 			IsCurrent: sameDataDir(b.Path, s.cfg.DataDir),
 			InUse:     instance.InUse(b.Path),
@@ -75,12 +78,43 @@ func (s *Server) handleDataDirsAdd(w http.ResponseWriter, r *http.Request) {
 		writeDataDirValidationError(w, err)
 		return
 	}
-	if err := s.addDataDirBinding(target); err != nil {
+	if err := s.addDataDirBinding(target, req.Name); err != nil {
+		if errors.Is(err, config.ErrInvalidDataDirName) {
+			writeError(w, http.StatusBadRequest, "invalid_name", err.Error())
+			return
+		}
 		s.logger.Error("添加数据目录绑定失败", "path", target, "error", err)
 		writeError(w, http.StatusInternalServerError, "data_dirs_write_failed", "写入数据目录注册表失败")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"added": true, "path": target})
+	writeJSON(w, http.StatusOK, map[string]any{"added": true, "path": target, "name": req.Name})
+}
+
+// handleDataDirsRename 修改已绑定数据目录（工作目录）的显示名（POST
+// /api/data/dirs/rename）。管理类接口：仅本机可访问。
+func (s *Server) handleDataDirsRename(w http.ResponseWriter, r *http.Request) {
+	var req dataDirPathRequest
+	if !decodeJSONBody(w, r, &req) {
+		return
+	}
+	path := strings.TrimSpace(req.Path)
+	if path == "" {
+		writeError(w, http.StatusBadRequest, "invalid_path", "目录不能为空")
+		return
+	}
+	if err := s.renameDataDirBinding(path, req.Name); err != nil {
+		switch {
+		case errors.Is(err, config.ErrInvalidDataDirName):
+			writeError(w, http.StatusBadRequest, "invalid_name", err.Error())
+		case errors.Is(err, config.ErrDataDirBindingNotFound):
+			writeError(w, http.StatusBadRequest, "not_bound", "该工作目录未绑定")
+		default:
+			s.logger.Error("重命名数据目录绑定失败", "path", path, "error", err)
+			writeError(w, http.StatusInternalServerError, "data_dirs_write_failed", "写入数据目录注册表失败")
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"renamed": true, "path": path, "name": strings.TrimSpace(req.Name)})
 }
 
 // handleDataDirsOpen 在独立的新窗口打开一个已绑定的数据目录（POST

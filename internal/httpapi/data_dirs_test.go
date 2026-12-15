@@ -211,3 +211,36 @@ func TestDataDirsAdminOnly(t *testing.T) {
 		t.Fatalf("loopback GET = %d, want 200", rec.Code)
 	}
 }
+
+func TestDataDirsNameAndRename(t *testing.T) {
+	withTestUserConfigDir(t)
+	env := newTestEnv(t)
+	target := t.TempDir()
+
+	rec := env.do(postJSON("/api/data/dirs", `{"path":"`+target+`","name":"年度报表"}`, loopbackAddr))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/data/dirs with name = %d, %s", rec.Code, rec.Body.String())
+	}
+	got := dataDirsFor(t, env)
+	if len(got.Dirs) != 1 || got.Dirs[0].Name != "年度报表" {
+		t.Fatalf("dirs name = %+v", got.Dirs)
+	}
+
+	rec = env.do(postJSON("/api/data/dirs/rename", `{"path":"`+target+`","name":"新名字"}`, loopbackAddr))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("POST /api/data/dirs/rename = %d, %s", rec.Code, rec.Body.String())
+	}
+	got = dataDirsFor(t, env)
+	if got.Dirs[0].Name != "新名字" {
+		t.Fatalf("renamed dir = %+v", got.Dirs[0])
+	}
+
+	rec = env.do(postJSON("/api/data/dirs/rename", `{"path":"`+target+`","name":"   "}`, loopbackAddr))
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"invalid_name"`) {
+		t.Fatalf("blank rename = %d, %s", rec.Code, rec.Body.String())
+	}
+	rec = env.do(postJSON("/api/data/dirs/rename", `{"path":"/not-bound","name":"x"}`, loopbackAddr))
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("unbound rename = %d, %s", rec.Code, rec.Body.String())
+	}
+}
