@@ -1854,6 +1854,25 @@ async function main() {
         if (dirPath !== info.data_dir) {
           throw new Error(`数据安全页的数据目录应为 ${info.data_dir}，实际 ${dirPath}`);
         }
+        const dirsResp = await fetch(`${base}/api/data/dirs`);
+        if (!dirsResp.ok) {
+          throw new Error(`GET /api/data/dirs 失败：HTTP ${dirsResp.status} ${await dirsResp.text()}`);
+        }
+        const dirsBody = await dirsResp.json();
+        if (dirsBody.current !== info.data_dir || !Array.isArray(dirsBody.dirs)) {
+          throw new Error(`GET /api/data/dirs 响应不符：${JSON.stringify(dirsBody)}`);
+        }
+        for (const item of dirsBody.dirs) {
+          if (typeof item.path !== "string" || typeof item.is_default !== "boolean" || typeof item.is_current !== "boolean" || typeof item.in_use !== "boolean") {
+            throw new Error(`GET /api/data/dirs 的 dirs 元素不符：${JSON.stringify(item)}`);
+          }
+        }
+        if (!(await page.locator(".data-safety .data-dir-manager").isVisible())) {
+          throw new Error("数据安全页缺少 .data-dir-manager 数据目录管理区块");
+        }
+        if (!(await page.locator(".data-safety .data-dir-manager .data-dir-add").count())) {
+          throw new Error("数据目录管理缺少 .data-dir-add 添加数据目录… 按钮");
+        }
         const infoText = (await page.locator(".data-safety .data-info").innerText()).replace(/\s+/g, " ").trim();
         if (!infoText.includes("目录来源")) {
           throw new Error(`数据安全页应显示目录来源，实际：${infoText}`);

@@ -59,6 +59,16 @@ type Options struct {
 	Desktop DesktopActions
 	// DataDirPointer 写入更换后的数据目录指针；nil 时使用 config.WriteDataDirPointer。
 	DataDirPointer func(string) error
+	// ListDataDirBindings 读取数据目录注册表；nil 时使用 config.ListDataDirBindings。
+	ListDataDirBindings func() ([]config.DataDirBinding, error)
+	// AddDataDirBinding 添加数据目录绑定；nil 时使用 config.AddDataDirBinding。
+	AddDataDirBinding func(string) error
+	// RemoveDataDirBinding 移除数据目录绑定；nil 时使用 config.RemoveDataDirBinding。
+	RemoveDataDirBinding func(string) error
+	// SetDefaultDataDir 设置默认数据目录；nil 时使用 config.SetDefaultDataDir。
+	SetDefaultDataDir func(string) error
+	// OpenDataDirWindow 在新窗口打开数据目录；nil 时用 os/exec 启动自身 --data-dir 子进程。
+	OpenDataDirWindow func(string) error
 	// LANIP 为空时使用 netinfo.LANIPv4。
 	LANIP LANIPFunc
 	// LANIPs 为空时使用 netinfo.LANIPv4s；用于向桌面页展示多网卡候选地址。
@@ -88,9 +98,15 @@ type Server struct {
 	dataDirID string
 	// writeDataDirPointer 写入数据目录指针（测试可替换）。
 	writeDataDirPointer func(string) error
-	lanIP               LANIPFunc
-	lanIPs              LANIPsFunc
-	http                *http.Server
+	// 数据目录注册表相关操作（测试可替换）。
+	listDataDirBindings  func() ([]config.DataDirBinding, error)
+	addDataDirBinding    func(string) error
+	removeDataDirBinding func(string) error
+	setDefaultDataDir    func(string) error
+	openDataDirWindow    func(string) error
+	lanIP                LANIPFunc
+	lanIPs               LANIPsFunc
+	http                 *http.Server
 	// slipEvents 是粘贴单变更事件的进程内广播中心，供桌面列表 SSE 订阅。
 	slipEvents *slipEventHub
 	// mobileAccess 是最近一次非回环来源访问手机端路径的快照，
@@ -126,6 +142,26 @@ func New(opts Options) *Server {
 	if writePointer == nil {
 		writePointer = config.WriteDataDirPointer
 	}
+	listBindings := opts.ListDataDirBindings
+	if listBindings == nil {
+		listBindings = config.ListDataDirBindings
+	}
+	addBinding := opts.AddDataDirBinding
+	if addBinding == nil {
+		addBinding = config.AddDataDirBinding
+	}
+	removeBinding := opts.RemoveDataDirBinding
+	if removeBinding == nil {
+		removeBinding = config.RemoveDataDirBinding
+	}
+	setDefault := opts.SetDefaultDataDir
+	if setDefault == nil {
+		setDefault = config.SetDefaultDataDir
+	}
+	openWindow := opts.OpenDataDirWindow
+	if openWindow == nil {
+		openWindow = openDataDirWindowProcess
+	}
 	configuredPort := opts.ConfiguredPort
 	if configuredPort == 0 {
 		configuredPort = opts.Config.HTTP.Port
@@ -143,21 +179,26 @@ func New(opts Options) *Server {
 		dataDirID = config.DataDirFingerprint(opts.Config.DataDir)
 	}
 	s := &Server{
-		logger:              logger,
-		cfg:                 opts.Config,
-		store:               opts.Store,
-		pdf:                 opts.PDF,
-		settings:            settings,
-		desktop:             opts.Desktop,
-		writeDataDirPointer: writePointer,
-		lanIP:               lanIP,
-		lanIPs:              lanIPs,
-		configuredPort:      configuredPort,
-		effectivePort:       effectivePort,
-		portSource:          portSource,
-		portConflict:        opts.PortConflict,
-		dataDirID:           dataDirID,
-		slipEvents:          newSlipEventHub(opts.SSEHeartbeat),
+		logger:               logger,
+		cfg:                  opts.Config,
+		store:                opts.Store,
+		pdf:                  opts.PDF,
+		settings:             settings,
+		desktop:              opts.Desktop,
+		writeDataDirPointer:  writePointer,
+		listDataDirBindings:  listBindings,
+		addDataDirBinding:    addBinding,
+		removeDataDirBinding: removeBinding,
+		setDefaultDataDir:    setDefault,
+		openDataDirWindow:    openWindow,
+		lanIP:                lanIP,
+		lanIPs:               lanIPs,
+		configuredPort:       configuredPort,
+		effectivePort:        effectivePort,
+		portSource:           portSource,
+		portConflict:         opts.PortConflict,
+		dataDirID:            dataDirID,
+		slipEvents:           newSlipEventHub(opts.SSEHeartbeat),
 	}
 
 	mux := http.NewServeMux()
@@ -197,6 +238,12 @@ func New(opts Options) *Server {
 	mux.Handle("GET /api/data/export", s.adminOnly(http.HandlerFunc(s.handleDataExport)))
 	mux.Handle("POST /api/data/import", s.adminOnly(http.HandlerFunc(s.handleDataImport)))
 	mux.Handle("POST /api/data/change-dir", s.adminOnly(http.HandlerFunc(s.handleDataChangeDir)))
+	// 数据目录管理：注册表列表、添加、在新窗口打开、设为默认、移除绑定（全部仅本机）。
+	mux.Handle("GET /api/data/dirs", s.adminOnly(http.HandlerFunc(s.handleDataDirsList)))
+	mux.Handle("POST /api/data/dirs", s.adminOnly(http.HandlerFunc(s.handleDataDirsAdd)))
+	mux.Handle("POST /api/data/dirs/open", s.adminOnly(http.HandlerFunc(s.handleDataDirsOpen)))
+	mux.Handle("POST /api/data/dirs/default", s.adminOnly(http.HandlerFunc(s.handleDataDirsDefault)))
+	mux.Handle("POST /api/data/dirs/remove", s.adminOnly(http.HandlerFunc(s.handleDataDirsRemove)))
 	// 桌面动作桥接（保存备份、目录/文件选择对话框）。
 	mux.Handle("POST /api/data/save-backup", s.adminOnly(http.HandlerFunc(s.handleDataSaveBackup)))
 	mux.Handle("POST /api/data/pick-directory", s.adminOnly(http.HandlerFunc(s.handleDataPickDirectory)))

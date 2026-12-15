@@ -335,6 +335,62 @@ export function getDataInfo(): Promise<DataInfo> {
   return requestJSON("/api/data/info");
 }
 
+/** 已绑定数据目录项（GET /api/data/dirs 的 dirs 元素）。 */
+export interface DataDirBinding {
+  path: string;
+  is_default: boolean;
+  is_current: boolean;
+  in_use: boolean;
+}
+
+/** 数据目录注册表（GET /api/data/dirs）。 */
+export interface DataDirsInfo {
+  current: string;
+  default: string;
+  dirs: DataDirBinding[];
+}
+
+/** 读取数据目录注册表（管理类接口，仅本机可用）。 */
+export function getDataDirs(): Promise<DataDirsInfo> {
+  return requestJSON("/api/data/dirs");
+}
+
+/** 把一个数据目录加入注册表（先经 ValidateChangeDir 校验）。 */
+export function addDataDir(path: string): Promise<{ added: boolean; path: string }> {
+  return requestJSON("/api/data/dirs", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path }),
+  });
+}
+
+/** 在新窗口打开一个已绑定的数据目录（--data-dir 独立进程）。 */
+export function openDataDirWindow(path: string): Promise<{ started: boolean }> {
+  return requestJSON("/api/data/dirs/open", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path }),
+  });
+}
+
+/** 把已绑定数据目录设为默认数据目录。 */
+export function setDefaultDataDir(path: string): Promise<{ default: string }> {
+  return requestJSON("/api/data/dirs/default", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path }),
+  });
+}
+
+/** 移除一个数据目录绑定（只删绑定，不删数据文件）。 */
+export function removeDataDir(path: string): Promise<{ removed: boolean }> {
+  return requestJSON("/api/data/dirs/remove", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path }),
+  });
+}
+
 /** 导出备份得到的 zip 内容与建议文件名。 */
 export interface BackupFile {
   blob: Blob;

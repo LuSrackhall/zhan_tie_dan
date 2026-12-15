@@ -16,6 +16,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -23,6 +24,7 @@ import (
 	"github.com/LuSrackhall/zhan_tie_dan/internal/app"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/appicon"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/config"
+	"github.com/LuSrackhall/zhan_tie_dan/internal/datafs"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/desktop"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/httpapi"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/instance"
@@ -34,14 +36,40 @@ import (
 
 func main() {
 	headless := flag.Bool("headless", false, "只启动本机 HTTP 服务（不开桌面窗口），便于测试与调试")
+	dataDir := flag.String("data-dir", "", "指定数据目录（绝对路径）；优先于 ZTD_DATA_DIR，视为已绑定")
 	flag.Parse()
-	if err := run(*headless); err != nil {
+	if err := run(*headless, *dataDir); err != nil {
 		fmt.Fprintln(os.Stderr, "启动失败："+err.Error())
 		os.Exit(1)
 	}
 }
 
-func run(headless bool) error {
+// resolveDataDirFlag 校验 --data-dir 的取值：必须是绝对路径并通过
+// datafs.ValidateChangeDir（与「更换数据目录」同一套校验）。
+func resolveDataDirFlag(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", nil
+	}
+	if !filepath.IsAbs(raw) {
+		return "", fmt.Errorf("--data-dir 必须是绝对路径：%q", raw)
+	}
+	abs, err := datafs.ValidateChangeDir(raw)
+	if err != nil {
+		return "", fmt.Errorf("--data-dir 无效：%w", err)
+	}
+	return abs, nil
+}
+
+func run(headless bool, dataDir string) error {
+	if dataDir != "" {
+		target, err := resolveDataDirFlag(dataDir)
+		if err != nil {
+			return err
+		}
+		config.SetDataDirOverride(target)
+		defer config.SetDataDirOverride("")
+	}
 	if !headless {
 		// 数据目录绑定判定必须在 app.Open()/config.Load()/store.Open 之前：
 		// 未绑定前不创建任何默认目录文件。

@@ -425,6 +425,15 @@ func DataDirFromEnv() bool {
 	return os.Getenv("ZTD_DATA_DIR") != ""
 }
 
+// dataDirOverride 是 --data-dir flag 传入的显式数据目录：最高优先级，高于
+// ZTD_DATA_DIR。空串表示未设置。
+var dataDirOverride string
+
+// SetDataDirOverride 设置进程级 --data-dir 显式数据目录（空串清除）。
+func SetDataDirOverride(dir string) {
+	dataDirOverride = dir
+}
+
 // DataDirState 是数据目录绑定状态的快照。
 type DataDirState struct {
 	// Dir 是解析后的数据目录（不保证存在）。
@@ -464,6 +473,14 @@ func DataDirFingerprint(dir string) string {
 }
 
 func dataDirFingerprint(dir, goos string) string {
+	canonical := canonicalDataDirPath(dir, goos)
+	sum := sha256.Sum256([]byte(canonical))
+	return hex.EncodeToString(sum[:])[:16]
+}
+
+// canonicalDataDirPath 是数据目录的规范化路径：Abs → EvalSymlinks（失败用
+// Abs 结果）→ Windows 转小写。DataDirFingerprint 与注册表去重共用此口径。
+func canonicalDataDirPath(dir, goos string) string {
 	canonical := dir
 	if abs, err := filepath.Abs(canonical); err == nil {
 		canonical = abs
@@ -474,19 +491,24 @@ func dataDirFingerprint(dir, goos string) string {
 	if goos == "windows" {
 		canonical = strings.ToLower(canonical)
 	}
-	sum := sha256.Sum256([]byte(canonical))
-	return hex.EncodeToString(sum[:])[:16]
+	return canonical
 }
 
-// resolveDataDir 按优先级给出数据目录及其来源：ZTD_DATA_DIR > 用户级指针
-// 文件 > 旧版可执行文件同目录的指针文件 > Windows %LOCALAPPDATA%\ZhanTieDan
-// / 其余平台（开发模式）./data。
+// resolveDataDir 按优先级给出数据目录及其来源：--data-dir 显式指定 > ZTD_DATA_DIR >
+// data-dirs.json 的 default > 用户级指针文件 > 旧版可执行文件同目录的指针文件 >
+// Windows %LOCALAPPDATA%\ZhanTieDan / 其余平台（开发模式）./data。
 //
 // 读到旧版 exe 同目录指针时尽力迁移到用户级指针：迁移失败只忽略，不阻断
 // 启动，仍返回旧指针指向的目录。
 func resolveDataDir() (string, string, error) {
+	if dataDirOverride != "" {
+		return dataDirOverride, DataDirSourcePointer, nil
+	}
 	if v := os.Getenv("ZTD_DATA_DIR"); v != "" {
 		return v, DataDirSourceEnv, nil
+	}
+	if dir, ok := dataDirsDefault(); ok {
+		return dir, DataDirSourcePointer, nil
 	}
 	if path, ok := userPointerPath(); ok {
 		if dir, ok := dataDirFromPointerFile(path); ok {

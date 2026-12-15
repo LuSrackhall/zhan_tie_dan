@@ -155,18 +155,7 @@ func (s *Server) handleDataChangeDir(w http.ResponseWriter, r *http.Request) {
 	}
 	target, err := datafs.ValidateChangeDir(req.Path)
 	if err != nil {
-		switch {
-		case errors.Is(err, datafs.ErrDatabaseTooNew):
-			writeError(w, http.StatusBadRequest, "database_too_new", err.Error())
-		case errors.Is(err, datafs.ErrInvalidDatabase):
-			writeError(w, http.StatusBadRequest, "invalid_database", err.Error())
-		case errors.Is(err, datafs.ErrInvalidConfig):
-			writeError(w, http.StatusBadRequest, "invalid_config", err.Error())
-		case errors.Is(err, datafs.ErrNotWritable):
-			writeError(w, http.StatusBadRequest, "not_writable", err.Error())
-		default:
-			writeError(w, http.StatusBadRequest, "invalid_path", err.Error())
-		}
+		writeDataDirValidationError(w, err)
 		return
 	}
 	if instance.InUse(target) {

@@ -1,18 +1,24 @@
 <script setup lang="ts">
-// 数据安全页：查看数据目录占用与单据概况，导出/导入备份，更换数据目录。
-// 导入与更换数据目录均为暂存机制：重启应用后才生效。
+// 数据安全页：查看数据目录占用与单据概况，导出/导入备份，管理数据目录。
+// 导入与设为默认数据目录均为暂存机制：重启应用后才生效。
 
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
   ApiError,
+  addDataDir,
   changeDataDir,
   exportBackup,
+  getDataDirs,
   getDataInfo,
   importBackup,
+  openDataDirWindow,
   pickDirectory,
   pickImportFile,
   probeDesktopActions,
+  removeDataDir,
   saveBackupFile,
+  setDefaultDataDir,
+  type DataDirBinding,
   type DataInfo,
 } from "../api";
 import { useNetworkSettings } from "../network";
@@ -39,6 +45,12 @@ const importPath = ref("");
 const showImportConfirm = ref(false);
 const newDirPath = ref("");
 const showDirConfirm = ref(false);
+
+const dataDirs = ref<DataDirBinding[]>([]);
+const dataDirsDefault = ref("");
+const dataDirsBusy = ref<"" | "add" | "open" | "default" | "remove">("");
+const dataDirsNotice = ref("");
+const dataDirsError = ref("");
 
 const {
   network,
@@ -111,6 +123,12 @@ async function refreshInfo(): Promise<void> {
   info.value = data;
 }
 
+async function refreshDataDirs(): Promise<void> {
+  const data = await getDataDirs();
+  dataDirs.value = data.dirs ?? [];
+  dataDirsDefault.value = data.default ?? "";
+}
+
 async function load(): Promise<void> {
   state.value = "loading";
   loadError.value = "";
@@ -118,13 +136,93 @@ async function load(): Promise<void> {
   actionError.value = "";
   void refreshNetwork();
   try {
-    const [data, desktop] = await Promise.all([getDataInfo(), probeDesktopActions()]);
+    const [data, desktop, dirs] = await Promise.all([getDataInfo(), probeDesktopActions(), getDataDirs()]);
     info.value = data;
     desktopAvailable.value = desktop;
+    dataDirs.value = dirs.dirs ?? [];
+    dataDirsDefault.value = dirs.default ?? "";
     state.value = "ready";
   } catch (err) {
     loadError.value = errorMessage(err, "读取数据概况失败，请稍后重试");
     state.value = "error";
+  }
+}
+
+async function addDataDirectory(): Promise<void> {
+  if (dataDirsBusy.value !== "" || !desktopAvailable.value) {
+    return;
+  }
+  dataDirsBusy.value = "add";
+  dataDirsNotice.value = "";
+  dataDirsError.value = "";
+  try {
+    const picked = await pickDirectory("选择数据目录");
+    if (!picked.ok || picked.path === "") {
+      return;
+    }
+    await addDataDir(picked.path);
+    await refreshDataDirs();
+    dataDirsNotice.value = "已添加，可点「在新窗口打开」";
+  } catch (err) {
+    dataDirsError.value = errorMessage(err, "添加数据目录失败，请稍后重试");
+  } finally {
+    dataDirsBusy.value = "";
+  }
+}
+
+async function openDataDirItem(item: DataDirBinding): Promise<void> {
+  if (dataDirsBusy.value !== "") {
+    return;
+  }
+  dataDirsBusy.value = "open";
+  dataDirsNotice.value = "";
+  dataDirsError.value = "";
+  try {
+    await openDataDirWindow(item.path);
+    dataDirsNotice.value = item.in_use
+      ? "该数据目录已在运行：已切换到它的已有窗口。"
+      : "已打开新窗口。";
+    await refreshDataDirs();
+  } catch (err) {
+    dataDirsError.value = errorMessage(err, "在新窗口打开数据目录失败，请稍后重试");
+  } finally {
+    dataDirsBusy.value = "";
+  }
+}
+
+async function makeDefaultDataDir(item: DataDirBinding): Promise<void> {
+  if (dataDirsBusy.value !== "") {
+    return;
+  }
+  dataDirsBusy.value = "default";
+  dataDirsNotice.value = "";
+  dataDirsError.value = "";
+  try {
+    await setDefaultDataDir(item.path);
+    await refreshDataDirs();
+    dataDirsNotice.value = `已将 ${item.path} 设为默认数据目录。`;
+  } catch (err) {
+    dataDirsError.value = errorMessage(err, "设为默认数据目录失败，请稍后重试");
+  } finally {
+    dataDirsBusy.value = "";
+  }
+}
+
+async function removeDataDirItem(item: DataDirBinding): Promise<void> {
+  if (dataDirsBusy.value !== "") {
+    return;
+  }
+  dataDirsBusy.value = "remove";
+  dataDirsNotice.value = "";
+  dataDirsError.value = "";
+  try {
+    await removeDataDir(item.path);
+    await refreshDataDirs();
+    dataDirsNotice.value = "已移除该数据目录的绑定（不会删除数据文件）。";
+  } catch (err) {
+    dataDirsError.value = errorMessage(err, "移除数据目录绑定失败，请稍后重试");
+  } finally {
+    dataDirsBusy.value = "";
   }
 }
 
@@ -280,9 +378,9 @@ async function confirmChangeDir(): Promise<void> {
     await changeDataDir(target);
     showDirConfirm.value = false;
     newDirPath.value = "";
-    notice.value = `数据目录已切换为 ${target}：重启应用后生效。`;
+    notice.value = `数据目录已设为默认：${target}。重启应用后生效。`;
   } catch (err) {
-    actionError.value = errorMessage(err, "更换数据目录失败，请稍后重试");
+    actionError.value = errorMessage(err, "设为默认数据目录失败，请稍后重试");
   } finally {
     busy.value = "";
   }
@@ -305,7 +403,7 @@ onBeforeUnmount(() => {
       <div>
         <h2>数据安全</h2>
         <p class="panel-sub">
-          查看数据占用，管理网络端口，导出/导入备份或更换数据目录；端口修改、导入与更换目录均需重启应用后生效。
+          查看数据占用，管理网络端口，导出/导入备份或管理数据目录；端口修改、导入与设为默认均需重启应用后生效。
         </p>
       </div>
       <button
@@ -392,6 +490,68 @@ onBeforeUnmount(() => {
       </section>
 
       <div class="data-actions">
+        <section class="settings-block data-dir-manager">
+          <h3>数据目录管理</h3>
+          <p class="panel-sub">
+            管理已绑定的数据目录：每个数据目录 = 一套数据；同一目录不能双开，只唤起原窗口，不同目录可各开一个窗口并存。
+          </p>
+          <p class="panel-sub">
+            当前窗口数据目录：<span class="mono data-dir-current">{{ info.data_dir }}</span>
+          </p>
+          <p v-if="dataDirsDefault !== ''" class="panel-sub">
+            默认数据目录：<span class="mono data-dir-default-path">{{ dataDirsDefault }}</span>
+          </p>
+          <p v-if="dataDirsError !== ''" class="form-error">{{ dataDirsError }}</p>
+          <p v-if="dataDirsNotice !== ''" class="list-notice">{{ dataDirsNotice }}</p>
+          <div class="data-block-actions">
+            <button
+              type="button"
+              class="btn data-dir-add"
+              :disabled="dataDirsBusy !== '' || !desktopAvailable"
+              :title="desktopAvailable ? '' : '仅在桌面窗口可用'"
+              @click="addDataDirectory"
+            >
+              {{ dataDirsBusy === "add" ? "正在选择…" : "添加数据目录…" }}
+            </button>
+          </div>
+          <ul class="data-dir-list">
+            <li v-for="item in dataDirs" :key="item.path" class="data-dir-item">
+              <span class="mono data-dir-item-path">{{ item.path }}</span>
+              <span v-if="item.is_current" class="data-dir-badge data-dir-current-badge">当前</span>
+              <span v-if="item.is_default" class="data-dir-badge data-dir-default-badge">默认</span>
+              <span v-if="item.in_use" class="data-dir-running">运行中</span>
+              <button
+                type="button"
+                class="btn btn-small data-dir-open"
+                :disabled="dataDirsBusy !== ''"
+                @click="openDataDirItem(item)"
+              >
+                在新窗口打开
+              </button>
+              <button
+                type="button"
+                class="btn btn-small data-dir-default"
+                :disabled="dataDirsBusy !== ''"
+                @click="makeDefaultDataDir(item)"
+              >
+                设为默认
+              </button>
+              <button
+                type="button"
+                class="btn btn-small data-dir-remove"
+                :disabled="dataDirsBusy !== '' || item.is_current"
+                @click="removeDataDirItem(item)"
+              >
+                移除绑定
+              </button>
+            </li>
+          </ul>
+          <p v-if="dataDirs.length === 0" class="field-tip">尚无已绑定的数据目录。</p>
+          <p class="field-tip">
+            移除绑定只删绑定，不删数据文件。同一数据目录不能双开：已运行时点「在新窗口打开」只唤起该目录的已有窗口。
+          </p>
+        </section>
+
         <section class="settings-block network-settings">
           <h3>网络设置</h3>
           <p class="panel-sub">
@@ -504,15 +664,15 @@ onBeforeUnmount(() => {
         </section>
 
         <section class="settings-block change-data-dir">
-          <h3>更换数据目录</h3>
+          <h3>设为默认数据目录</h3>
           <p class="panel-sub">
             当前目录：<span class="mono data-current-dir">{{ info.data_dir }}</span>
           </p>
           <p class="panel-sub">
-            空文件夹 = 新建一套数据（适合另一个单位）；已有数据的文件夹 = 接管使用。更换后重启应用生效。
+            无参数启动时使用默认数据目录。选择空文件夹 = 新建一套数据（适合另一个单位）；已有数据的文件夹 = 接管使用。设为默认后重启应用生效。
           </p>
           <p v-if="info.data_dir_source === 'env'" class="field-tip">
-            当前目录由环境变量 ZTD_DATA_DIR 指定，更换数据目录不会生效。
+            当前目录由环境变量 ZTD_DATA_DIR 指定，设为默认数据目录不会生效。
           </p>
           <div class="data-block-actions">
             <button
@@ -526,13 +686,13 @@ onBeforeUnmount(() => {
             </button>
           </div>
           <p v-if="!desktopAvailable" class="field-tip">
-            仅在桌面窗口可用；也可直接调用 API 更换。
+            仅在桌面窗口可用；也可直接调用 API 设为默认。
           </p>
           <div v-if="showDirConfirm" class="data-confirm">
-            <p class="data-confirm-title">确认更换数据目录？</p>
+            <p class="data-confirm-title">确认设为默认数据目录？</p>
             <p class="data-confirm-text">
-              将切换到 <span class="mono">{{ newDirPath }}</span
-              >。空文件夹会新建一套空数据；已有数据的文件夹会被接管。当前数据不会自动迁移，如需保留请先导出备份。重启应用后生效。
+              将把 <span class="mono">{{ newDirPath }}</span
+              > 设为默认数据目录。空文件夹会新建一套空数据；已有数据的文件夹会被接管。当前数据不会自动迁移，如需保留请先导出备份。重启应用后生效。
             </p>
             <div class="data-block-actions">
               <button
@@ -541,7 +701,7 @@ onBeforeUnmount(() => {
                 :disabled="busy !== ''"
                 @click="confirmChangeDir"
               >
-                {{ busy === "dir-confirm" ? "正在切换…" : "确认更换" }}
+                {{ busy === "dir-confirm" ? "正在设置…" : "确认设为默认" }}
               </button>
               <button
                 type="button"
