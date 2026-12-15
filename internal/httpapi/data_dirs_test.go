@@ -45,8 +45,11 @@ func TestDataDirsList(t *testing.T) {
 	if got.Current != filepath.Dir(env.configPath) {
 		t.Fatalf("current = %q, want %q", got.Current, filepath.Dir(env.configPath))
 	}
-	if len(got.Dirs) != 0 {
-		t.Fatalf("dirs = %+v, want empty", got.Dirs)
+	if len(got.Dirs) != 1 {
+		t.Fatalf("dirs = %+v, want one current row", got.Dirs)
+	}
+	if got.Dirs[0].Path != got.Current || got.Dirs[0].Name != filepath.Base(got.Current) || !got.Dirs[0].IsCurrent || got.Dirs[0].IsDefault || got.Dirs[0].InUse {
+		t.Fatalf("dirs[0] = %+v, want current dir row", got.Dirs[0])
 	}
 
 	other := t.TempDir()
@@ -54,7 +57,7 @@ func TestDataDirsList(t *testing.T) {
 		t.Fatal(err)
 	}
 	got = dataDirsFor(t, env)
-	if len(got.Dirs) != 1 || got.Dirs[0].Path != other {
+	if len(got.Dirs) != 2 || got.Dirs[0].Path != other {
 		t.Fatalf("dirs = %+v, want %q", got.Dirs, other)
 	}
 	if got.Dirs[0].IsCurrent || got.Dirs[0].IsDefault || got.Dirs[0].InUse {
@@ -222,7 +225,7 @@ func TestDataDirsNameAndRename(t *testing.T) {
 		t.Fatalf("POST /api/data/dirs with name = %d, %s", rec.Code, rec.Body.String())
 	}
 	got := dataDirsFor(t, env)
-	if len(got.Dirs) != 1 || got.Dirs[0].Name != "年度报表" {
+	if len(got.Dirs) != 2 || got.Dirs[0].Name != "年度报表" {
 		t.Fatalf("dirs name = %+v", got.Dirs)
 	}
 

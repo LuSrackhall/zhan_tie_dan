@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 
 	"github.com/LuSrackhall/zhan_tie_dan/internal/config"
@@ -48,11 +49,15 @@ func (s *Server) handleDataDirsList(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "internal", "服务内部错误")
 		return
 	}
-	dirs := make([]dataDirJSON, 0, len(bindings))
+	dirs := make([]dataDirJSON, 0, len(bindings)+1)
 	defaultPath := ""
+	currentListed := false
 	for _, b := range bindings {
 		if b.IsDefault {
 			defaultPath = b.Path
+		}
+		if sameDataDir(b.Path, s.cfg.DataDir) {
+			currentListed = true
 		}
 		dirs = append(dirs, dataDirJSON{
 			Path:      b.Path,
@@ -60,6 +65,15 @@ func (s *Server) handleDataDirsList(w http.ResponseWriter, r *http.Request) {
 			IsDefault: b.IsDefault,
 			IsCurrent: sameDataDir(b.Path, s.cfg.DataDir),
 			InUse:     instance.InUse(b.Path),
+		})
+	}
+	if !currentListed {
+		dirs = append(dirs, dataDirJSON{
+			Path:      s.cfg.DataDir,
+			Name:      filepath.Base(s.cfg.DataDir),
+			IsDefault: defaultPath != "" && sameDataDir(defaultPath, s.cfg.DataDir),
+			IsCurrent: true,
+			InUse:     instance.InUse(s.cfg.DataDir),
 		})
 	}
 	writeJSON(w, http.StatusOK, dataDirsJSON{Current: s.cfg.DataDir, Default: defaultPath, Dirs: dirs})
