@@ -32,7 +32,7 @@ func (f *fakeWorkdirs) Restart(path string) (workstate.ServiceState, error) {
 	if f.restartFn != nil {
 		return f.restartFn(path)
 	}
-	return workstate.ServiceState{Path: path, State: workstate.StateRunning}, nil
+	return workstate.ServiceState{Path: path, State: workstate.StateRunning, ConfiguredPort: 6680, EffectivePort: 6680}, nil
 }
 func (f *fakeWorkdirs) Start(path string) error { f.started = append(f.started, path); return nil }
 func (f *fakeWorkdirs) Stop(path string) error  { f.stopped = append(f.stopped, path); return nil }
@@ -66,7 +66,7 @@ func TestWorkdirsSwitchAndRestart(t *testing.T) {
 		t.Fatalf("switch = %d, %s", rec.Code, rec.Body.String())
 	}
 	rec = env.do(postJSON("/api/workdirs/service/restart", `{"path":"/tmp/a"}`, loopbackAddr))
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"state":"running"`) {
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"state":"running"`) || !strings.Contains(rec.Body.String(), `"desktop_url":"http://127.0.0.1:6680/app/"`) {
 		t.Fatalf("restart = %d, %s", rec.Code, rec.Body.String())
 	}
 	// 非回环来源不可访问（adminOnly）。

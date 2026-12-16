@@ -196,10 +196,14 @@ async function restartWorkdir(): Promise<void> {
   if (path === "") {
     return;
   }
+  actionError.value = "";
   try {
-    await restartWorkdirService(path);
-    await refreshNetwork();
-    await load();
+    const st = await restartWorkdirService(path);
+    if (st.desktop_url) {
+      window.location.assign(st.desktop_url);
+      return;
+    }
+    actionError.value = st.error_detail || st.error_code || "重启此工作目录业务服务失败，请稍后重试";
   } catch (err) {
     actionError.value = errorMessage(err, "重启此工作目录业务服务失败，请稍后重试");
   }

@@ -54,6 +54,18 @@ type controlShellWorkdirs struct {
 	Workdirs []controlShellWorkdir `json:"workdirs"`
 }
 
+type controlShellRestartResponse struct {
+	workstate.ServiceState
+	DesktopURL string `json:"desktop_url"`
+}
+
+func controlShellDesktopURL(st workstate.ServiceState) string {
+	if st.State == workstate.StateRunning && st.EffectivePort > 0 && st.EffectivePort == st.ConfiguredPort {
+		return fmt.Sprintf("http://127.0.0.1:%d/app/", st.EffectivePort)
+	}
+	return ""
+}
+
 // newControlShellHandler 构造控制壳页面（主窗口初始页/状态与错误页）的 HTTP 处理器：
 //
 //	GET  /                              内嵌控制壳页（.workdir-chooser / .data-dir-setup）
@@ -145,7 +157,10 @@ func newControlShellHandler(deps controlShellDeps) http.Handler {
 			writeSetupError(w, http.StatusBadRequest, "not_bound", "该工作目录未绑定")
 			return
 		}
-		writeSetupJSON(w, http.StatusOK, st)
+		writeSetupJSON(w, http.StatusOK, controlShellRestartResponse{
+			ServiceState: st,
+			DesktopURL:   controlShellDesktopURL(st),
+		})
 	})
 	pick := func(w http.ResponseWriter, r *http.Request) {
 		if deps.pickDirectory == nil {
@@ -204,7 +219,13 @@ func newControlShellHandler(deps controlShellDeps) http.Handler {
 				return
 			}
 		}
-		writeSetupJSON(w, http.StatusOK, map[string]any{"bound": true, "path": abs})
+		resp := map[string]any{"bound": true, "path": abs}
+		if deps.switchWorkdir != nil {
+			if desktopURL, err := deps.switchWorkdir(abs); err == nil && desktopURL != "" {
+				resp["desktop_url"] = desktopURL
+			}
+		}
+		writeSetupJSON(w, http.StatusOK, resp)
 	}
 	mux.HandleFunc("POST /api/setup/bind", bind)
 	mux.HandleFunc("POST /api/workdir/create", bind)

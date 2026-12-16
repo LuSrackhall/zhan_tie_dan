@@ -31,7 +31,10 @@
   .data-dir-setup button { font-size: 14px; padding: 8px 18px; border-radius: 6px; border: 1px solid #8a7f63; background: #fff; cursor: pointer; }
   .data-dir-setup button.primary { background: #3f7f6e; border-color: #3f7f6e; color: #fff; }
   .data-dir-setup button:disabled { opacity: .45; cursor: default; }
-  .state-detail { border: 1px solid #b23a2b; border-radius: 6px; padding: 12px; background: #fff6f4; }
+  .port-error-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; border: 1px solid #b23a2b; border-radius: 6px; padding: 12px; background: #fff6f4; }
+  .port-error-banner[hidden] { display: none; }
+  .port-error-text { flex: 1 1 100%; }
+  .port-error-banner button { font-size: 13px; padding: 4px 10px; border-radius: 6px; border: 1px solid #8a7f63; background: #fff; cursor: pointer; }
 </style>
 </head>
 <body>
@@ -39,7 +42,12 @@
   <h1>凭证助手</h1>
   <p>每个工作目录 = 有一套自己的数据与业务服务。选择要进入的工作目录。</p>
   <p class="hint">默认项置顶：点「进入默认工作目录」直接进入；也可选择其他目录，或新建工作目录。</p>
-  <div id="state-detail" class="state-detail" hidden></div>
+  <div id="port-error-banner" class="port-error-banner" role="alert" hidden>
+    <span class="port-error-text" id="port-error-text"></span>
+    <button type="button" class="port-error-retry" id="port-error-retry">重试启动该工作目录服务</button>
+    <button type="button" class="port-error-restart-service" id="port-error-restart-service">重启此工作目录业务服务</button>
+    <button type="button" class="port-error-change-port" id="port-error-change-port">前往网络设置</button>
+  </div>
   <div id="default-wrap">
     <div class="workdir-default-name" id="default-name"></div>
     <button type="button" id="enter-default" class="workdir-enter-default" disabled>进入默认工作目录</button>
@@ -73,8 +81,11 @@
   const defaultNameEl = document.getElementById("default-name");
   const enterDefaultBtn = document.getElementById("enter-default");
   const errorEl = document.getElementById("error-text");
-  const stateDetailEl = document.getElementById("state-detail");
+  const portErrorBanner = document.getElementById("port-error-banner");
+  const portErrorText = document.getElementById("port-error-text");
   const setupEl = document.getElementById("data-dir-setup");
+  let errorWorkdir = null;
+  let portPollTimer = 0;
 
   function stateText(d) {
     const names = {
@@ -86,6 +97,59 @@
     };
     return names[d.state] || d.state || "";
   }
+
+  function serviceMessage(d) {
+    switch (d.state) {
+      case "port_in_use":
+        return `端口 ${d.configured_port} 被其它程序占用，手机扫码填单不可用。请关闭占用该端口的程序，或到 数据安全 → 网络设置 换一个端口，然后点「重启此工作目录业务服务」。`;
+      case "port_conflict_workdir":
+        return `与工作目录「${d.conflict_with}」的端口 ${d.configured_port} 冲突，请到 数据安全 → 网络设置 改其中一个端口。`;
+      case "restart_required":
+        return `端口已改为 ${d.configured_port}，当前服务仍用 ${d.effective_port}。点「重启此工作目录业务服务」后生效。`;
+      case "error":
+        return d.error_detail || d.error_code || "工作目录业务服务异常";
+      default:
+        return d.error_detail || "工作目录业务服务未运行";
+    }
+  }
+
+  async function restartErrorWorkdir() {
+    const d = errorWorkdir;
+    if (!d) return;
+    errorEl.textContent = "";
+    try {
+      const res = await fetch("/api/workdirs/service/restart", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: d.path }),
+      });
+      const data = await res.json();
+      if (!res.ok) { errorEl.textContent = data.detail || data.error || "重启此工作目录业务服务失败"; return; }
+      if (data.desktop_url) window.location.assign(data.desktop_url);
+      else { await load(); scheduleErrorPoll(); }
+    } catch (e) { errorEl.textContent = String(e); }
+  }
+
+  function scheduleErrorPoll() {
+    if (portPollTimer) window.clearTimeout(portPollTimer);
+    portPollTimer = window.setTimeout(async () => {
+      try {
+        const res = await fetch("/api/workdirs");
+        const data = await res.json();
+        dirs = data.workdirs || [];
+        render();
+        if (!errorWorkdir) return;
+        if (errorWorkdir.state === "running") { await switchTo(errorWorkdir.path); return; }
+      } catch (e) {}
+      scheduleErrorPoll();
+    }, 1500);
+  }
+
+  document.getElementById("port-error-retry").addEventListener("click", restartErrorWorkdir);
+  document.getElementById("port-error-restart-service").addEventListener("click", restartErrorWorkdir);
+  document.getElementById("port-error-change-port").addEventListener("click", () => {
+    if (errorWorkdir) window.alert("请打开 " + errorWorkdir.path + "/config.json，修改 http.port 后点「重试启动该工作目录服务」。");
+  });
 
   async function switchTo(path) {
     errorEl.textContent = "";
@@ -142,15 +206,11 @@
     if (dirs.length === 0) setupEl.classList.add("is-open");
 
     const focus = new URLSearchParams(window.location.search).get("workdir");
-    if (focus) {
-      const d = dirs.find((x) => x.path === focus);
-      if (d && d.state !== "running") {
-        stateDetailEl.hidden = false;
-        stateDetailEl.textContent = (d.name || d.path) + "：" + (d.error_detail || stateText(d));
-      } else if (d) {
-        stateDetailEl.hidden = true;
-      }
-    }
+    const focused = focus ? dirs.find((x) => x.path === focus) : null;
+    const problem = focused && focused.state !== "running" ? focused : dirs.find((x) => x.state !== "running") || null;
+    errorWorkdir = problem;
+    portErrorBanner.hidden = problem === null;
+    if (problem) portErrorText.textContent = serviceMessage(problem);
   }
 
   async function load() {
@@ -198,12 +258,14 @@
       const res = await fetch("/api/setup/bind", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path: selected, name: nameInput.value.trim(), make_default: defaultCheckbox.checked }) });
       const data = await res.json();
       if (!res.ok) { setupErrorEl.textContent = data.detail || data.error || "绑定失败"; confirmBtn.disabled = false; return; }
+      if (data.desktop_url) { window.location.assign(data.desktop_url); return; }
       setupEl.classList.remove("is-open");
       await load();
     } catch (e) { setupErrorEl.textContent = String(e); confirmBtn.disabled = false; }
   });
 
   load();
+  window.setInterval(load, 3000);
 </script>
 </body>
 </html>

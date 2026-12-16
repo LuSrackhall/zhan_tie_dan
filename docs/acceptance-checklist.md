@@ -287,20 +287,20 @@ python3 -I scripts/package-acceptance.py --tag v0.0.0 \
 
 | 编号 | 步骤 | 预期结果 | 实测结果 |
 |---|---|---|---|
-| O-18 | 全新安装，无绑定 | 主窗口内出现工作目录选择页；新建（选文件夹→起名→可设默认）后该工作目录业务服务起在它的配置端口（默认 6680），进入主界面（S-1） | |
-| O-19 | 已有多个工作目录冷启动 | 所有已绑定工作目录的业务服务各自起在各自配置端口；选择页逐项显示端口与状态（S-2） | |
-| O-20 | 顶栏切换工作目录 | 同一窗口立即切到该目录的界面/接口（数据、模板、设置全是该目录的），不新窗口、不新进程、不重启（S-3） | |
-| O-21 | 客户端已运行时再次双击/快捷方式/带 `--data-dir` | 已有主窗口恢复并置前；无第二进程、无第二窗口；当前工作目录不变（S-4） | |
-| O-22 | 两个工作目录分别配 6680 / 6681 | 各自 running，互不干扰，二维码分别带各自端口（S-5） | |
-| O-23 | 改大端端口保存（配置=新，服务还在旧） | 该工作目录持续显示 restart_required 错误 +「重启此工作目录业务服务」；点击后按新端口重起成功，提示消失；二维码用新端口（S-6） | |
-| O-24 | 改到一个被其它程序占用的端口并重启服务 | 不回落；显示 port_in_use 错误与处理指引（关程序 / 换端口 / 重试）；其它工作目录不受影响（S-7） | |
-| O-25 | 启动时配置端口被其它程序占用 | 该工作目录不启动，主窗口可见错误指引；其它工作目录照常运行；不能生成该目录二维码（S-8） | |
-| O-26 | 两个工作目录配置了同一端口 | 两者都标 port_conflict_workdir（指名对方）并要求改其一；不悄悄让一个赢；保存端口时直接拒绝同值（S-9） | |
-| O-27 | 工作目录业务服务失败时切换/使用别的工作目录 | 正常切换、正常使用，无连带失败（S-10） | |
-| O-28 | 新建/重命名/设默认/移除工作目录 | 新建即起服务；重命名/设默认即时；移除先停服务、只删登记不删文件（S-11） | |
-| O-29 | 关窗到托盘 / 退出 | 托盘期所有业务服务仍在；退出后全停，下次启动重新起（S-12） | |
-| O-30 | 从 v0.7.5 升级 | 旧指针/默认数据自动成为唯一工作目录；不丢数据；首次进入选择页（S-13） | |
-| O-31 | `-headless` 测试路径 | 行为不变：单目录单服务、无 SingleInstance（S-14） | |
+| O-18 | 全新安装，无绑定 | 主窗口内出现工作目录选择页；新建（选文件夹→起名→可设默认）后该工作目录业务服务起在它的配置端口（默认 6680），进入主界面（S-1）  | 未做（无 GUI 会话）；自动化等价断言见 plans/data-dir-binding-v1/evidence/ztd-cpjsc/manual-O-acceptance.md |
+| O-19 | 已有多个工作目录冷启动 | 所有已绑定工作目录的业务服务各自起在各自配置端口；选择页逐项显示端口与状态（S-2）  | 未做（无 GUI 会话）；自动化等价断言见 plans/data-dir-binding-v1/evidence/ztd-cpjsc/manual-O-acceptance.md |
+| O-20 | 顶栏切换工作目录 | 同一窗口立即切到该目录的界面/接口（数据、模板、设置全是该目录的），不新窗口、不新进程、不重启（S-3）  | 未做（无 GUI 会话）；自动化等价断言见 plans/data-dir-binding-v1/evidence/ztd-cpjsc/manual-O-acceptance.md |
+| O-21 | 客户端已运行时再次双击/快捷方式/带 `--data-dir` | 已有主窗口恢复并置前；无第二进程、无第二窗口；当前工作目录不变（S-4）  | 未做（无 GUI 会话）；自动化等价断言见 plans/data-dir-binding-v1/evidence/ztd-cpjsc/manual-O-acceptance.md |
+| O-22 | 两个工作目录分别配 6680 / 6681 | 各自 running，互不干扰，二维码分别带各自端口（S-5）  | 未做（无 GUI 会话）；自动化等价断言见 plans/data-dir-binding-v1/evidence/ztd-cpjsc/manual-O-acceptance.md |
+| O-23 | 改大端端口保存（配置=新，服务还在旧） | 该工作目录持续显示 restart_required 错误 +「重启此工作目录业务服务」；点击后按新端口重起成功，提示消失；二维码用新端口（S-6）  | 未做（无 GUI 会话）；自动化等价断言见 plans/data-dir-binding-v1/evidence/ztd-cpjsc/manual-O-acceptance.md |
+| O-24 | 改到一个被其它程序占用的端口并重启服务 | 不回落；显示 port_in_use 错误与处理指引（关程序 / 换端口 / 重试）；其它工作目录不受影响（S-7）  | 未做（无 GUI 会话）；自动化等价断言见 plans/data-dir-binding-v1/evidence/ztd-cpjsc/manual-O-acceptance.md |
+| O-25 | 启动时配置端口被其它程序占用 | 该工作目录不启动，主窗口可见错误指引；其它工作目录照常运行；不能生成该目录二维码（S-8）  | 未做（无 GUI 会话）；自动化等价断言见 plans/data-dir-binding-v1/evidence/ztd-cpjsc/manual-O-acceptance.md |
+| O-26 | 两个工作目录配置了同一端口 | 两者都标 port_conflict_workdir（指名对方）并要求改其一；不悄悄让一个赢；保存端口时直接拒绝同值（S-9）  | 未做（无 GUI 会话）；自动化等价断言见 plans/data-dir-binding-v1/evidence/ztd-cpjsc/manual-O-acceptance.md |
+| O-27 | 工作目录业务服务失败时切换/使用别的工作目录 | 正常切换、正常使用，无连带失败（S-10）  | 未做（无 GUI 会话）；自动化等价断言见 plans/data-dir-binding-v1/evidence/ztd-cpjsc/manual-O-acceptance.md |
+| O-28 | 新建/重命名/设默认/移除工作目录 | 新建即起服务；重命名/设默认即时；移除先停服务、只删登记不删文件（S-11）  | 未做（无 GUI 会话）；自动化等价断言见 plans/data-dir-binding-v1/evidence/ztd-cpjsc/manual-O-acceptance.md |
+| O-29 | 关窗到托盘 / 退出 | 托盘期所有业务服务仍在；退出后全停，下次启动重新起（S-12）  | 未做（无 GUI 会话）；自动化等价断言见 plans/data-dir-binding-v1/evidence/ztd-cpjsc/manual-O-acceptance.md |
+| O-30 | 从 v0.7.5 升级 | 旧指针/默认数据自动成为唯一工作目录；不丢数据；首次进入选择页（S-13）  | 未做（无 GUI 会话）；自动化等价断言见 plans/data-dir-binding-v1/evidence/ztd-cpjsc/manual-O-acceptance.md |
+| O-31 | `-headless` 测试路径 | 行为不变：单目录单服务、无 SingleInstance（S-14）  | 未做（无 GUI 会话）；自动化等价断言见 plans/data-dir-binding-v1/evidence/ztd-cpjsc/manual-O-acceptance.md |
 
 ## 结果汇总
 

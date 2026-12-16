@@ -68,11 +68,15 @@ async function retryService(): Promise<void> {
     return;
   }
   try {
-    await restartWorkdirService(st.path);
-    await loadWorkdirs();
+    const next = await restartWorkdirService(st.path);
+    if (next.desktop_url) {
+      window.location.assign(next.desktop_url);
+      return;
+    }
   } catch {
-    await loadWorkdirs();
+    // 重启请求失败：回读状态，让横幅显示当前错误。
   }
+  await loadWorkdirs();
 }
 
 // 预印色是全局 CSS 变量：设置加载或保存后同步到根元素，桌面端预印元素即时变色。

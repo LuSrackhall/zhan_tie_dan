@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/LuSrackhall/zhan_tie_dan/internal/config"
@@ -130,5 +131,164 @@ func TestManagerRestartRequiredAfterPortChange(t *testing.T) {
 	st, err := m.Restart(dir)
 	if err != nil || st.State != StateRunning || st.EffectivePort != newPort {
 		t.Fatalf("restart state = %+v err=%v", st, err)
+	}
+}
+
+func TestManagerStartNewDirectory(t *testing.T) {
+	withWorksvcUserConfig(t)
+	dir := t.TempDir()
+	port := freePort(t)
+	writeDirConfig(t, dir, port)
+	if err := config.AddDataDirBinding(dir, "甲"); err != nil {
+		t.Fatal(err)
+	}
+	m := NewManager()
+	defer m.StopAll()
+	if err := m.Start(dir); err != nil {
+		t.Fatal(err)
+	}
+	states := m.List()
+	if len(states) != 1 || states[0].State != StateRunning || states[0].EffectivePort != port {
+		t.Fatalf("states = %+v", states)
+	}
+	if m.Active() != dir {
+		t.Fatalf("active = %q, want %q", m.Active(), dir)
+	}
+}
+
+func TestManagerStartDuplicatePortMarksBothConflict(t *testing.T) {
+	withWorksvcUserConfig(t)
+	port := freePort(t)
+	dirA, dirB := t.TempDir(), t.TempDir()
+	writeDirConfig(t, dirA, port)
+	writeDirConfig(t, dirB, port)
+	_ = config.AddDataDirBinding(dirA, "甲")
+	m := NewManager()
+	defer m.StopAll()
+	_ = m.StartAll()
+	if err := config.AddDataDirBinding(dirB, "乙"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Start(dirB); err != nil {
+		t.Fatal(err)
+	}
+	states := m.List()
+	if len(states) != 2 {
+		t.Fatalf("states = %+v", states)
+	}
+	for _, st := range states {
+		if st.State != StatePortConflictWorkdir || st.EffectivePort != 0 || st.ConflictWith == "" || st.ConflictWith == st.Name {
+			t.Fatalf("state = %+v", st)
+		}
+	}
+}
+
+func TestManagerStopClearsActive(t *testing.T) {
+	withWorksvcUserConfig(t)
+	dir := t.TempDir()
+	writeDirConfig(t, dir, freePort(t))
+	_ = config.AddDataDirBinding(dir, "甲")
+	m := NewManager()
+	defer m.StopAll()
+	_ = m.StartAll()
+	if _, err := m.Switch(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Stop(dir); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.Active(); got != "" {
+		t.Fatalf("active after stop = %q, want empty", got)
+	}
+	if len(m.List()) != 0 {
+		t.Fatalf("list after stop = %+v, want empty", m.List())
+	}
+}
+
+func TestManagerRestartFailureLeavesError(t *testing.T) {
+	withWorksvcUserConfig(t)
+	dir := t.TempDir()
+	port := freePort(t)
+	writeDirConfig(t, dir, port)
+	_ = config.AddDataDirBinding(dir, "甲")
+	m := NewManager()
+	defer m.StopAll()
+	_ = m.StartAll()
+	e := m.entries[key(dir)]
+	if e == nil || e.app == nil {
+		t.Fatal("service not started")
+	}
+	blocker, err := net.Listen("tcp4", "0.0.0.0:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer blocker.Close()
+	blockedPort := blocker.Addr().(*net.TCPAddr).Port
+	if err := e.app.Settings.SetPort(blockedPort); err != nil {
+		t.Fatal(err)
+	}
+	st, err := m.Restart(dir)
+	if err != nil || st.State != StatePortInUse || st.EffectivePort != 0 {
+		t.Fatalf("restart state = %+v err=%v", st, err)
+	}
+}
+
+func TestManagerRestartSamePortConflictDoesNotListen(t *testing.T) {
+	withWorksvcUserConfig(t)
+	port := freePort(t)
+	dirA, dirB := t.TempDir(), t.TempDir()
+	writeDirConfig(t, dirA, port)
+	writeDirConfig(t, dirB, port)
+	_ = config.AddDataDirBinding(dirA, "甲")
+	_ = config.AddDataDirBinding(dirB, "乙")
+	m := NewManager()
+	defer m.StopAll()
+	_ = m.StartAll()
+	st, err := m.Restart(dirA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.State != StatePortConflictWorkdir || st.EffectivePort != 0 {
+		t.Fatalf("restart conflict state = %+v", st)
+	}
+	for _, s := range m.List() {
+		if s.State != StatePortConflictWorkdir || s.EffectivePort != 0 || s.ConflictWith == "" {
+			t.Fatalf("state after restart = %+v", s)
+		}
+	}
+	if ln, err := net.Listen("tcp4", fmt.Sprintf("0.0.0.0:%d", port)); err != nil {
+		t.Fatalf("port %d should not be listened after conflict restart: %v", port, err)
+	} else {
+		_ = ln.Close()
+	}
+}
+
+func TestManagerConcurrentAccess(t *testing.T) {
+	withWorksvcUserConfig(t)
+	dir := t.TempDir()
+	writeDirConfig(t, dir, freePort(t))
+	_ = config.AddDataDirBinding(dir, "甲")
+	m := NewManager()
+	defer m.StopAll()
+	_ = m.StartAll()
+	var wg sync.WaitGroup
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 10; j++ {
+				_ = m.List()
+				_ = m.Active()
+				_, _ = m.Switch(dir)
+				if j%5 == 0 {
+					_, _ = m.Restart(dir)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	states := m.List()
+	if len(states) != 1 || states[0].State != StateRunning {
+		t.Fatalf("states after concurrent access = %+v", states)
 	}
 }

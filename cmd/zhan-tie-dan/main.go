@@ -146,6 +146,31 @@ func runHeadless(dataDir string) error {
 // 目录一套独立业务服务。主窗口先显示控制壳的选择/状态页，用户选择后同一
 // 窗口切到该目录的 /app/。
 func runDesktop(dataDirFlag string) error {
+	// application.New 内部获取 Wails SingleInstance 锁：必须先于任何工作目录
+	// 业务服务启动（app.OpenDir 会做 ApplyPendingImport/store.Open 等 I/O），
+	// 保证第二实例在产生任何副作用之前退出。
+	var mainWindow *application.WebviewWindow
+	wailsApp := application.New(application.Options{
+		Name:        "凭证助手",
+		Description: "原始凭证粘贴单生成与打印工具",
+		Icon:        appicon.PNG,
+		Mac: application.MacOptions{
+			ApplicationShouldTerminateAfterLastWindowClosed: false,
+		},
+		Windows: application.WindowsOptions{DisableQuitOnLastWindowClosed: true},
+		Linux:   application.LinuxOptions{DisableQuitOnLastWindowClosed: true},
+		SingleInstance: &application.SingleInstanceOptions{
+			UniqueID: clientSingleInstanceUniqueID,
+			OnSecondInstanceLaunch: func(application.SecondInstanceData) {
+				if mainWindow != nil {
+					mainWindow.Show()
+					mainWindow.Focus()
+				}
+			},
+			ExitCode: 0,
+		},
+	})
+
 	// v0.7.5 升级：无指针但平台默认目录已有旧库 → 自动写用户级指针认领，
 	// 旧数据照常可用（它随后成为唯一的工作目录绑定）。
 	if st, err := config.GetDataDirState(); err == nil && !st.Bound && config.DefaultDataDirHasData() {
@@ -173,28 +198,6 @@ func runDesktop(dataDirFlag string) error {
 			_, _ = manager.Switch(path)
 		}
 	}
-
-	var mainWindow *application.WebviewWindow
-	wailsApp := application.New(application.Options{
-		Name:        "凭证助手",
-		Description: "原始凭证粘贴单生成与打印工具",
-		Icon:        appicon.PNG,
-		Mac: application.MacOptions{
-			ApplicationShouldTerminateAfterLastWindowClosed: false,
-		},
-		Windows: application.WindowsOptions{DisableQuitOnLastWindowClosed: true},
-		Linux:   application.LinuxOptions{DisableQuitOnLastWindowClosed: true},
-		SingleInstance: &application.SingleInstanceOptions{
-			UniqueID: clientSingleInstanceUniqueID,
-			OnSecondInstanceLaunch: func(application.SecondInstanceData) {
-				if mainWindow != nil {
-					mainWindow.Show()
-					mainWindow.Focus()
-				}
-			},
-			ExitCode: 0,
-		},
-	})
 
 	mainWindow = wailsApp.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:      "凭证助手 " + version.Display(),

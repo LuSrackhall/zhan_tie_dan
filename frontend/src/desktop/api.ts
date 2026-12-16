@@ -192,8 +192,9 @@ export function switchWorkdir(path: string): Promise<{ ok: boolean; desktop_url:
   });
 }
 
-/** 重启此工作目录业务服务（只停/起该目录服务，重读配置并试新端口）。 */
-export function restartWorkdirService(path: string): Promise<WorkdirServiceState> {
+/** 重启此工作目录业务服务（只停/起该目录服务，重读配置并试新端口）；成功后 desktop_url 为新端口页面。 */
+export type WorkdirServiceRestart = WorkdirServiceState & { desktop_url: string };
+export function restartWorkdirService(path: string): Promise<WorkdirServiceRestart> {
   return requestJSON("/api/workdirs/service/restart", {
     method: "POST",
     headers: { "Content-Type": "application/json" },

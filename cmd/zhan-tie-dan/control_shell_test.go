@@ -18,13 +18,10 @@ func TestControlShellPage(t *testing.T) {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	body := rec.Body.String()
-	for _, want := range []string{"workdir-chooser", "workdir-item", "workdir-running", "workdir-default", "workdir-enter-default", "workdir-open", "workdir-new", "进入默认工作目录", "新建工作目录…", "data-dir-setup", "使用前请先绑定数据目录（存放全部单据数据）"} {
+	for _, want := range []string{"workdir-chooser", "workdir-item", "workdir-running", "workdir-default", "workdir-enter-default", "workdir-open", "workdir-new", "进入默认工作目录", "新建工作目录…", "data-dir-setup", "使用前请先绑定数据目录（存放全部单据数据）", "port-error-banner", `role="alert"`, "port-error-retry", "port-error-change-port", "port-error-restart-service"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("page missing %q", want)
 		}
-	}
-	if strings.Contains(body, "重启") {
-		t.Fatal("control shell page must not mention 重启")
 	}
 }
 
@@ -61,5 +58,76 @@ func TestControlShellListAndSwitch(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), "desktop_url") {
 		t.Fatalf("switch body = %s", rec.Body.String())
+	}
+}
+
+func TestControlShellRestartReturnsDesktopURL(t *testing.T) {
+	var gotPath string
+	h := newControlShellHandler(controlShellDeps{
+		restartService: func(p string) (workstate.ServiceState, error) {
+			gotPath = p
+			return workstate.ServiceState{Path: p, Name: "乙", ConfiguredPort: 6681, EffectivePort: 6681, State: workstate.StateRunning}, nil
+		},
+	})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/workdirs/service/restart", strings.NewReader(`{"path":"/tmp/work-b"}`)))
+	if rec.Code != http.StatusOK || gotPath != "/tmp/work-b" {
+		t.Fatalf("restart = %d, path = %q, body = %s", rec.Code, gotPath, rec.Body.String())
+	}
+	var body struct {
+		State      string `json:"state"`
+		DesktopURL string `json:"desktop_url"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.State != workstate.StateRunning || body.DesktopURL != "http://127.0.0.1:6681/app/" {
+		t.Fatalf("restart body = %+v", body)
+	}
+}
+
+func TestControlShellRestartFailureHasNoDesktopURL(t *testing.T) {
+	h := newControlShellHandler(controlShellDeps{
+		restartService: func(p string) (workstate.ServiceState, error) {
+			return workstate.ServiceState{Path: p, State: workstate.StatePortInUse, ErrorCode: "port_in_use", ErrorDetail: "端口被占用"}, nil
+		},
+	})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/workdirs/service/restart", strings.NewReader(`{"path":"/tmp/work-b"}`)))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("restart = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var body map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body["state"] != workstate.StatePortInUse || body["desktop_url"] != "" {
+		t.Fatalf("restart body = %s", rec.Body.String())
+	}
+}
+
+func TestControlShellBindReturnsDesktopURL(t *testing.T) {
+	dir := t.TempDir()
+	var switched string
+	h := newControlShellHandler(controlShellDeps{
+		validateChangeDir: func(p string) (string, error) { return p, nil },
+		addDataDirBinding: func(p, n string) error { return nil },
+		startWorkdir:      func(p string) error { return nil },
+		switchWorkdir: func(p string) (string, error) {
+			switched = p
+			return "http://127.0.0.1:6681/app/", nil
+		},
+	})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/setup/bind", strings.NewReader(`{"path":"`+dir+`","name":"新目录"}`)))
+	if rec.Code != http.StatusOK || switched != dir {
+		t.Fatalf("bind = %d, switched = %q, body = %s", rec.Code, switched, rec.Body.String())
+	}
+	var body map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body["desktop_url"] != "http://127.0.0.1:6681/app/" {
+		t.Fatalf("bind body = %s", rec.Body.String())
 	}
 }

@@ -105,7 +105,7 @@ func (m *Manager) StartAll() error {
 			m.active = bindings[0].Path
 		}
 	}
-	m.checkDuplicatePortsLocked()
+	m.recomputePortConflictsLocked()
 	for _, k := range m.order {
 		e := m.entries[k]
 		if e.state == StatePortConflictWorkdir {
@@ -134,6 +134,10 @@ func (m *Manager) Start(path string) error {
 			m.order = append(m.order, key(b.Path))
 			if m.active == "" {
 				m.active = b.Path
+			}
+			m.recomputePortConflictsLocked()
+			if e.state == StatePortConflictWorkdir {
+				return nil
 			}
 			m.startEntryLocked(e)
 			return nil
@@ -271,9 +275,10 @@ func (m *Manager) classifyListenFailureLocked(e *entry) {
 	e.state = StatePortInUse
 }
 
-// checkDuplicatePortsLocked 预检所有绑定工作目录的配置端口：两个绑定配了
-// 同一端口时两者都标 port_conflict_workdir（互指），不悄悄让一个赢。
-func (m *Manager) checkDuplicatePortsLocked() {
+// recomputePortConflictsLocked 重算全部已绑定工作目录的配置端口占用：同端口的
+// 目录全部标 port_conflict_workdir（互指），不悄悄让一个赢。原先 running 的
+// 目录若新落入冲突会先停掉它的监听；冲突解除的目录清掉冲突标记。
+func (m *Manager) recomputePortConflictsLocked() {
 	ports := make(map[int][]*entry)
 	for _, k := range m.order {
 		e := m.entries[k]
@@ -284,22 +289,33 @@ func (m *Manager) checkDuplicatePortsLocked() {
 		e.configured = cfg.HTTP.Port
 		ports[e.configured] = append(ports[e.configured], e)
 	}
+	conflict := make(map[*entry]bool)
 	for port, list := range ports {
 		if len(list) < 2 {
 			continue
 		}
-		for _, e := range list {
+		for i, e := range list {
+			other := list[(i+1)%len(list)]
+			conflict[e] = true
 			e.state = StatePortConflictWorkdir
 			e.errorCode = StatePortConflictWorkdir
-			e.errorDetail = fmt.Sprintf("与工作目录「%s」的端口 %d 冲突", list[0].name, port)
-			e.conflictWith = list[0].name
-			for _, other := range list {
-				if other != e {
-					e.conflictWith = other.name
-					e.errorDetail = fmt.Sprintf("与工作目录「%s」的端口 %d 冲突", other.name, port)
-					break
-				}
+			e.errorDetail = fmt.Sprintf("与工作目录「%s」的端口 %d 冲突", other.name, port)
+			e.conflictWith = other.name
+		}
+	}
+	for _, k := range m.order {
+		e := m.entries[k]
+		if conflict[e] {
+			if e.ln != nil || e.app != nil {
+				m.stopEntryLocked(e)
 			}
+			continue
+		}
+		if e.state == StatePortConflictWorkdir {
+			e.state = StateError
+			e.errorCode = ""
+			e.errorDetail = ""
+			e.conflictWith = ""
 		}
 	}
 }
@@ -380,6 +396,10 @@ func (m *Manager) Restart(path string) (ServiceState, error) {
 	e.errorCode = ""
 	e.errorDetail = ""
 	e.conflictWith = ""
+	m.recomputePortConflictsLocked()
+	if e.state == StatePortConflictWorkdir {
+		return m.stateLocked(e), nil
+	}
 	m.startEntryLocked(e)
 	return m.stateLocked(e), nil
 }

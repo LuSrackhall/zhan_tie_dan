@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -36,6 +37,22 @@ type workdirItemJSON struct {
 type workdirsJSON struct {
 	Active   string            `json:"active"`
 	Workdirs []workdirItemJSON `json:"workdirs"`
+}
+
+// workdirServiceRestartJSON 是 POST /api/workdirs/service/restart 的响应体：
+// 工作目录业务服务状态 + 新端口页的 desktop_url（仅重启成功时非空）。
+type workdirServiceRestartJSON struct {
+	workdirItemJSON
+	DesktopURL string `json:"desktop_url"`
+}
+
+// workdirDesktopURL 返回工作目录业务服务的 desktop_url：仅当服务正按配置端口
+// 运行时才有可进入的 /app/ 页面（与 Switch 的 running 分支同一规则）。
+func workdirDesktopURL(st workstate.ServiceState) string {
+	if st.State == workstate.StateRunning && st.EffectivePort > 0 && st.EffectivePort == st.ConfiguredPort {
+		return fmt.Sprintf("http://127.0.0.1:%d/app/", st.EffectivePort)
+	}
+	return ""
 }
 
 // workdirItem 把 ServiceState 加上绑定信息转成 API JSON。
@@ -156,5 +173,8 @@ func (s *Server) handleWorkdirsServiceRestart(w http.ResponseWriter, r *http.Req
 		writeError(w, http.StatusBadRequest, "not_bound", "该工作目录未绑定")
 		return
 	}
-	writeJSON(w, http.StatusOK, s.workdirItem(st, s.listBindingViews(), s.workdirs.Active()))
+	writeJSON(w, http.StatusOK, workdirServiceRestartJSON{
+		workdirItemJSON: s.workdirItem(st, s.listBindingViews(), s.workdirs.Active()),
+		DesktopURL:      workdirDesktopURL(st),
+	})
 }

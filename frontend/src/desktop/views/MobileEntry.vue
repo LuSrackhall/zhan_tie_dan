@@ -4,7 +4,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import QrPoster from "../components/QrPoster.vue";
 import { formatTime } from "../format";
-import { getAppInfo, type AppInfo } from "../api";
+import { getAppInfo, restartWorkdirService, type AppInfo } from "../api";
 import { useNetworkSettings } from "../network";
 import { useTemplateSettings } from "../templates";
 
@@ -65,6 +65,12 @@ const conflictMessage = computed(() => {
     }
   }
   return "端口被占用，手机扫码填单当前不可用。请关闭占用该端口的程序，或到「数据安全 → 网络设置」处理后点「重启此工作目录业务服务」。";
+});
+
+// 该目录业务服务非 running（含 restart_required）时禁用打印并显示错误入口。
+const serviceRunning = computed(() => {
+  const st = appInfo.value?.service_state;
+  return !st || st.state === "running";
 });
 
 const lastSeenText = computed(() => {
@@ -162,7 +168,29 @@ async function savePort(): Promise<void> {
   const saved = await saveNetworkPort(portInput.value);
   if (saved) {
     showPortEditor.value = false;
+    void loadQr();
+    void loadAppInfo();
+    void refreshNetwork();
   }
+}
+
+async function restartService(): Promise<void> {
+  const path = appInfo.value?.service_state?.path ?? "";
+  if (path === "") {
+    return;
+  }
+  try {
+    const st = await restartWorkdirService(path);
+    if (st.desktop_url) {
+      window.location.assign(st.desktop_url);
+      return;
+    }
+  } catch {
+    // 请求失败也回读一次状态，刷新错误文案。
+  }
+  void loadQr();
+  void loadAppInfo();
+  void refreshNetwork();
 }
 
 function refreshAll(): void {
@@ -207,7 +235,7 @@ onBeforeUnmount(() => {
           <button
             type="button"
             class="btn btn-primary"
-            :disabled="state !== 'ready'"
+            :disabled="state !== 'ready' || !serviceRunning"
             @click="printPoster"
           >
             打印海报
@@ -220,11 +248,18 @@ onBeforeUnmount(() => {
       </p>
       <p class="last-seen">{{ lastSeenText }}</p>
 
-      <div v-if="state === 'conflict'" class="port-conflict-banner" role="alert">
+      <div v-if="state === 'conflict' || !serviceRunning" class="port-conflict-banner" role="alert">
         <span class="port-conflict-text">
           {{ conflictMessage }}
           <template v-if="!appInfo && errorDetail !== ''">（{{ errorDetail }}）</template>
         </span>
+        <button type="button" class="btn btn-small port-error-retry" @click="refreshAll">刷新状态</button>
+        <button type="button" class="btn btn-small port-error-restart-service" @click="restartService">
+          重启此工作目录业务服务
+        </button>
+        <button type="button" class="btn btn-small port-error-change-port" @click="emit('back')">
+          返回列表
+        </button>
       </div>
 
       <div class="poster-port-block">

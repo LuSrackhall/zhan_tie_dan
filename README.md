@@ -123,7 +123,7 @@ macOS 的 `.app` 包内为 `~/Library/Application Support/ZhanTieDan/data`，其
   参数）只恢复并置前已有窗口（含托盘隐藏），不再开第二个进程/窗口。
 - **每工作目录一套业务服务**：每个已绑定工作目录有自己完整的一套业务服务（自己的数据目录、
   DB、config、模板/设置、HTTP 服务、二维码），各自监听该目录 `config.json` 的 `http.port`。
-  同一客户端进程内运行；顶栏 `.workdir-switcher` 同窗口切换（`GET /api/workdirs` → 
+  同一客户端进程内运行；顶栏 `.workdir-switcher` 同窗口切换（`GET /api/workdirs` →
   `POST /api/workdirs/switch` → `desktop_url` 同窗口导航），不新窗口、不新进程、不重启。
 - **端口绑定工作目录**：配置端口 == 该工作目录业务服务实际监听端口 == 该目录二维码端口。
   端口被占用时不回落 `127.0.0.1:0`、不改端口：`port_in_use` / `port_conflict_workdir` /
