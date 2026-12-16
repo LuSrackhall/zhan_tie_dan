@@ -191,15 +191,18 @@ winget install --id Microsoft.EdgeWebView2Runtime
 
 数据全部在数据目录 `%LOCALAPPDATA%\ZhanTieDan\`（可用环境变量 `ZTD_DATA_DIR` 覆盖）。
 
-> v0.7.6 起首次启动必须先**绑定数据目录**：全新安装启动会显示「凭证助手 · 绑定数据目录」引导窗口
-> （`.data-dir-setup`），选空文件夹=新建一套空数据、选已有数据文件夹=接续已有数据，确认后才进入主界面；
-> 未绑定前不创建默认目录、主界面不可用。老用户（平台默认目录已有旧 `zhan-tie-dan.db`）自动认领、不弹引导。
-> 同一数据目录只允许一个运行实例：再次启动唤起原窗口（托盘隐藏也可）并退出第二进程；不同数据目录可各自运行；
-> 更换数据目录选到被另一实例占用的目录会返回 409 `data_dir_in_use`。
->
-> v0.7.6 补充 1：数据安全 → «数据目录管理» 列出已绑定数据目录，「添加数据目录…」添加，「在新窗口打开」以 `--data-dir <path>` 启动该目录的独立窗口（同目录重复打开只唤起原窗口），「设为默认」设默认数据目录，「移除绑定」只删绑定不删数据文件；注册表为 `os.UserConfigDir()\ZhanTieDan\data-dirs.json`。`--data-dir <abs>` 优先于 `ZTD_DATA_DIR`，按已绑定处理、不弹引导。
->
-> v0.7.6 补充 2：工作目录 = 有名字的数据目录（`data-dirs.json` v2 的 `{path,name}`）；启动第一入口为「凭证助手 · 选择工作目录」窗口（`.workdir-chooser`：默认项置顶 `.workdir-enter-default`「进入默认工作目录」、其余 `.workdir-open`「打开」、底部 `.workdir-new`「新建工作目录…」）；主窗口顶栏 `.workdir-switcher`「工作目录」切换器点另一目录立即开（或切到）独立窗口、无需重启；原「数据安全 → 更换数据目录」入口取消，改为「工作目录管理」区 `.workdir-manager`（重命名 `.workdir-rename`、设为默认 `.workdir-default`、移除登记 `.workdir-remove`）。
+> v0.7.6 补充 3 最终模型：全局唯一客户端（单进程单窗口，固定 SingleInstance
+> `com.lusrackhall.zhantiedan.client`）+ 每工作目录一套业务服务（每个已绑定工作目录各有自己的
+> 数据目录、config、HTTP 服务与端口）。顶栏 `.workdir-switcher` 同窗口切换工作目录
+> （`GET /api/workdirs` / `POST /api/workdirs/switch` 的 `desktop_url`），不新窗口、不新进程、
+> 不重启。端口冲突/不一致持续显示 `.port-error-banner[role=alert]`（`port_in_use` /
+> `port_conflict_workdir` / `restart_required` / `error`）并带 `.port-error-retry` /
+> `.port-error-change-port` / `.port-error-restart-service`；数据安全页网络设置
+> `.network-restart-service`「重启此工作目录业务服务」。启动第一入口为主窗口内
+> 「选择工作目录」页（`.workdir-chooser`）；无绑定走 `.data-dir-setup` 绑定页；
+> 数据安全页 `.workdir-manager` 保留新建/重命名/设默认/移除；注册表
+> `os.UserConfigDir()\ZhanTieDan\data-dirs.json` v2（旧 `zhan-tie-dan.data-dir` 指针为默认项）。
+> `-headless` 保持单目录单服务；桌面 `--data-dir` 不再开新进程。
 
 **备份（建议每周/每月一次）**：
 
@@ -247,8 +250,8 @@ winget install --id Microsoft.EdgeWebView2Runtime
   }
   ```
 
-  修改后重启应用生效；也可在应用「数据安全 → 网络设置」或手机填单海报页修改
-  （保存前会提示已打印的二维码海报将失效，重启后生效）。
+  修改后需「重启此工作目录业务服务」生效；也可在应用「数据安全 → 网络设置」或手机填单海报页修改
+  （保存前会提示已打印的二维码海报将失效，保存后点「重启此工作目录业务服务」）。
 - 环境变量（优先级高于配置文件）：`ZTD_HTTP_PORT`（端口）、`ZTD_DATA_DIR`（数据目录）。
   `ZTD_HTTP_PORT` 生效时界面显示来源为环境变量，端口只读、不可在界面修改。
 - 管理类接口只接受本机回环访问；手机端只能使用填单/预览相关接口。
@@ -260,7 +263,7 @@ winget install --id Microsoft.EdgeWebView2Runtime
 | 双击无窗口 / 提示缺少 WebView2 | 未安装运行时 | 按 §4 安装后重启应用 |
 | 手机扫码打不开页面 | 防火墙未放行 / 不在同一网段 / 选错候选 IP | 按 §5 放行端口；确认同一 Wi-Fi；试二维码卡片列出的其他地址 |
 | 手机扫码后提示服务 503 `lan_unavailable` | 电脑没有局域网 IP | 连接局域网后点「刷新二维码」 |
-| 端口被占用 | 其他程序占用 6680 | 桌面模式不再自动顺延：应用仅监听本机回环临时端口并在界面显示「端口被占用」横幅（二维码 503，手机扫码不可用）；关闭占用程序后重启，或在「数据安全 → 网络设置」修改端口后重启。同数据目录二次启动由单实例唤起原窗口（v0.7.6） |
+| 端口被占用 | 其他程序占用 6680 | 该工作目录业务服务不启动（state=port_in_use，不回落），主窗口 `.port-error-banner` 显示错误与处理指引（关程序/换端口/重试）；其它工作目录照常；`/api/qrcode.png` 503 `port_conflict`。改端口后点「重启此工作目录业务服务」 |
 | 打印没反应 | 未设置默认 PDF 程序 / 无打印机 | 设置默认阅读器；在阅读器打印对话框里选择打印机 |
 | 打印版式偏移 | 阅读器做了页面缩放 | 打印时选「实际大小 / 100%」、A4 横向 |
 | PDF 中文乱码或缺字 | 系统缺中文字体 | 把中文字体文件放进 `%LOCALAPPDATA%\ZhanTieDan\fonts\`（优先于系统字体，目录需手动创建）后重启；或用 `ZTD_PDF_FONT` 环境变量直接指向字体文件 |

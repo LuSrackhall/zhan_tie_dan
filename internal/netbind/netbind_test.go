@@ -193,3 +193,31 @@ func TestListenRejectsInvalidPort(t *testing.T) {
 		}
 	}
 }
+
+// TestListenExactSuccess 验证 ListenExact 精确绑定 0.0.0.0:<port>。
+func TestListenExactSuccess(t *testing.T) {
+	port := freePort(t)
+	ln, err := ListenExact(port)
+	if err != nil {
+		t.Fatalf("ListenExact(%d) = %v", port, err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	if addr := ln.Addr().(*net.TCPAddr); addr.Port != port || !addr.IP.IsUnspecified() {
+		t.Fatalf("addr = %v", addr)
+	}
+}
+
+// TestListenExactNoFallback 验证 ListenExact 失败时返回错误，不回落临时端口。
+func TestListenExactNoFallback(t *testing.T) {
+	blocker, err := net.Listen("tcp4", "0.0.0.0:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = blocker.Close() })
+	port := blocker.Addr().(*net.TCPAddr).Port
+	ln, err := ListenExact(port)
+	if err == nil {
+		_ = ln.Close()
+		t.Fatalf("ListenExact(%d) should fail while blocked", port)
+	}
+}

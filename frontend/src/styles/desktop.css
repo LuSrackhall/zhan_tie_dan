@@ -2283,3 +2283,48 @@ body,
   color: #b23a2b;
   font-size: 12px;
 }
+
+/* ---------- 工作目录业务服务错误横幅（v0.7.6 补充 3） ---------- */
+
+.port-error-banner {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  background: var(--warning-soft);
+  border: 1px solid rgb(138 90 18 / 40%);
+  border-left: 4px solid var(--warning);
+  border-radius: var(--radius-btn);
+  color: var(--warning);
+  font-size: 0.86rem;
+  line-height: 1.55;
+}
+
+.port-error-banner .port-error-text {
+  min-width: 0;
+}
+
+.port-error-banner .btn {
+  flex: none;
+  margin-left: auto;
+  background: var(--paper);
+}
+
+.workdir-port-state,
+.workdir-error {
+  font-size: 12px;
+  color: #6b6658;
+}
+
+.workdir-error {
+  color: #b23a2b;
+}
+
+.workdir-switcher-item-state,
+.workdir-switcher-item-port {
+  color: #6b6658;
+  font-size: 12px;
+  white-space: nowrap;
+}

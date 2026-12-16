@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/LuSrackhall/zhan_tie_dan/internal/config"
-	"github.com/LuSrackhall/zhan_tie_dan/internal/instance"
+	"github.com/LuSrackhall/zhan_tie_dan/internal/workstate"
 )
 
 // withTestUserConfigDir 把 os.UserConfigDir 指向临时目录，隔离注册表文件。
@@ -64,14 +64,11 @@ func TestDataDirsList(t *testing.T) {
 		t.Fatalf("flags = %+v, want all false", got.Dirs[0])
 	}
 
-	release, err := instance.Acquire(other)
-	if err != nil {
-		t.Fatal(err)
-	}
+	env.srv.workdirs = &fakeWorkdirs{states: []workstate.ServiceState{{Path: other, Name: "other", State: workstate.StateRunning}}}
 	got = dataDirsFor(t, env)
-	release()
+	env.srv.workdirs = nil
 	if !got.Dirs[0].InUse {
-		t.Fatalf("in_use = false while lock held: %+v", got.Dirs[0])
+		t.Fatalf("in_use = false while workdir service running: %+v", got.Dirs[0])
 	}
 
 	if err := config.SetDefaultDataDir(other); err != nil {
@@ -121,12 +118,12 @@ func TestDataDirsAdd(t *testing.T) {
 
 func TestDataDirsOpen(t *testing.T) {
 	withTestUserConfigDir(t)
-	var opened []string
+	var switched []string
 	env := newTestEnv(t, func(opts *Options) {
-		opts.OpenDataDirWindow = func(path string) error {
-			opened = append(opened, path)
-			return nil
-		}
+		opts.Workdirs = &fakeWorkdirs{switchFn: func(path string) (string, error) {
+			switched = append(switched, path)
+			return "http://127.0.0.1:6680/app/", nil
+		}}
 	})
 	target := t.TempDir()
 
@@ -134,18 +131,18 @@ func TestDataDirsOpen(t *testing.T) {
 	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"not_bound"`) {
 		t.Fatalf("unbound open = %d, %s", rec.Code, rec.Body.String())
 	}
-	if len(opened) != 0 {
-		t.Fatal("open called for unbound path")
+	if len(switched) != 0 {
+		t.Fatal("switch called for unbound path")
 	}
 	if err := config.AddDataDirBinding(target); err != nil {
 		t.Fatal(err)
 	}
 	rec = env.do(postJSON("/api/data/dirs/open", `{"path":"`+target+`"}`, loopbackAddr))
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"started":true`) {
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"desktop_url"`) {
 		t.Fatalf("open = %d, %s", rec.Code, rec.Body.String())
 	}
-	if len(opened) != 1 || opened[0] != target {
-		t.Fatalf("opened = %v, want [%s]", opened, target)
+	if len(switched) != 1 || switched[0] != target {
+		t.Fatalf("switched = %v, want [%s]", switched, target)
 	}
 }
 

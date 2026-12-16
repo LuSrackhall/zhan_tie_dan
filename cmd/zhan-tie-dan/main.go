@@ -1,7 +1,7 @@
 // Command zhan-tie-dan 是凭证助手桌面客户端入口。Wails v3 窗口只是壳：
-// 界面与业务均由本机 HTTP 服务提供（/app 桌面端、/m 手机端），窗口经
-// 本机 TCP 加载 /app/，手机在局域网内访问同一服务。
-// 以 -headless 启动时只运行 HTTP 服务开窗口，便于测试与调试。
+// 全局唯一客户端（单进程单窗口），每个已绑定工作目录各有一套自己的业务
+// 服务（各自的数据目录、配置、HTTP 服务与端口）。
+// 以 -headless 启动时只运行单目录 HTTP 服务，便于测试与调试。
 package main
 
 import (
@@ -12,7 +12,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"runtime"
@@ -27,16 +26,20 @@ import (
 	"github.com/LuSrackhall/zhan_tie_dan/internal/datafs"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/desktop"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/httpapi"
-	"github.com/LuSrackhall/zhan_tie_dan/internal/instance"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/netbind"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/version"
+	"github.com/LuSrackhall/zhan_tie_dan/internal/worksvc"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 )
 
+// clientSingleInstanceUniqueID 是全局唯一客户端的固定 SingleInstance uniqueID
+// （不按数据目录分）。
+const clientSingleInstanceUniqueID = "com.lusrackhall.zhantiedan.client"
+
 func main() {
 	headless := flag.Bool("headless", false, "只启动本机 HTTP 服务（不开桌面窗口），便于测试与调试")
-	dataDir := flag.String("data-dir", "", "指定数据目录（绝对路径）；优先于 ZTD_DATA_DIR，视为已绑定")
+	dataDir := flag.String("data-dir", "", "指定数据目录（绝对路径）；headless 时优先于 ZTD_DATA_DIR")
 	flag.Parse()
 	if err := run(*headless, *dataDir); err != nil {
 		fmt.Fprintln(os.Stderr, "启动失败："+err.Error())
@@ -62,6 +65,15 @@ func resolveDataDirFlag(raw string) (string, error) {
 }
 
 func run(headless bool, dataDir string) error {
+	if headless {
+		return runHeadless(dataDir)
+	}
+	return runDesktop(dataDir)
+}
+
+// runHeadless 保留 -headless 测试路径：ZTD_DATA_DIR 单目录、单服务、无
+// SingleInstance（测试可并行）。
+func runHeadless(dataDir string) error {
 	if dataDir != "" {
 		target, err := resolveDataDirFlag(dataDir)
 		if err != nil {
@@ -70,76 +82,6 @@ func run(headless bool, dataDir string) error {
 		config.SetDataDirOverride(target)
 		defer config.SetDataDirOverride("")
 	}
-	if !headless {
-		// 数据目录绑定判定必须在 app.Open()/config.Load()/store.Open 之前：
-		// 未绑定前不创建任何默认目录文件。
-		state, err := config.GetDataDirState()
-		if err != nil {
-			return err
-		}
-		if !state.Bound {
-			if state.Source == config.DataDirSourceDefault && config.DefaultDataDirHasData() {
-				// 老用户：默认目录已有旧库，自动写用户级指针认领，不弹引导。
-				absDir, err := filepath.Abs(state.Dir)
-				if err != nil {
-					return err
-				}
-				if err := config.WriteDataDirPointer(absDir); err != nil {
-					return err
-				}
-			} else {
-				// 全新未绑定：先走数据目录绑定引导，绑定成功后重新进入正常启动。
-				boundDir, err := runDataDirSetup()
-				if err != nil {
-					return err
-				}
-				return relaunchWithDataDir(boundDir)
-			}
-		}
-		// 启动第一入口 = 工作目录选择页：无 --data-dir 且已绑定（含既有
-		// pointer）时先选工作目录；--data-dir 显式指定与 ZTD_DATA_DIR 直接
-		// 进入主界面（测试路径）。
-		if shouldRunWorkDirChooser(headless, dataDir) {
-			chosen, err := runWorkDirChooser()
-			if err != nil {
-				return err
-			}
-			return relaunchWithDataDir(chosen)
-		}
-	}
-
-	// 按数据目录单实例：Wails 的 SingleInstance 锁在 application.New 里抢。
-	// 必须放在 app.Open() 之前——第二个实例会在 application.New 内
-	// notifyFirstInstance 后 os.Exit(0)，不走 app.Open 的 ApplyPendingImport 等副作用。
-	// headless 不设 SingleInstance（测试可并行）。
-	var wailsApp *application.App
-	var mainWindow *application.WebviewWindow
-	if !headless {
-		dataDir, err := config.DataDir()
-		if err != nil {
-			return err
-		}
-		wailsApp = application.New(application.Options{
-			Name:        "凭证助手",
-			Description: "原始凭证粘贴单生成与打印工具",
-			Icon:        appicon.PNG,
-			Mac: application.MacOptions{
-				ApplicationShouldTerminateAfterLastWindowClosed: false,
-			},
-			Windows: application.WindowsOptions{DisableQuitOnLastWindowClosed: true},
-			Linux:   application.LinuxOptions{DisableQuitOnLastWindowClosed: true},
-			SingleInstance: &application.SingleInstanceOptions{
-				UniqueID: instance.UniqueID(dataDir),
-				OnSecondInstanceLaunch: func(application.SecondInstanceData) {
-					if mainWindow != nil {
-						mainWindow.Show()
-						mainWindow.Focus()
-					}
-				},
-				ExitCode: 0,
-			},
-		})
-	}
 
 	a, err := app.Open()
 	if err != nil {
@@ -147,8 +89,6 @@ func run(headless bool, dataDir string) error {
 	}
 	defer a.Close()
 
-	// 打印临时文件生命周期（见 internal/desktop）：
-	// 启动时清理 7 天前的崩溃残留；正常退出时删除本次运行产生的文件。
 	if removed, err := desktop.CleanupStalePrintTemps(os.TempDir(), time.Now(), desktop.PrintTempMaxAge); err != nil {
 		a.Logger.Warn("清理过期打印临时文件失败", "error", err)
 	} else if removed > 0 {
@@ -163,14 +103,9 @@ func run(headless bool, dataDir string) error {
 		}
 	}()
 
-	// 数据目录级的实例探针锁（供「更换数据目录」提示另一实例占用，不替代 Wails 锁）。
-	if release, err := instance.Acquire(a.Config.DataDir); err == nil {
-		defer release()
-	}
-
 	configuredPort := a.Config.HTTP.Port
 	dataDirID := config.DataDirFingerprint(a.Config.DataDir)
-	ln, portConflict, err := netbind.Listen(configuredPort, !headless, dataDirID)
+	ln, portConflict, err := netbind.Listen(configuredPort, false, dataDirID)
 	if err != nil {
 		return err
 	}
@@ -196,75 +131,97 @@ func run(headless bool, dataDir string) error {
 			a.Logger.Error("本机服务异常退出", "error", err)
 		}
 	}()
-	addr := fmt.Sprintf("http://127.0.0.1:%d", effectivePort)
 	a.Logger.Info("本机服务已启动",
 		"configured_port", configuredPort, "effective_port", effectivePort,
-		"port_conflict", portConflict, "desktop", addr+"/app/", "mobile", addr+"/m/")
-	if portConflict != "" {
-		a.Logger.Warn("配置端口被占用，服务仅监听本机回环地址，手机入口不可用",
-			"configured_port", configuredPort, "port_conflict", portConflict)
+		"desktop", fmt.Sprintf("http://127.0.0.1:%d/app/", effectivePort),
+		"mobile", fmt.Sprintf("http://127.0.0.1:%d/m/", effectivePort))
+
+	<-ctx.Done()
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return server.Shutdown(shutdownCtx)
+}
+
+// runDesktop 是桌面主流程：全局唯一客户端（单进程单窗口）+ 每已绑定工作
+// 目录一套独立业务服务。主窗口先显示控制壳的选择/状态页，用户选择后同一
+// 窗口切到该目录的 /app/。
+func runDesktop(dataDirFlag string) error {
+	// v0.7.5 升级：无指针但平台默认目录已有旧库 → 自动写用户级指针认领，
+	// 旧数据照常可用（它随后成为唯一的工作目录绑定）。
+	if st, err := config.GetDataDirState(); err == nil && !st.Bound && config.DefaultDataDirHasData() {
+		if abs, err := filepath.Abs(st.Dir); err == nil {
+			_ = config.WriteDataDirPointer(abs)
+		}
+	}
+	manager := worksvc.NewManager()
+	if err := manager.StartAll(); err != nil {
+		return err
+	}
+	defer manager.StopAll()
+
+	shell, err := startControlShell(manager)
+	if err != nil {
+		return err
+	}
+	defer shell.Close()
+	manager.SetControlShellURL(shell.URL)
+
+	// 桌面 --data-dir 不再作为多实例入口：仅作为启动时选择该已绑定工作目录
+	// 的提示（可选）。不改变全局唯一客户端。
+	if dataDirFlag != "" {
+		if path, err := resolveDataDirFlag(dataDirFlag); err == nil {
+			_, _ = manager.Switch(path)
+		}
 	}
 
-	if headless {
-		<-ctx.Done()
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		return server.Shutdown(shutdownCtx)
-	}
-
-	// 生产窗口直连本机 TCP 服务：Wails v3.0.0 的 Windows 资产通道会整体缓冲
-	// 响应且不实现 http.Flusher，SSE 无法流式推送；走回环 TCP 后由标准
-	// net/http 直接服务，SSE 在 Windows 上也可用。
-	windowURL := fmt.Sprintf("http://127.0.0.1:%d/app/", effectivePort)
-	if devURL := os.Getenv("FRONTEND_DEVSERVER_URL"); devURL != "" {
-		// wails3 dev 会设置该变量并另起 Vite 开发服务器；窗口直接加载它以获得
-		// HMR，本机 HTTP 服务仍为 /m 与 /api 所用。
-		windowURL = devURL + "/desktop/"
-		waitForDevServer(devURL, 15*time.Second, a)
-	}
+	var mainWindow *application.WebviewWindow
+	wailsApp := application.New(application.Options{
+		Name:        "凭证助手",
+		Description: "原始凭证粘贴单生成与打印工具",
+		Icon:        appicon.PNG,
+		Mac: application.MacOptions{
+			ApplicationShouldTerminateAfterLastWindowClosed: false,
+		},
+		Windows: application.WindowsOptions{DisableQuitOnLastWindowClosed: true},
+		Linux:   application.LinuxOptions{DisableQuitOnLastWindowClosed: true},
+		SingleInstance: &application.SingleInstanceOptions{
+			UniqueID: clientSingleInstanceUniqueID,
+			OnSecondInstanceLaunch: func(application.SecondInstanceData) {
+				if mainWindow != nil {
+					mainWindow.Show()
+					mainWindow.Focus()
+				}
+			},
+			ExitCode: 0,
+		},
+	})
 
 	mainWindow = wailsApp.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:      "凭证助手 " + version.Display(),
 		Width:      1080,
 		Height:     760,
 		StartState: application.WindowStateMaximised,
-		URL:        windowURL,
+		URL:        shell.URL,
 		Mac: application.MacWindow{
 			TitleBar: application.MacTitleBarDefault,
 		},
+	})
+	shell.SetNavigate(func(url string) {
+		if mainWindow != nil {
+			mainWindow.SetURL(url)
+		}
 	})
 	setupSystemTray(wailsApp, mainWindow)
 
 	if err := wailsApp.Run(); err != nil {
 		return err
 	}
-	stop()
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	return server.Shutdown(shutdownCtx)
-}
-
-// relaunchWithDataDir 以同一可执行文件加 --data-dir <dir> 重新进入启动流程
-// （新进程会跳过工作目录选择页，直接进入该工作目录的主窗口；用户无需手动重启）。
-func relaunchWithDataDir(dir string) error {
-	exe, err := os.Executable()
-	if err != nil {
-		return err
+	if removed, err := manager.Actions().CleanupRunTempFiles(); err != nil {
+		fmt.Fprintln(os.Stderr, "清理本次运行的打印临时文件失败："+err.Error())
+	} else if removed > 0 {
+		fmt.Fprintf(os.Stderr, "已清理本次运行的打印临时文件：%d\n", removed)
 	}
-	args := append([]string{}, os.Args[1:]...)
-	args = append(args, "--data-dir", dir)
-	cmd := exec.Command(exe, args...)
-	cmd.Stdin = os.Stdin
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	cmd.Env = os.Environ()
-	return cmd.Run()
-}
-
-// shouldRunWorkDirChooser 判断本次启动是否先显示工作目录选择页：无
-// --data-dir 且非 ZTD_DATA_DIR（显式环境变量直接进主界面，测试路径）。
-func shouldRunWorkDirChooser(headless bool, dataDir string) bool {
-	return !headless && strings.TrimSpace(dataDir) == "" && !config.DataDirFromEnv()
+	return nil
 }
 
 // setupSystemTray 创建系统托盘：关窗只隐藏主窗口，托盘菜单可打开主窗口或退出应用。

@@ -1867,6 +1867,22 @@ async function main() {
             throw new Error(`GET /api/data/dirs 的 dirs 元素不符：${JSON.stringify(item)}`);
           }
         }
+        const workdirsResp = await fetch(`${base}/api/workdirs`);
+        if (!workdirsResp.ok) {
+          throw new Error(`GET /api/workdirs 失败：HTTP ${workdirsResp.status} ${await workdirsResp.text()}`);
+        }
+        const workdirsBody = await workdirsResp.json();
+        if (!Array.isArray(workdirsBody.workdirs) || workdirsBody.workdirs.length === 0) {
+          throw new Error(`GET /api/workdirs 的 workdirs 不应为空：${JSON.stringify(workdirsBody)}`);
+        }
+        for (const item of workdirsBody.workdirs) {
+          if (typeof item.path !== "string" || typeof item.state !== "string" || typeof item.configured_port !== "number" || typeof item.effective_port !== "number") {
+            throw new Error(`GET /api/workdirs 的 workdirs 元素不符：${JSON.stringify(item)}`);
+          }
+        }
+        if (workdirsBody.workdirs[0].state !== "running") {
+          throw new Error(`headless 正常监听下 workdir state 应为 running：${JSON.stringify(workdirsBody.workdirs[0])}`);
+        }
         if (!(await page.locator(".data-safety .data-dir-manager").isVisible())) {
           throw new Error("数据安全页缺少 .data-dir-manager 数据目录管理区块");
         }
@@ -1969,6 +1985,9 @@ async function main() {
         }
         if (appInfo.port_conflict !== "" || appInfo.lan_available !== true) {
           throw new Error(`headless 正常监听下 port_conflict 应为空且 lan_available=true，实际 ${JSON.stringify(appInfo)}`);
+        }
+        if (!appInfo.service_state || appInfo.service_state.state !== "running") {
+          throw new Error(`GET /api/app/info 的 service_state 应为 running：${JSON.stringify(appInfo.service_state)}`);
         }
 
         const networkResp = await fetch(`${base}/api/settings/network`);

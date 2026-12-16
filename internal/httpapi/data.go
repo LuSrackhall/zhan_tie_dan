@@ -14,9 +14,9 @@ import (
 
 	"github.com/LuSrackhall/zhan_tie_dan/internal/config"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/datafs"
-	"github.com/LuSrackhall/zhan_tie_dan/internal/instance"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/store"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/version"
+	"github.com/LuSrackhall/zhan_tie_dan/internal/workstate"
 )
 
 // maxBackupUpload 是 save-backup 桌面桥接允许的备份大小上限。
@@ -158,7 +158,7 @@ func (s *Server) handleDataChangeDir(w http.ResponseWriter, r *http.Request) {
 		writeDataDirValidationError(w, err)
 		return
 	}
-	if instance.InUse(target) {
+	if st, ok := s.workdirStateForPath(target); ok && st.State == workstate.StateRunning {
 		writeError(w, http.StatusConflict, "data_dir_in_use", "该数据目录正在被另一实例使用，请换一个目录")
 		return
 	}

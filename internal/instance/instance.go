@@ -1,4 +1,4 @@
-// Package instance 提供「按数据目录单实例」使用的稳定实例 ID 与占用探测。
+// Package instance 提供按数据目录的稳定实例 ID 与占用探测（旧版按目录单实例用途，仅保留测试）。
 //
 // Wails 的 SingleInstanceOptions.UniqueID 用这里的 UniqueID；InUse 只用于
 // 「更换数据目录」时提前提示目标目录正被另一实例占用，不替代 Wails 锁。

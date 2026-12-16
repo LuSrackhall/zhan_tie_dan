@@ -18,11 +18,11 @@ import (
 
 	"github.com/LuSrackhall/zhan_tie_dan/internal/config"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/datafs"
-	"github.com/LuSrackhall/zhan_tie_dan/internal/instance"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/slip"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/store"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/template"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/version"
+	"github.com/LuSrackhall/zhan_tie_dan/internal/workstate"
 )
 
 // sourceBackup 构造一个含单张粘贴单与 config.json 的备份 zip，返回路径。
@@ -330,11 +330,7 @@ func TestDataChangeDirRejectsInUse(t *testing.T) {
 		o.DataDirPointer = func(string) error { wrote = true; return nil }
 	})
 	target := t.TempDir()
-	release, err := instance.Acquire(target)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer release()
+	env.srv.workdirs = &fakeWorkdirs{states: []workstate.ServiceState{{Path: target, State: workstate.StateRunning}}}
 	rec := env.do(postJSON("/api/data/change-dir", fmt.Sprintf(`{"path":%q}`, target), loopbackAddr))
 	wantError(t, rec, http.StatusConflict, "data_dir_in_use")
 	if wrote {

@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>凭证助手 · 选择工作目录</title>
+<style>
+  html, body { height: 100%; margin: 0; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; background: #f6f4ee; color: #2b2a26; }
+  .workdir-chooser { height: 100%; box-sizing: border-box; padding: 28px 40px; display: flex; flex-direction: column; gap: 12px; }
+  h1 { font-size: 22px; margin: 0; }
+  p { margin: 0; line-height: 1.6; font-size: 14px; }
+  .hint { color: #6b6658; }
+  .workdir-enter-default { width: 100%; font-size: 16px; padding: 12px 18px; border-radius: 8px; border: 1px solid #3f7f6e; background: #3f7f6e; color: #fff; cursor: pointer; }
+  .workdir-enter-default:disabled { opacity: .45; cursor: default; }
+  .workdir-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; max-height: 300px; }
+  .workdir-item { display: flex; align-items: center; gap: 10px; padding: 8px 6px; border-bottom: 1px solid #ded8c8; }
+  .workdir-name { font-weight: 600; }
+  .workdir-path { color: #6b6658; font-size: 12px; word-break: break-all; }
+  .workdir-port { color: #6b6658; font-size: 12px; }
+  .workdir-state { font-size: 12px; }
+  .workdir-error { color: #b23a2b; font-size: 12px; }
+  .workdir-default { background: #e7f1ec; color: #2f5d50; border-radius: 4px; padding: 1px 6px; font-size: 12px; }
+  .workdir-running { background: #f3e9c8; color: #6a5417; border-radius: 4px; padding: 1px 6px; font-size: 12px; }
+  .workdir-open, .workdir-new { font-size: 14px; padding: 6px 14px; border-radius: 6px; border: 1px solid #8a7f63; background: #fff; cursor: pointer; }
+  .actions { margin-top: auto; display: flex; gap: 10px; }
+  .error { color: #b23a2b; min-height: 20px; }
+  .data-dir-setup { display: none; flex-direction: column; gap: 12px; border-top: 1px solid #ded8c8; padding-top: 12px; }
+  .data-dir-setup.is-open { display: flex; }
+  .data-dir-setup .path { padding: 10px 12px; border: 1px solid #c9c2ad; border-radius: 6px; background: #fff; min-height: 20px; word-break: break-all; }
+  .data-dir-setup button { font-size: 14px; padding: 8px 18px; border-radius: 6px; border: 1px solid #8a7f63; background: #fff; cursor: pointer; }
+  .data-dir-setup button.primary { background: #3f7f6e; border-color: #3f7f6e; color: #fff; }
+  .data-dir-setup button:disabled { opacity: .45; cursor: default; }
+  .state-detail { border: 1px solid #b23a2b; border-radius: 6px; padding: 12px; background: #fff6f4; }
+</style>
+</head>
+<body>
+<div class="workdir-chooser">
+  <h1>凭证助手</h1>
+  <p>每个工作目录 = 有一套自己的数据与业务服务。选择要进入的工作目录。</p>
+  <p class="hint">默认项置顶：点「进入默认工作目录」直接进入；也可选择其他目录，或新建工作目录。</p>
+  <div id="state-detail" class="state-detail" hidden></div>
+  <div id="default-wrap">
+    <div class="workdir-default-name" id="default-name"></div>
+    <button type="button" id="enter-default" class="workdir-enter-default" disabled>进入默认工作目录</button>
+  </div>
+  <ul class="workdir-list" id="workdir-list"></ul>
+  <p class="error" id="error-text"></p>
+  <div class="actions">
+    <button type="button" id="new-button" class="workdir-new">新建工作目录…</button>
+  </div>
+
+  <div class="data-dir-setup" id="data-dir-setup">
+    <h2>绑定数据目录</h2>
+    <p>使用前请先绑定数据目录（存放全部单据数据）。</p>
+    <p class="hint">选一个空文件夹（或不存在的新文件夹）= 新建一套空数据；选已有数据的文件夹 = 接续已有数据。</p>
+    <div class="path" id="selected-path">尚未选择数据目录</div>
+    <label class="field">名称
+      <input id="name-input" type="text" maxlength="32" placeholder="工作目录名称" disabled>
+    </label>
+    <label class="field"><input type="checkbox" id="default-checkbox" checked> 设为默认</label>
+    <p class="error" id="setup-error"></p>
+    <div class="actions">
+      <button type="button" id="pick-button">选择数据目录…</button>
+      <button type="button" id="confirm-button" class="primary" disabled>确认</button>
+    </div>
+  </div>
+</div>
+<script>
+  let dirs = [];
+  let defaultPath = "";
+  const listEl = document.getElementById("workdir-list");
+  const defaultNameEl = document.getElementById("default-name");
+  const enterDefaultBtn = document.getElementById("enter-default");
+  const errorEl = document.getElementById("error-text");
+  const stateDetailEl = document.getElementById("state-detail");
+  const setupEl = document.getElementById("data-dir-setup");
+
+  function stateText(d) {
+    const names = {
+      running: "运行中",
+      port_in_use: "端口被占用",
+      port_conflict_workdir: "端口冲突",
+      restart_required: "配置端口已改，服务尚未按新端口生效",
+      error: "错误",
+    };
+    return names[d.state] || d.state || "";
+  }
+
+  async function switchTo(path) {
+    errorEl.textContent = "";
+    try {
+      const res = await fetch("/api/workdirs/switch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path }),
+      });
+      const data = await res.json();
+      if (!res.ok) { errorEl.textContent = data.detail || data.error || "切换工作目录失败"; return; }
+      if (data.desktop_url) window.location.assign(data.desktop_url);
+    } catch (e) { errorEl.textContent = String(e); }
+  }
+
+  function render() {
+    listEl.innerHTML = "";
+    defaultPath = "";
+    for (const d of dirs) {
+      if (d.is_default) defaultPath = d.path;
+      const li = document.createElement("li");
+      li.className = "workdir-item";
+      const name = document.createElement("span");
+      name.className = "workdir-name";
+      name.textContent = d.name || d.path;
+      const path = document.createElement("span");
+      path.className = "workdir-path";
+      path.textContent = d.path;
+      const port = document.createElement("span");
+      port.className = "workdir-port";
+      port.textContent = "端口 " + (d.configured_port || 0) + " / " + (d.effective_port || 0);
+      const state = document.createElement("span");
+      state.className = "workdir-state";
+      state.textContent = stateText(d);
+      li.appendChild(name); li.appendChild(path); li.appendChild(port); li.appendChild(state);
+      if (d.is_default) { const s = document.createElement("span"); s.className = "workdir-default"; s.textContent = "默认"; li.appendChild(s); }
+      if (d.state === "running") { const s = document.createElement("span"); s.className = "workdir-running"; s.textContent = "运行中"; li.appendChild(s); }
+      if (d.state !== "running") {
+        const err = document.createElement("span");
+        err.className = "workdir-error";
+        err.textContent = d.error_detail || d.error_code || "";
+        li.appendChild(err);
+      }
+      const open = document.createElement("button");
+      open.type = "button"; open.className = "workdir-open"; open.textContent = "打开";
+      open.addEventListener("click", () => switchTo(d.path));
+      li.appendChild(open);
+      listEl.appendChild(li);
+    }
+    const def = dirs.find((d) => d.is_default);
+    defaultNameEl.textContent = def ? (def.name || def.path) + " — " + def.path : "暂无默认工作目录";
+    enterDefaultBtn.disabled = !defaultPath;
+    enterDefaultBtn.onclick = () => { if (defaultPath) switchTo(defaultPath); };
+    if (dirs.length === 0) setupEl.classList.add("is-open");
+
+    const focus = new URLSearchParams(window.location.search).get("workdir");
+    if (focus) {
+      const d = dirs.find((x) => x.path === focus);
+      if (d && d.state !== "running") {
+        stateDetailEl.hidden = false;
+        stateDetailEl.textContent = (d.name || d.path) + "：" + (d.error_detail || stateText(d));
+      } else if (d) {
+        stateDetailEl.hidden = true;
+      }
+    }
+  }
+
+  async function load() {
+    try {
+      const res = await fetch("/api/workdirs");
+      const data = await res.json();
+      dirs = data.workdirs || [];
+      render();
+    } catch (e) { errorEl.textContent = String(e); }
+  }
+
+  document.getElementById("new-button").addEventListener("click", () => {
+    setupEl.classList.add("is-open");
+  });
+
+  let selected = "";
+  const pathEl = document.getElementById("selected-path");
+  const setupErrorEl = document.getElementById("setup-error");
+  const pickBtn = document.getElementById("pick-button");
+  const confirmBtn = document.getElementById("confirm-button");
+  const nameInput = document.getElementById("name-input");
+  const defaultCheckbox = document.getElementById("default-checkbox");
+
+  pickBtn.addEventListener("click", async () => {
+    setupErrorEl.textContent = "";
+    try {
+      const res = await fetch("/api/setup/pick-directory", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+      const data = await res.json();
+      if (!res.ok) { setupErrorEl.textContent = data.detail || data.error || "选择目录失败"; return; }
+      if (data.ok && data.path) {
+        selected = data.path;
+        pathEl.textContent = data.path;
+        if (nameInput.value === "") nameInput.value = data.path.split(/[\\/]/).filter(Boolean).pop() || data.path;
+        nameInput.disabled = false;
+        confirmBtn.disabled = false;
+      }
+    } catch (e) { setupErrorEl.textContent = String(e); }
+  });
+
+  confirmBtn.addEventListener("click", async () => {
+    if (!selected) return;
+    setupErrorEl.textContent = "";
+    confirmBtn.disabled = true;
+    try {
+      const res = await fetch("/api/setup/bind", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path: selected, name: nameInput.value.trim(), make_default: defaultCheckbox.checked }) });
+      const data = await res.json();
+      if (!res.ok) { setupErrorEl.textContent = data.detail || data.error || "绑定失败"; confirmBtn.disabled = false; return; }
+      setupEl.classList.remove("is-open");
+      await load();
+    } catch (e) { setupErrorEl.textContent = String(e); confirmBtn.disabled = false; }
+  });
+
+  load();
+</script>
+</body>
+</html>

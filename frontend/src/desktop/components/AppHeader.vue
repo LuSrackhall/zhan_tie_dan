@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
-import { ApiError, getAppInfo, getDataDirs, openDataDirWindow, type DataDirBinding } from "../api";
+import { ApiError, getAppInfo, getWorkdirs, switchWorkdir, type WorkdirServiceState } from "../api";
 import { useTemplateSettings } from "../templates";
 
 defineProps<{ active: "list" | "form" | "preview" | "settings" | "mobile" | "data" }>();
@@ -13,7 +13,7 @@ const emit = defineEmits<{
 const { settings, busy, switchTemplate } = useTemplateSettings();
 const switchError = ref("");
 const appVersion = ref("");
-const workDirs = ref<DataDirBinding[]>([]);
+const workDirs = ref<WorkdirServiceState[]>([]);
 const workDirMenuOpen = ref(false);
 const workDirBusy = ref(false);
 const workDirError = ref("");
@@ -24,7 +24,7 @@ const currentWorkDirName = computed(() => {
 
 async function loadWorkDirs(): Promise<void> {
   try {
-    workDirs.value = (await getDataDirs()).dirs ?? [];
+    workDirs.value = (await getWorkdirs()).workdirs ?? [];
   } catch {
     // 工作目录切换器仅顶栏辅助入口：读取失败时静默隐藏。
   }
@@ -37,7 +37,7 @@ function toggleWorkDirMenu(): void {
   }
 }
 
-async function switchWorkDir(item: DataDirBinding): Promise<void> {
+async function switchWorkDir(item: WorkdirServiceState): Promise<void> {
   if (workDirBusy.value) {
     return;
   }
@@ -48,7 +48,8 @@ async function switchWorkDir(item: DataDirBinding): Promise<void> {
   workDirBusy.value = true;
   workDirError.value = "";
   try {
-    await openDataDirWindow(item.path);
+    const result = await switchWorkdir(item.path);
+    window.location.assign(result.desktop_url);
     workDirMenuOpen.value = false;
   } catch (err) {
     workDirError.value = err instanceof ApiError ? err.message : "切换工作目录失败，请稍后重试";
@@ -117,7 +118,9 @@ async function onSwitch(event: Event): Promise<void> {
             <span class="workdir-switcher-item-name">{{ item.name }}</span>
             <span class="workdir-switcher-item-path">{{ item.path }}</span>
             <span v-if="item.is_current" class="workdir-switcher-current-badge">当前</span>
-            <span v-if="item.in_use" class="workdir-switcher-running">运行中</span>
+            <span v-if="item.state === 'running'" class="workdir-switcher-running">运行中</span>
+            <span class="workdir-switcher-item-state">{{ item.state }}</span>
+            <span class="workdir-switcher-item-port">端口 {{ item.configured_port }}</span>
           </button>
           <p v-if="workDirError !== ''" class="workdir-switcher-error" role="alert">{{ workDirError }}</p>
         </div>

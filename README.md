@@ -116,34 +116,29 @@ macOS 的 `.app` 包内为 `~/Library/Application Support/ZhanTieDan/data`，其
 旧版（v0.7.4 及更早）macOS 默认从启动目录的 `data/` 读数据；升级到 `.app` 后如列表为空，
 在「数据安全 → 更换数据目录」选择原来的 `data/` 目录并重启即可。
 
-### 数据目录绑定与按数据目录单实例（v0.7.6）
+### 全局唯一客户端 + 每工作目录业务服务（v0.7.6 补充 3 最终模型）
 
-- **首次启动先绑定数据目录**：全新安装（无数据目录指针、无 `ZTD_DATA_DIR`）启动时不落默认
-  目录、不创建数据，先显示 `.data-dir-setup`「绑定数据目录」引导窗口：选择空文件夹 =
-  新建一套空数据，选择已有数据的文件夹 = 接续已有数据，确认后才进入主界面；不选则无法
-  使用。之后可在主窗口顶栏的「工作目录」切换器或「工作目录管理」区修改。老用户（无指针但平台默认目录已有旧库）
-  自动写指针认领，不弹引导。`ZTD_DATA_DIR` 视为已绑定。
-- **按数据目录单实例**：同一数据目录同一时刻只允许一个运行实例。再次启动会把原窗口
-  （包括已隐藏到托盘的窗口）唤起并置前，第二个进程立即退出；不同数据目录可各起一个
-  实例互不影响。更换数据目录选到正被另一实例占用的目录会返回 409 `data_dir_in_use`。
-
-### 多数据目录管理（v0.7.6 补充 1）
-
-- **数据目录管理**：数据安全 → «数据目录管理» 区块（`.data-dir-manager`）列出全部已绑定的
-  数据目录（路径、当前/默认标记、是否运行中 `.data-dir-running`）。「添加数据目录…」选
-  空目录=新建一套数据、选已有目录=接续数据；「在新窗口打开」用同一可执行文件带
-  `--data-dir <path>` 启动独立客户端实例；「设为默认」写默认数据目录（无参数启动使用）；
-  「移除绑定」只删绑定、不删数据文件。同一数据目录不能双开，重复打开只唤起该目录已有窗口。
-  注册表在 `os.UserConfigDir()/ZhanTieDan/data-dirs.json`（version 2，`default` + `dirs:[{path,name}]`，兼容读 v1），
-  原子写、按规范化路径去重；旧 `zhan-tie-dan.data-dir` 指针视为默认目录项。
-- **`--data-dir <abs>`**：最高优先（高于 `ZTD_DATA_DIR`），按已绑定处理、不弹引导；
-  启动前经 `datafs.ValidateChangeDir` 校验。无参数启动用默认数据目录。
-
-### 工作目录（v0.7.6 补充 2）
-
-- **工作目录 = 有名字的数据目录**：`data-dirs.json` v2 的 dirs 每项 `{path,name}`（兼容读 v1 字符串数组）；添加时起名（默认文件夹名，≤32 字符），可重命名 `rename`、可设一个为默认。
-- **启动第一入口 = 工作目录选择页**：无 `--data-dir` 且已绑定时先显示「凭证助手 · 选择工作目录」窗口（`.workdir-chooser`）：列出全部工作目录（`.workdir-item` 名称/路径/`.workdir-running` 运行状态，默认项 `.workdir-default` 置顶），顶部主按钮 `.workdir-enter-default`「进入默认工作目录」，其它目录 `.workdir-open`「打开」，底部 `.workdir-new`「新建工作目录…」；默认工作目录已开窗口则切到该窗口（不新开）。全新无工作目录仍走 `.data-dir-setup` 首启页（选文件夹后必填/可改「名称」输入+「设为默认」勾选）。`--data-dir` 显式指定与 `ZTD_DATA_DIR` 仍直接进主界面。
-- **主窗口顶栏「工作目录」切换器**（`.workdir-switcher`）：点另一个工作目录 → 立即打开（或切到）该目录的独立窗口，当前窗口不变、无需重启。原「数据安全 → 更换数据目录」入口取消，改为「工作目录管理」区 `.workdir-manager`：重命名 `.workdir-rename`、设为默认 `.workdir-default`、移除登记 `.workdir-remove`（只删登记不删文件）。
+- **全局唯一客户端**：同一用户同一时刻只有 1 个客户端进程、1 个主窗口（固定 SingleInstance
+  `com.lusrackhall.zhantiedan.client`，不按目录分）。再次启动（含快捷方式、带 `--data-dir`
+  参数）只恢复并置前已有窗口（含托盘隐藏），不再开第二个进程/窗口。
+- **每工作目录一套业务服务**：每个已绑定工作目录有自己完整的一套业务服务（自己的数据目录、
+  DB、config、模板/设置、HTTP 服务、二维码），各自监听该目录 `config.json` 的 `http.port`。
+  同一客户端进程内运行；顶栏 `.workdir-switcher` 同窗口切换（`GET /api/workdirs` → 
+  `POST /api/workdirs/switch` → `desktop_url` 同窗口导航），不新窗口、不新进程、不重启。
+- **端口绑定工作目录**：配置端口 == 该工作目录业务服务实际监听端口 == 该目录二维码端口。
+  端口被占用时不回落 `127.0.0.1:0`、不改端口：`port_in_use` / `port_conflict_workdir` /
+  `restart_required` / `error` 持续显示 `.port-error-banner[role=alert]`（不可关闭），
+  有 `.port-error-retry`（重试启动该工作目录服务）、`.port-error-change-port`（去网络设置）、
+  `.port-error-restart-service`（重启此工作目录业务服务）。保存端口撞同端口另一工作目录返回 409
+  `port_conflict_workdir`。`/api/qrcode*` 仅在 state==running 且 effective==configured 时 200。
+- **工作目录入口**：首次启动是主窗口内的「选择工作目录」页（`.workdir-chooser`：`.workdir-item`
+  的 name/path/state/port、`.workdir-enter-default`「进入默认工作目录」、`.workdir-open`「打开」、
+  `.workdir-new`「新建工作目录…」）；无绑定时同页为 `.data-dir-setup` 绑定页（选文件夹→起名→
+  可设默认）。数据安全页 `.workdir-manager` 保留新建/重命名/设默认/移除（只删登记不删文件）。
+- **注册表**：`os.UserConfigDir()/ZhanTieDan/data-dirs.json`（v2，`default` + `dirs:[{path,name}]`，
+  兼容读 v1），原子写、按规范化路径去重；旧 `zhan-tie-dan.data-dir` 指针视为默认目录项。
+  `ZTD_DATA_DIR` 仍为显式指定；`-headless` 路径保持单目录单服务、无 SingleInstance。
+  桌面 `--data-dir` 不再开新进程（仅作为启动时选择该已绑定工作目录的提示）。
 
 回滚说明：v0.7.2 及更早版本不读取用户级指针；从 v0.7.3 回滚旧版后，程序会使用旧 exe
 同目录指针或平台默认目录，数据不会丢失，但需在「数据安全 → 更换数据目录」重新选择
@@ -151,25 +146,22 @@ macOS 的 `.app` 包内为 `~/Library/Application Support/ZhanTieDan/data`，其
 
 ## 网络与端口
 
-桌面端使用**固定端口**语义：只监听配置端口（默认 6680，允许范围 1024–65535），
-不再为了让程序启动而静默顺延到其它端口——否则已打印的二维码海报（编码了
-IP:端口）会悄悄失效。
+桌面端使用**固定端口**语义：每个工作目录的业务服务只监听该目录的配置端口（默认 6680，
+允许范围 1024–65535），不静默改端口、不回落随机回环端口。状态由 `GET /api/workdirs` 给出
+（state：`running` | `port_in_use` | `port_conflict_workdir` | `restart_required` | `error`）：
 
-- **端口被占用时**：桌面端仍会打开窗口，但 HTTP 服务只监听 `127.0.0.1` 上的临时
-  回环端口（不暴露给局域网），界面顶部显示 `.port-conflict-banner` 冲突横幅：
-  - 占用者是其它程序：「端口 X 被占用，手机扫码填单当前不可用」；
-  - 占用者是同一数据目录的本应用另一实例：「凭证助手已在运行」（v0.7.6 起同目录二次启动由单实例直接唤起原窗口，不再出现第二个窗口；见「数据目录绑定与按数据目录单实例」）。
-  此时 `GET /api/qrcode.png` 返回 503 `port_conflict`，手机扫码入口不可用。
-- **修改端口**：入口在「数据安全 → 网络设置」与手机填单海报页。保存前会弹确认框，
-  明确提示「已打印的二维码海报将失效」；保存**重启应用后生效**，重启后请重新打印
-  二维码海报。保存成功后页面显示重启提示。
-- **`ZTD_HTTP_PORT` 环境变量**：存在时覆盖配置端口（来源显示为 `env`），界面只读、
-  禁止修改（与 `ZTD_DATA_DIR` 覆盖数据目录的处理一致）。
-- **headless 模式**（测试/调试）：保留原有的 10 个端口顺延行为，并在启动日志输出
-  配置端口、实际端口与冲突状态，避免破坏测试工具的端口协商。
-- `GET /api/app/info` 与 `GET /api/settings/network` 会返回 `configured_port` /
-  `effective_port` / `port_source`（`config` 或 `env`）/ `port_conflict`
-  （空、`port_in_use` 或 `already_running`）等运行态字段，供界面与外部排查使用。
+- 端口被其它程序占用：该工作目录业务服务不启动，主窗口 `.port-error-banner[role=alert]`
+  持续显示 `port_in_use` 错误与指引；其它工作目录照常运行；该目录 `/api/qrcode.png` 返回
+  503 `port_conflict`。
+- 两个工作目录配置同一端口：两者都 `port_conflict_workdir`（点名对方），保存端口时直接拒绝。
+- 改端口保存后配置端口与生效端口不一致：持续 `restart_required`，点「重启此工作目录业务服务」
+  只停/起该目录服务并按新端口重试；失败继续显示错误。
+- **修改端口**：入口在「数据安全 → 网络设置」与手机填单海报页。确认文案明确提示「已打印的
+  二维码海报将失效」；保存后由「重启此工作目录业务服务」生效（`.network-restart-service`）。
+- **`ZTD_HTTP_PORT` 环境变量**：存在时覆盖配置端口（来源显示为 `env`），界面只读、禁止修改。
+- **headless 模式**（测试/调试）：保留原有 10 个端口顺延行为。
+- `GET /api/app/info` 与 `GET /api/settings/network` 返回 `configured_port` / `effective_port` /
+  `port_source` / `port_conflict` / `service_state` 等运行态字段。
 
 ## 下载
 

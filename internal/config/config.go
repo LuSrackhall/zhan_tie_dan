@@ -205,7 +205,20 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	return loadConfigFrom(dir, source)
+}
 
+// LoadDir 读取指定数据目录的 config.json，不经过全局数据目录解析（不读
+// 环境变量、指针与 override）。每个工作目录业务服务用 LoadDir 读自己的
+// 配置，不能用全局 SetDataDirOverride 互相串。
+func LoadDir(dir string) (Config, error) {
+	if strings.TrimSpace(dir) == "" {
+		return Config{}, errors.New("数据目录不能为空")
+	}
+	return loadConfigFrom(dir, DataDirSourcePointer)
+}
+
+func loadConfigFrom(dir, source string) (Config, error) {
 	path := filepath.Join(dir, FileName)
 	port := DefaultHTTPPort
 	current := DefaultTemplate

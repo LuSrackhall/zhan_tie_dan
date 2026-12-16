@@ -52,6 +52,15 @@ func (s *Server) handleSetNetworkSetting(w http.ResponseWriter, r *http.Request)
 			"端口由环境变量 ZTD_HTTP_PORT 指定，界面不可修改")
 		return
 	}
+	if s.workdirs != nil {
+		for _, st := range s.workdirs.List() {
+			if !sameDataDir(st.Path, s.cfg.DataDir) && st.ConfiguredPort == req.Port {
+				writeError(w, http.StatusConflict, "port_conflict_workdir",
+					"与工作目录「"+st.Name+"」的端口冲突，请改另一个端口")
+				return
+			}
+		}
+	}
 	if err := s.settings.SetPort(req.Port); err != nil {
 		if errors.Is(err, config.ErrInvalidPort) {
 			writeError(w, http.StatusBadRequest, "invalid_port", err.Error())

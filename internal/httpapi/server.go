@@ -50,8 +50,10 @@ type Options struct {
 	// DataDirID 是 healthz 响应头 X-Data-Dir-ID 的数据目录指纹；
 	// 空时取 config.DataDirFingerprint(Config.DataDir)。
 	DataDirID string
-	Store     *store.Store
-	PDF       PDFRenderer
+	// Workdirs 是工作目录业务服务管理器（所有工作目录 Server 共享同一张状态表）。
+	Workdirs Workdirs
+	Store    *store.Store
+	PDF      PDFRenderer
 	// Settings 是运行时设置（当前模板与标签覆盖）；nil 时按 Config 构建
 	// （不回写配置文件的场景只会影响 PUT 设置端点）。
 	Settings *config.Settings
@@ -69,8 +71,6 @@ type Options struct {
 	RemoveDataDirBinding func(string) error
 	// SetDefaultDataDir 设置默认数据目录；nil 时使用 config.SetDefaultDataDir。
 	SetDefaultDataDir func(string) error
-	// OpenDataDirWindow 在新窗口打开数据目录；nil 时用 os/exec 启动自身 --data-dir 子进程。
-	OpenDataDirWindow func(string) error
 	// LANIP 为空时使用 netinfo.LANIPv4。
 	LANIP LANIPFunc
 	// LANIPs 为空时使用 netinfo.LANIPv4s；用于向桌面页展示多网卡候选地址。
@@ -98,6 +98,8 @@ type Server struct {
 	portConflict   string
 	// dataDirID 是 healthz 的 X-Data-Dir-ID 指纹，netbind 用它区分数据目录。
 	dataDirID string
+	// workdirs 是工作目录业务服务管理器；nil 表示 headless/旧测试装配。
+	workdirs Workdirs
 	// writeDataDirPointer 写入数据目录指针（测试可替换）。
 	writeDataDirPointer func(string) error
 	// 数据目录注册表相关操作（测试可替换）。
@@ -106,7 +108,6 @@ type Server struct {
 	renameDataDirBinding func(string, string) error
 	removeDataDirBinding func(string) error
 	setDefaultDataDir    func(string) error
-	openDataDirWindow    func(string) error
 	lanIP                LANIPFunc
 	lanIPs               LANIPsFunc
 	http                 *http.Server
@@ -165,10 +166,6 @@ func New(opts Options) *Server {
 	if setDefault == nil {
 		setDefault = config.SetDefaultDataDir
 	}
-	openWindow := opts.OpenDataDirWindow
-	if openWindow == nil {
-		openWindow = openDataDirWindowProcess
-	}
 	configuredPort := opts.ConfiguredPort
 	if configuredPort == 0 {
 		configuredPort = opts.Config.HTTP.Port
@@ -198,7 +195,6 @@ func New(opts Options) *Server {
 		renameDataDirBinding: renameBinding,
 		removeDataDirBinding: removeBinding,
 		setDefaultDataDir:    setDefault,
-		openDataDirWindow:    openWindow,
 		lanIP:                lanIP,
 		lanIPs:               lanIPs,
 		configuredPort:       configuredPort,
@@ -206,6 +202,7 @@ func New(opts Options) *Server {
 		portSource:           portSource,
 		portConflict:         opts.PortConflict,
 		dataDirID:            dataDirID,
+		workdirs:             opts.Workdirs,
 		slipEvents:           newSlipEventHub(opts.SSEHeartbeat),
 	}
 
@@ -246,13 +243,17 @@ func New(opts Options) *Server {
 	mux.Handle("GET /api/data/export", s.adminOnly(http.HandlerFunc(s.handleDataExport)))
 	mux.Handle("POST /api/data/import", s.adminOnly(http.HandlerFunc(s.handleDataImport)))
 	mux.Handle("POST /api/data/change-dir", s.adminOnly(http.HandlerFunc(s.handleDataChangeDir)))
-	// 数据目录管理：注册表列表、添加、在新窗口打开、设为默认、移除绑定（全部仅本机）。
+	// 数据目录管理：注册表列表、添加、切换、设为默认、移除绑定（全部仅本机）。
 	mux.Handle("GET /api/data/dirs", s.adminOnly(http.HandlerFunc(s.handleDataDirsList)))
 	mux.Handle("POST /api/data/dirs", s.adminOnly(http.HandlerFunc(s.handleDataDirsAdd)))
 	mux.Handle("POST /api/data/dirs/open", s.adminOnly(http.HandlerFunc(s.handleDataDirsOpen)))
 	mux.Handle("POST /api/data/dirs/default", s.adminOnly(http.HandlerFunc(s.handleDataDirsDefault)))
 	mux.Handle("POST /api/data/dirs/rename", s.adminOnly(http.HandlerFunc(s.handleDataDirsRename)))
 	mux.Handle("POST /api/data/dirs/remove", s.adminOnly(http.HandlerFunc(s.handleDataDirsRemove)))
+	// 工作目录业务服务：列表、同窗口切换、重启该目录业务服务（全部仅本机）。
+	mux.Handle("GET /api/workdirs", s.adminOnly(http.HandlerFunc(s.handleWorkdirsList)))
+	mux.Handle("POST /api/workdirs/switch", s.adminOnly(http.HandlerFunc(s.handleWorkdirsSwitch)))
+	mux.Handle("POST /api/workdirs/service/restart", s.adminOnly(http.HandlerFunc(s.handleWorkdirsServiceRestart)))
 	// 桌面动作桥接（保存备份、目录/文件选择对话框）。
 	mux.Handle("POST /api/data/save-backup", s.adminOnly(http.HandlerFunc(s.handleDataSaveBackup)))
 	mux.Handle("POST /api/data/pick-directory", s.adminOnly(http.HandlerFunc(s.handleDataPickDirectory)))

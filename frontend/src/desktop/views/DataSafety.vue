@@ -10,14 +10,15 @@ import {
   getDataDirs,
   getDataInfo,
   importBackup,
-  openDataDirWindow,
   pickDirectory,
   pickImportFile,
   probeDesktopActions,
   removeDataDir,
   renameDataDir,
+  restartWorkdirService,
   saveBackupFile,
   setDefaultDataDir,
+  switchWorkdir,
   type DataDirBinding,
   type DataInfo,
 } from "../api";
@@ -163,7 +164,7 @@ async function addDataDirectory(): Promise<void> {
     }
     await addDataDir(picked.path, name);
     await refreshDataDirs();
-    dataDirsNotice.value = "已添加，可点「在新窗口打开」";
+    dataDirsNotice.value = "已添加，可点「切换」进入";
   } catch (err) {
     dataDirsError.value = errorMessage(err, "添加数据目录失败，请稍后重试");
   } finally {
@@ -171,7 +172,7 @@ async function addDataDirectory(): Promise<void> {
   }
 }
 
-async function openDataDirItem(item: DataDirBinding): Promise<void> {
+async function switchDataDirItem(item: DataDirBinding): Promise<void> {
   if (dataDirsBusy.value !== "") {
     return;
   }
@@ -179,15 +180,28 @@ async function openDataDirItem(item: DataDirBinding): Promise<void> {
   dataDirsNotice.value = "";
   dataDirsError.value = "";
   try {
-    await openDataDirWindow(item.path);
-    dataDirsNotice.value = item.in_use
-      ? "该数据目录已在运行：已切换到它的已有窗口。"
-      : "已打开新窗口。";
-    await refreshDataDirs();
+    const result = await switchWorkdir(item.path);
+    if (result.desktop_url !== "") {
+      window.location.assign(result.desktop_url);
+    }
   } catch (err) {
-    dataDirsError.value = errorMessage(err, "在新窗口打开数据目录失败，请稍后重试");
+    dataDirsError.value = errorMessage(err, "切换工作目录失败，请稍后重试");
   } finally {
     dataDirsBusy.value = "";
+  }
+}
+
+async function restartWorkdir(): Promise<void> {
+  const path = info.value?.data_dir ?? "";
+  if (path === "") {
+    return;
+  }
+  try {
+    await restartWorkdirService(path);
+    await refreshNetwork();
+    await load();
+  } catch (err) {
+    actionError.value = errorMessage(err, "重启此工作目录业务服务失败，请稍后重试");
   }
 }
 
@@ -378,7 +392,7 @@ onBeforeUnmount(() => {
       <div>
         <h2>数据安全</h2>
         <p class="panel-sub">
-          查看数据占用，管理网络端口，导出/导入备份或管理工作目录；端口修改与导入需重启应用后生效。
+          查看数据占用，管理网络端口，导出/导入备份或管理工作目录；端口修改需「重启此工作目录业务服务」后生效。
         </p>
       </div>
       <button
@@ -468,7 +482,7 @@ onBeforeUnmount(() => {
         <section class="settings-block data-dir-manager workdir-manager">
           <h3>工作目录管理</h3>
           <p class="panel-sub">
-            工作目录 = 有名字的数据目录：每个工作目录 = 一套数据；同一目录不能双开，只唤起原窗口，不同目录可各开一个窗口并存。顶栏「工作目录」切换器可立即切换，无需重启。
+            工作目录 = 有名字的数据目录：每个工作目录一套独立业务服务（各自端口）。顶栏「工作目录」切换器在同一窗口内切换。
           </p>
           <p class="panel-sub">
             当前窗口工作目录：<span class="mono data-dir-current">{{ info.data_dir }}</span>
@@ -495,14 +509,16 @@ onBeforeUnmount(() => {
               <span class="mono data-dir-item-path">{{ item.path }}</span>
               <span v-if="item.is_current" class="data-dir-badge data-dir-current-badge">当前</span>
               <span v-if="item.is_default" class="data-dir-badge data-dir-default-badge workdir-default">默认</span>
-              <span v-if="item.in_use" class="data-dir-running workdir-running">运行中</span>
+              <span v-if="item.state === 'running'" class="data-dir-running workdir-running">运行中</span>
+              <span class="workdir-port-state">端口 {{ item.configured_port }} → {{ item.effective_port }} · {{ item.state }}</span>
+              <span v-if="item.error_detail" class="workdir-error">{{ item.error_detail }}</span>
               <button
                 type="button"
                 class="btn btn-small data-dir-open workdir-open"
                 :disabled="dataDirsBusy !== ''"
-                @click="openDataDirItem(item)"
+                @click="switchDataDirItem(item)"
               >
-                在新窗口打开
+                切换
               </button>
               <button
                 type="button"
@@ -532,21 +548,29 @@ onBeforeUnmount(() => {
           </ul>
           <p v-if="dataDirs.length === 0" class="field-tip">尚无已绑定的工作目录。</p>
           <p class="field-tip">
-            移除登记只删登记，不删数据文件。同一工作目录不能双开：已运行时点「在新窗口打开」只唤起该目录的已有窗口。
+            移除登记只删登记，不删数据文件。切换工作目录在同窗口内完成。
           </p>
         </section>
 
         <section class="settings-block network-settings">
           <h3>网络设置</h3>
           <p class="panel-sub">
-            手机扫码填单使用固定端口；修改端口后需重启应用生效，已打印的二维码海报会失效。
+            手机扫码填单使用固定端口；修改端口后需「重启此工作目录业务服务」生效，已打印的二维码海报会失效。
           </p>
           <p v-if="networkLoadError !== ''" class="form-error">{{ networkLoadError }}</p>
           <template v-else-if="network">
             <div class="network-port-current">
               <span>配置端口 <strong>{{ network.port }}</strong></span>
               <span>当前生效端口 <strong>{{ network.effective_port }}</strong></span>
-              <span v-if="network.restart_required" class="network-restart-pending">重启后生效</span>
+              <span v-if="network.restart_required" class="network-restart-pending">重启此工作目录业务服务后生效</span>
+              <button
+                v-if="network.restart_required"
+                type="button"
+                class="btn btn-small network-restart-service"
+                @click="restartWorkdir"
+              >
+                重启此工作目录业务服务
+              </button>
             </div>
             <p class="network-port-source">
               端口来源：{{

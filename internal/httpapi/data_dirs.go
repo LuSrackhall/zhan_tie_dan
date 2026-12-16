@@ -3,23 +3,27 @@ package httpapi
 import (
 	"errors"
 	"net/http"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
 	"github.com/LuSrackhall/zhan_tie_dan/internal/config"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/datafs"
-	"github.com/LuSrackhall/zhan_tie_dan/internal/instance"
+	"github.com/LuSrackhall/zhan_tie_dan/internal/workstate"
 )
 
 // dataDirJSON 是 GET /api/data/dirs 的 dirs 数组元素。
 type dataDirJSON struct {
-	Path      string `json:"path"`
-	Name      string `json:"name"`
-	IsDefault bool   `json:"is_default"`
-	IsCurrent bool   `json:"is_current"`
-	InUse     bool   `json:"in_use"`
+	Path           string `json:"path"`
+	Name           string `json:"name"`
+	IsDefault      bool   `json:"is_default"`
+	IsCurrent      bool   `json:"is_current"`
+	InUse          bool   `json:"in_use"`
+	ConfiguredPort int    `json:"configured_port"`
+	EffectivePort  int    `json:"effective_port"`
+	State          string `json:"state"`
+	ErrorCode      string `json:"error_code"`
+	ErrorDetail    string `json:"error_detail"`
+	ConflictWith   string `json:"conflict_with"`
 }
 
 // dataDirsJSON 是 GET /api/data/dirs 的响应体。
@@ -59,24 +63,27 @@ func (s *Server) handleDataDirsList(w http.ResponseWriter, r *http.Request) {
 		if sameDataDir(b.Path, s.cfg.DataDir) {
 			currentListed = true
 		}
-		dirs = append(dirs, dataDirJSON{
-			Path:      b.Path,
-			Name:      b.Name,
-			IsDefault: b.IsDefault,
-			IsCurrent: sameDataDir(b.Path, s.cfg.DataDir),
-			InUse:     instance.InUse(b.Path),
-		})
+		dirs = append(dirs, s.dataDirJSONFor(b.Path, b.Name, b.IsDefault, sameDataDir(b.Path, s.cfg.DataDir)))
 	}
 	if !currentListed {
-		dirs = append(dirs, dataDirJSON{
-			Path:      s.cfg.DataDir,
-			Name:      filepath.Base(s.cfg.DataDir),
-			IsDefault: defaultPath != "" && sameDataDir(defaultPath, s.cfg.DataDir),
-			IsCurrent: true,
-			InUse:     instance.InUse(s.cfg.DataDir),
-		})
+		dirs = append(dirs, s.dataDirJSONFor(s.cfg.DataDir, filepath.Base(s.cfg.DataDir), defaultPath != "" && sameDataDir(defaultPath, s.cfg.DataDir), true))
 	}
 	writeJSON(w, http.StatusOK, dataDirsJSON{Current: s.cfg.DataDir, Default: defaultPath, Dirs: dirs})
+}
+
+// dataDirJSONFor 组装一行数据目录（含该目录的业务服务状态字段）。
+func (s *Server) dataDirJSONFor(path, name string, isDefault, isCurrent bool) dataDirJSON {
+	item := dataDirJSON{Path: path, Name: name, IsDefault: isDefault, IsCurrent: isCurrent}
+	if st, ok := s.workdirStateForPath(path); ok {
+		item.InUse = st.State == workstate.StateRunning
+		item.ConfiguredPort = st.ConfiguredPort
+		item.EffectivePort = st.EffectivePort
+		item.State = st.State
+		item.ErrorCode = st.ErrorCode
+		item.ErrorDetail = st.ErrorDetail
+		item.ConflictWith = st.ConflictWith
+	}
+	return item
 }
 
 // handleDataDirsAdd 校验并把一个数据目录加入注册表（POST /api/data/dirs）。
@@ -100,6 +107,11 @@ func (s *Server) handleDataDirsAdd(w http.ResponseWriter, r *http.Request) {
 		s.logger.Error("添加数据目录绑定失败", "path", target, "error", err)
 		writeError(w, http.StatusInternalServerError, "data_dirs_write_failed", "写入数据目录注册表失败")
 		return
+	}
+	if s.workdirs != nil {
+		if err := s.workdirs.Start(target); err != nil {
+			s.logger.Error("启动新工作目录业务服务失败", "path", target, "error", err)
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"added": true, "path": target, "name": req.Name})
 }
@@ -131,9 +143,8 @@ func (s *Server) handleDataDirsRename(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"renamed": true, "path": path, "name": strings.TrimSpace(req.Name)})
 }
 
-// handleDataDirsOpen 在独立的新窗口打开一个已绑定的数据目录（POST
-// /api/data/dirs/open）：用同一可执行文件带 --data-dir <path> 启动新进程，
-// 不等待。同一目录已运行时新进程走 SingleInstance 唤起已有窗口后退出。
+// handleDataDirsOpen 同义于切换工作目录（POST /api/data/dirs/open）：不再
+// exec 新进程，只把 active 切到该已绑定工作目录并返回 desktop_url。
 // 管理类接口：仅本机可访问。
 func (s *Server) handleDataDirsOpen(w http.ResponseWriter, r *http.Request) {
 	var req dataDirPathRequest
@@ -158,12 +169,16 @@ func (s *Server) handleDataDirsOpen(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "not_bound", "该数据目录未绑定，请先添加数据目录")
 		return
 	}
-	if err := s.openDataDirWindow(boundPath); err != nil {
-		s.logger.Error("在新窗口打开数据目录失败", "path", boundPath, "error", err)
-		writeError(w, http.StatusInternalServerError, "open_failed", "打开新窗口失败")
+	if s.workdirs == nil {
+		writeError(w, http.StatusServiceUnavailable, "workdirs_unavailable", "工作目录服务管理器不可用")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"started": true})
+	desktopURL, err := s.workdirs.Switch(boundPath)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "not_bound", "该数据目录未绑定，请先添加数据目录")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "desktop_url": desktopURL})
 }
 
 // handleDataDirsDefault 把已绑定数据目录设为默认数据目录（POST
@@ -204,6 +219,11 @@ func (s *Server) handleDataDirsRemove(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "cannot_remove_current", "当前数据目录不能移除")
 		return
 	}
+	if s.workdirs != nil {
+		if err := s.workdirs.Stop(path); err != nil {
+			s.logger.Error("停止工作目录业务服务失败", "path", path, "error", err)
+		}
+	}
 	if err := s.removeDataDirBinding(path); err != nil {
 		s.logger.Error("移除数据目录绑定失败", "path", path, "error", err)
 		writeError(w, http.StatusInternalServerError, "data_dirs_write_failed", "写入数据目录注册表失败")
@@ -227,14 +247,4 @@ func writeDataDirValidationError(w http.ResponseWriter, err error) {
 	default:
 		writeError(w, http.StatusBadRequest, "invalid_path", err.Error())
 	}
-}
-
-// openDataDirWindowProcess 用当前可执行文件带 --data-dir <path> 启动一个
-// 独立的新窗口进程（不等待）。
-func openDataDirWindowProcess(path string) error {
-	exe, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	return exec.Command(exe, "--data-dir", path).Start()
 }

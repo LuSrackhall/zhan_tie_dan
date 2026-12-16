@@ -73,23 +73,22 @@
   伴随文件、`fonts/`（可选：放入中文字体文件可覆盖系统字体）。
 - 旧版（v0.7.4 及更早）从启动目录的 `data/` 读数据。升级为 `.app` 后如列表为空，
   在「数据安全 → 更换数据目录」选择原来的 `data/` 目录并重启即可继续使用旧数据。
-- **v0.7.6 数据目录绑定与按数据目录单实例**：全新安装（无数据目录指针、无
-  `ZTD_DATA_DIR`）启动先显示「凭证助手 · 绑定数据目录」引导窗口（`.data-dir-setup`）：
-  选空文件夹 = 新建一套空数据，选已有数据文件夹 = 接续已有数据，确认后才进入主界面；
-  未绑定前不创建默认目录、主界面不可用。老用户（平台默认目录已有 `zhan-tie-dan.db`）
-  自动写指针认领，不弹引导。同一数据目录只允许一个运行实例：再次启动会唤起原窗口
-  （托盘隐藏也可）并让第二个进程退出；不同数据目录可各自运行；更换数据目录选到被
-  另一实例占用的目录会返回 409 `data_dir_in_use`。
-- **多数据目录管理（v0.7.6 补充 1）**：数据安全 → «数据目录管理» 可查看已绑定目录（路径、
-  当前/默认、是否运行中），「添加数据目录…」添加第 2 个目录，「在新窗口打开」以
-  `--data-dir <path>` 启动该目录的独立客户端窗口（同目录重复打开只唤起原窗口），
-  「设为默认」设为无参数启动的默认数据目录，「移除绑定」只删绑定不删数据文件；
-  注册表为 `os.UserConfigDir()/ZhanTieDan/data-dirs.json`。`--data-dir <abs>` 启动
-  优先于 `ZTD_DATA_DIR`，按已绑定处理、不弹引导。
-- **工作目录（v0.7.6 补充 2）**：工作目录 = 有名字的数据目录，`data-dirs.json` v2 每项 `{path,name}`；启动第一入口为「凭证助手 · 选择工作目录」窗口（`.workdir-chooser`，默认项置顶 `.workdir-enter-default`「进入默认工作目录」、其余 `.workdir-open`「打开」、底部 `.workdir-new`「新建工作目录…」）；主窗口顶栏 `.workdir-switcher`「工作目录」切换器点另一目录立即开（或切到）独立窗口，无需重启；原「数据安全 → 更换数据目录」入口取消，改为「工作目录管理」区（`.workdir-manager`：重命名 `.workdir-rename`、设为默认 `.workdir-default`、移除登记 `.workdir-remove`）。
+- **v0.7.6 补充 3 最终模型：全局唯一客户端 + 每工作目录业务服务**：同一用户同一时刻只有
+  1 个客户端进程、1 个主窗口（固定 SingleInstance `com.lusrackhall.zhantiedan.client`）；再次启动
+  只恢复并置前已有窗口。每个已绑定工作目录 = 自己一套独立业务服务（自己的数据目录、DB、
+  config、HTTP 服务），各自监听该目录 `config.json` 的 `http.port`。顶栏 `.workdir-switcher`
+  同窗口切换工作目录（`GET /api/workdirs` / `POST /api/workdirs/switch` 的 `desktop_url`），
+  不新窗口、不新进程、不重启。端口冲突/不一致持续显示 `.port-error-banner[role=alert]`
+  （`port_in_use` / `port_conflict_workdir` / `restart_required` / `error`），提供
+  `.port-error-retry`、`.port-error-change-port`、`.port-error-restart-service`；数据安全页
+  网络设置「重启此工作目录业务服务」`.network-restart-service`。启动第一入口是主窗口内
+  「选择工作目录」页（`.workdir-chooser`：`.workdir-item`、`.workdir-enter-default`「进入默认
+  工作目录」、`.workdir-open`「打开」、`.workdir-new`「新建工作目录…」）；无绑定走
+  `.data-dir-setup` 绑定页；数据安全页 `.workdir-manager` 保留新建/重命名/设默认/移除；
+  注册表 `os.UserConfigDir()/ZhanTieDan/data-dirs.json` v2。
 - 可用环境变量 `ZTD_DATA_DIR` 指定任意数据目录，`ZTD_HTTP_PORT` 覆盖端口
-  （默认 6680；桌面模式固定端口，被占用时仅监听本机回环临时端口并在界面提示，
-  可在「数据安全 → 网络设置」修改后重启；headless 模式保留 10 个端口顺延，
+  （默认 6680；每个工作目录业务服务固定用该目录配置端口，被占用时不回落、显示
+  `port_in_use` 错误并可在「数据安全 → 网络设置」改；headless 模式保留 10 个端口顺延，
   实际端口见启动日志）。
 - **备份**：退出应用后，复制整个数据目录即可；**恢复**：退出应用，用备份覆盖
   数据目录后重新启动。数据库迁移在启动时自动执行，旧数据继续可用。

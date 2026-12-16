@@ -9,7 +9,7 @@ import { useNetworkSettings } from "../network";
 import { useTemplateSettings } from "../templates";
 
 // 二维码由后端按当前局域网 IP 实时生成（GET /api/qrcode.png），因此 IP 变化后
-// 重启应用或点击「刷新二维码」即可得到新地址。「最近一次手机访问」来自
+// 点击「刷新二维码」即可得到新地址。「最近一次手机访问」来自
 // GET /api/mobile-status（管理接口，仅本机可读），用于排查「扫码打不开」。
 
 type State = "loading" | "ready" | "no-lan" | "conflict" | "error";
@@ -51,14 +51,20 @@ watch(network, (value) => {
 });
 
 const conflictMessage = computed(() => {
-  const info = appInfo.value;
-  if (info && info.port_conflict === "already_running") {
-    return "凭证助手已在运行。请使用已打开的窗口；如需重新打开，请先关闭正在运行的实例。";
+  const st = appInfo.value?.service_state;
+  if (st) {
+    switch (st.state) {
+      case "port_in_use":
+        return `端口 ${st.configured_port} 被其它程序占用，手机扫码填单不可用。请关闭占用该端口的程序，或到 数据安全 → 网络设置 换一个端口，然后点「重启此工作目录业务服务」。`;
+      case "port_conflict_workdir":
+        return `与工作目录「${st.conflict_with}」的端口 ${st.configured_port} 冲突，请到 数据安全 → 网络设置 改其中一个端口。`;
+      case "restart_required":
+        return `端口已改为 ${st.configured_port}，当前服务仍用 ${st.effective_port}。点「重启此工作目录业务服务」后生效。`;
+      case "error":
+        return st.error_detail || st.error_code || "工作目录业务服务异常";
+    }
   }
-  if (info && info.port_conflict === "port_in_use") {
-    return `端口 ${info.configured_port} 被占用，手机扫码填单当前不可用。请关闭占用该端口的程序后重启，或在「数据安全 → 网络设置」更换端口。`;
-  }
-  return "端口被占用，手机扫码填单当前不可用。请关闭占用该端口的程序或更换端口后重启应用。";
+  return "端口被占用，手机扫码填单当前不可用。请关闭占用该端口的程序，或到「数据安全 → 网络设置」处理后点「重启此工作目录业务服务」。";
 });
 
 const lastSeenText = computed(() => {
