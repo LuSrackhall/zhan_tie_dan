@@ -23,7 +23,7 @@ func freePort(t *testing.T) int {
 // TestListenDesktopBindsConfiguredPort 验证桌面模式在端口空闲时直接绑定配置端口。
 func TestListenDesktopBindsConfiguredPort(t *testing.T) {
 	port := freePort(t)
-	ln, conflict, err := Listen(port, true)
+	ln, conflict, err := Listen(port, true, "")
 	if err != nil {
 		t.Fatalf("Listen(%d, desktop) = %v", port, err)
 	}
@@ -53,7 +53,7 @@ func TestListenDesktopPortInUse(t *testing.T) {
 	t.Cleanup(func() { _ = blocker.Close() })
 	port := blocker.Addr().(*net.TCPAddr).Port
 
-	ln, conflict, err := Listen(port, true)
+	ln, conflict, err := Listen(port, true, "")
 	if err != nil {
 		t.Fatalf("Listen(%d, desktop) = %v", port, err)
 	}
@@ -73,9 +73,61 @@ func TestListenDesktopPortInUse(t *testing.T) {
 	}
 }
 
-// TestListenDesktopAlreadyRunning 验证占用者返回本应用签名时判定为
-// already_running。
+// TestListenDesktopAlreadyRunning 验证占用者返回本应用签名且数据目录
+// 指纹匹配时判定为 already_running。
 func TestListenDesktopAlreadyRunning(t *testing.T) {
+	ln, err := net.Listen("tcp4", "0.0.0.0:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(AppSignatureHeader, AppSignatureValue)
+		w.Header().Set(DataDirIDHeader, "fingerprint-current")
+		w.WriteHeader(http.StatusOK)
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+
+	fallback, conflict, err := Listen(port, true, "fingerprint-current")
+	if err != nil {
+		t.Fatalf("Listen(%d, desktop) = %v", port, err)
+	}
+	t.Cleanup(func() { _ = fallback.Close() })
+	if conflict != ConflictAlreadyRunning {
+		t.Fatalf("conflict = %q, want %q", conflict, ConflictAlreadyRunning)
+	}
+}
+
+// TestListenDesktopDifferentDataDirIsPortInUse 验证签名匹配但数据目录指纹
+// 不同（另一套数据的实例占着端口）时按 port_in_use 报，不能误报 already_running。
+func TestListenDesktopDifferentDataDirIsPortInUse(t *testing.T) {
+	ln, err := net.Listen("tcp4", "0.0.0.0:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(AppSignatureHeader, AppSignatureValue)
+		w.Header().Set(DataDirIDHeader, "fingerprint-other")
+		w.WriteHeader(http.StatusOK)
+	})}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+
+	fallback, conflict, err := Listen(port, true, "fingerprint-current")
+	if err != nil {
+		t.Fatalf("Listen(%d, desktop) = %v", port, err)
+	}
+	t.Cleanup(func() { _ = fallback.Close() })
+	if conflict != ConflictPortInUse {
+		t.Fatalf("conflict = %q, want %q", conflict, ConflictPortInUse)
+	}
+}
+
+// TestListenDesktopSignatureWithoutFingerprintIsPortInUse 验证只有签名、
+// 没有 X-Data-Dir-ID 指纹的旧服务按 port_in_use 报。
+func TestListenDesktopSignatureWithoutFingerprintIsPortInUse(t *testing.T) {
 	ln, err := net.Listen("tcp4", "0.0.0.0:0")
 	if err != nil {
 		t.Fatalf("listen: %v", err)
@@ -88,13 +140,13 @@ func TestListenDesktopAlreadyRunning(t *testing.T) {
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() { _ = srv.Close() })
 
-	fallback, conflict, err := Listen(port, true)
+	fallback, conflict, err := Listen(port, true, "fingerprint-current")
 	if err != nil {
 		t.Fatalf("Listen(%d, desktop) = %v", port, err)
 	}
 	t.Cleanup(func() { _ = fallback.Close() })
-	if conflict != ConflictAlreadyRunning {
-		t.Fatalf("conflict = %q, want %q", conflict, ConflictAlreadyRunning)
+	if conflict != ConflictPortInUse {
+		t.Fatalf("conflict = %q, want %q", conflict, ConflictPortInUse)
 	}
 }
 
@@ -119,7 +171,7 @@ func TestListenHeadlessFallsBack(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = blocker.Close() })
 
-	ln, conflict, err := Listen(port, false)
+	ln, conflict, err := Listen(port, false, "")
 	if err != nil {
 		t.Fatalf("Listen(%d, headless) = %v", port, err)
 	}
@@ -136,8 +188,36 @@ func TestListenHeadlessFallsBack(t *testing.T) {
 // TestListenRejectsInvalidPort 验证非法配置端口直接报错。
 func TestListenRejectsInvalidPort(t *testing.T) {
 	for _, port := range []int{0, -1, 70000} {
-		if _, _, err := Listen(port, true); err == nil {
+		if _, _, err := Listen(port, true, ""); err == nil {
 			t.Fatalf("Listen(%d) expected error", port)
 		}
+	}
+}
+
+// TestListenExactSuccess 验证 ListenExact 精确绑定 0.0.0.0:<port>。
+func TestListenExactSuccess(t *testing.T) {
+	port := freePort(t)
+	ln, err := ListenExact(port)
+	if err != nil {
+		t.Fatalf("ListenExact(%d) = %v", port, err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	if addr := ln.Addr().(*net.TCPAddr); addr.Port != port || !addr.IP.IsUnspecified() {
+		t.Fatalf("addr = %v", addr)
+	}
+}
+
+// TestListenExactNoFallback 验证 ListenExact 失败时返回错误，不回落临时端口。
+func TestListenExactNoFallback(t *testing.T) {
+	blocker, err := net.Listen("tcp4", "0.0.0.0:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = blocker.Close() })
+	port := blocker.Addr().(*net.TCPAddr).Port
+	ln, err := ListenExact(port)
+	if err == nil {
+		_ = ln.Close()
+		t.Fatalf("ListenExact(%d) should fail while blocked", port)
 	}
 }

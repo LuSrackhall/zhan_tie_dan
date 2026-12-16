@@ -1,5 +1,5 @@
 // 网络设置的共享状态：数据安全页与手机扫码海报页共用同一份端口数据与保存逻辑。
-// 修改端口需要重启应用生效；确认文案必须明确提示已打印的二维码海报会失效。
+// 修改端口需要「重启此工作目录业务服务」生效；确认文案必须明确提示已打印的二维码海报会失效。
 
 import { computed, ref } from "vue";
 import {
@@ -15,7 +15,7 @@ export const NETWORK_PORT_MAX = 65535;
 
 /** 修改端口前的确认文案（验收依赖「已打印的二维码海报将失效」这句话）。 */
 export function portChangeConfirmText(port: number): string {
-  return `确定将端口修改为 ${port} 吗？修改后已打印的二维码海报将失效；重启应用后请重新打印二维码海报。`;
+  return `确定将端口修改为 ${port} 吗？修改后已打印的二维码海报将失效；重启此工作目录业务服务后请重新打印二维码海报。`;
 }
 
 function networkErrorMessage(err: unknown, fallback: string): string {
@@ -72,7 +72,7 @@ async function save(portInput: string): Promise<boolean> {
   try {
     const updated = await setNetworkPort(port);
     network.value = updated;
-    notice.value = `端口已保存为 ${updated.port}，重启应用后生效；请重启后重新打印二维码海报。`;
+    notice.value = `端口已保存为 ${updated.port}，请点「重启此工作目录业务服务」使其生效；生效后重新打印二维码海报。`;
     return true;
   } catch (err) {
     error.value = networkErrorMessage(err, "保存端口失败，请稍后重试");

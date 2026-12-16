@@ -1781,6 +1781,48 @@ body,
   word-break: break-all;
 }
 
+.data-dir-list {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.data-dir-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-btn);
+}
+
+.data-dir-item-path {
+  flex: 1 1 100%;
+  font-size: 0.8rem;
+  word-break: break-all;
+}
+
+.data-dir-badge,
+.data-dir-running {
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 0.72rem;
+}
+
+.data-dir-running {
+  color: #1d6b3a;
+  background: #e4f5e9;
+}
+
+.data-dir-default-badge {
+  color: #6b4e00;
+  background: #fbf1d3;
+}
+
 .data-backup-dir {
   margin-top: 12px;
   word-break: break-all;
@@ -2146,4 +2188,143 @@ body,
     page-break-after: avoid;
     break-after: avoid;
   }
+}
+
+/* ---------- 工作目录切换器（v0.7.6 补充 2） ---------- */
+
+.workdir-switcher {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.workdir-switcher-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid #c9c2ad;
+  border-radius: 6px;
+  background: #fff;
+  color: #2b2a26;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.workdir-switcher-label {
+  color: #6b6658;
+}
+
+.workdir-switcher-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  z-index: 30;
+  min-width: 320px;
+  max-height: 360px;
+  overflow-y: auto;
+  border: 1px solid #c9c2ad;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+}
+
+.workdir-switcher-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 12px;
+  border: none;
+  border-bottom: 1px solid #eee8d8;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+}
+
+.workdir-switcher-item:hover {
+  background: #f4f0e4;
+}
+
+.workdir-switcher-item.is-current {
+  font-weight: 600;
+}
+
+.workdir-switcher-item-name {
+  font-weight: 600;
+}
+
+.workdir-switcher-item-path {
+  color: #6b6658;
+  font-size: 12px;
+  word-break: break-all;
+}
+
+.workdir-switcher-current-badge,
+.workdir-switcher-running {
+  border-radius: 4px;
+  padding: 1px 6px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.workdir-switcher-current-badge {
+  background: #e7f1ec;
+  color: #2f5d50;
+}
+
+.workdir-switcher-running {
+  background: #f3e9c8;
+  color: #6a5417;
+}
+
+.workdir-switcher-error {
+  margin: 6px 12px;
+  color: #b23a2b;
+  font-size: 12px;
+}
+
+/* ---------- 工作目录业务服务错误横幅（v0.7.6 补充 3） ---------- */
+
+.port-error-banner {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  background: var(--warning-soft);
+  border: 1px solid rgb(138 90 18 / 40%);
+  border-left: 4px solid var(--warning);
+  border-radius: var(--radius-btn);
+  color: var(--warning);
+  font-size: 0.86rem;
+  line-height: 1.55;
+}
+
+.port-error-banner .port-error-text {
+  min-width: 0;
+}
+
+.port-error-banner .btn {
+  flex: none;
+  margin-left: auto;
+  background: var(--paper);
+}
+
+.workdir-port-state,
+.workdir-error {
+  font-size: 12px;
+  color: #6b6658;
+}
+
+.workdir-error {
+  color: #b23a2b;
+}
+
+.workdir-switcher-item-state,
+.workdir-switcher-item-port {
+  color: #6b6658;
+  font-size: 12px;
+  white-space: nowrap;
 }

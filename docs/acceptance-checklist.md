@@ -222,7 +222,7 @@ python3 -I scripts/package-acceptance.py --tag v0.0.0 \
 ## K. 数据安全（v0.7.0 新增）
 
 > 目标：确认「数据安全」页的占用查看与备份/导入/更换数据目录行为与实现计划
-> 一致。导入与更换数据目录均**重启应用后生效**；备份包是**明文 zip**（含全部
+> 一致。导入**重启应用后生效**；备份包是**明文 zip**（含全部
 > 单据与设置），演练请使用演示数据并妥善保管备份文件。
 
 | 编号 | 步骤 | 预期结果 | 实测结果 |
@@ -244,15 +244,15 @@ python3 -I scripts/package-acceptance.py --tag v0.0.0 \
 
 > 目标：确认桌面模式使用**固定端口**语义——端口被占用时不再静默顺延，手机入口
 > 只在配置端口上可用；端口可在界面查看/修改，修改必须提示「已打印的二维码海报
-> 将失效」且重启后生效；`ZTD_HTTP_PORT` 覆盖时界面只读。
+> 将失效」且「重启此工作目录业务服务」后生效；`ZTD_HTTP_PORT` 覆盖时界面只读。
 
 | 编号 | 步骤 | 预期结果 | 实测结果 |
 |---|---|---|---|
 | L-1 | 打开「数据安全」页，查看「网络设置」区块 | 显示 `.network-settings`；`.network-port-current` 含配置端口与当前生效端口（默认均为 6680）；`.network-port-source` 显示「配置文件（config）」；修改端口输入框（1024–65535）与「保存端口」按钮可用 | |
-| L-2 | 在「网络设置」输入新端口（如 6700）并点「保存端口」，先在确认框点「取消」，再重复并点「确定」 | 第一次取消后不发请求、端口不变；第二次确认框文案必须含「已打印的二维码海报将失效」；确认后保存成功并显示「端口已保存为 6700，重启应用后生效；请重启后重新打印二维码海报。」；重启后生效端口变为 6700 | |
+| L-2 | 在「网络设置」输入新端口（如 6700）并点「保存端口」，先在确认框点「取消」，再重复并点「确定」 | 第一次取消后不发请求、端口不变；第二次确认框文案必须含「已打印的二维码海报将失效」；确认后保存成功并显示「端口已保存为 6700，请点「重启此工作目录业务服务」使其生效；生效后重新打印二维码海报。」；点 `.network-restart-service` 后生效端口变为 6700 | |
 | L-3 | 打开「手机填单」海报页，查看端口区 | 出现 `.poster-port`（配置端口与当前生效端口）与「修改端口」按钮；修改流程复用同一确认文案与重启提示 | |
-| L-4 | 用其它程序占住配置端口（如 6680）后启动桌面程序 | 桌面窗口正常打开；页面顶部出现 `.port-conflict-banner`，文案为「端口 6680 被占用，手机扫码填单当前不可用……」（`GET /api/app/info` 的 `port_conflict=port_in_use`、`lan_available=false`）；服务仅监听 `127.0.0.1` 临时回环端口，局域网其它设备无法访问；`GET /api/qrcode.png` 返回 503 `port_conflict`；释放端口并重启后恢复正常 | |
-| L-5 | 在第一个实例运行时再次双击启动程序（双开） | 第二个实例窗口提示「粘贴单已在运行。请使用已打开的窗口；如需重新打开，请先关闭正在运行的实例。」（`port_conflict=already_running`）；二维码入口不可用；关闭第二个实例不影响第一个 | |
+| L-4 | 用其它程序占住某工作目录的配置端口（如 6680）后启动桌面程序 | 该工作目录业务服务不启动（state=port_in_use、effective_port=0、不回落），主窗口 `.port-error-banner[role=alert]` 显示 port_in_use 错误与处理指引（关程序/换端口/重试）；其它工作目录照常；该目录 `GET /api/qrcode.png` 返回 503 `port_conflict`；按指引处理后 `.port-error-retry` 可恢复 | |
+| L-5 | 在第一个实例运行时再次双击启动程序（同一数据目录） | v0.7.6 补充 3 起为全局唯一客户端：已有主窗口（含托盘隐藏）被唤起置前，第二个进程立即退出，无第二窗口/服务；见 O-18..O-31 | |
 | L-6 | 设置 `ZTD_HTTP_PORT`（如 9100）后启动，打开「数据安全 → 网络设置」并尝试修改 | `.network-port-source` 显示「环境变量 ZTD_HTTP_PORT（env）」；输入框与「保存端口」均禁用；直接调 `PUT /api/settings/network` 返回 409 `env_override`，配置文件不被改写 | |
 | L-7 | 以 `-headless` 启动并占住配置端口 | headless 保留原有 10 个端口顺延行为，启动日志输出配置端口、实际端口与冲突状态；`/api/app/info` 的 `effective_port` 为实际端口 | |
 
@@ -279,6 +279,29 @@ python3 -I scripts/package-acceptance.py --tag v0.0.0 \
 |---|---|---|---|
 | N-1 | 启动非 headless 桌面程序 → 关闭主窗口 → 查看进程与 `curl http://127.0.0.1:<端口>/api/app/info` → 托盘菜单点「打开主窗口」 → 托盘菜单点「退出」 | 窗口消失但进程仍在、`/api/app/info` 仍返回 200；托盘有图标，菜单有「打开主窗口」「退出」；点「打开主窗口」窗口恢复；点「退出」后进程结束 | macOS 27.2 图形会话（2026-12-15）：通过（托盘菜单含「打开主窗口」「退出」；关窗后窗口消失、进程仍在、`/api/app/info` 仍返回 200；「打开主窗口」窗口恢复；「退出」进程结束）。Windows：未验证（无 Windows 真机）；Linux：未验证（无 Linux 真机） |
 
+## O. 全局唯一客户端 + 每工作目录业务服务（v0.7.6 补充 3 最终模型）
+
+> 目标：确认「客户端 = 全局唯一的窗口生命周期；业务服务 = 每个工作目录一套」。
+> 补充 3 取代 Addendum 1/2 的按数据目录多实例/多窗口/`--data-dir` 新进程模型。
+> 以下对应 requirements 补充 3 的 S-1..S-14 验收矩阵。
+
+| 编号 | 步骤 | 预期结果 | 实测结果 |
+|---|---|---|---|
+| O-18 | 全新安装，无绑定 | 主窗口内出现工作目录选择页；新建（选文件夹→起名→可设默认）后该工作目录业务服务起在它的配置端口（默认 6680），进入主界面（S-1）  | 未做（无 GUI 会话）；自动化等价断言见 plans/data-dir-binding-v1/evidence/ztd-cpjsc/manual-O-acceptance.md |
+| O-19 | 已有多个工作目录冷启动 | 所有已绑定工作目录的业务服务各自起在各自配置端口；选择页逐项显示端口与状态（S-2）  | 未做（无 GUI 会话）；自动化等价断言见 plans/data-dir-binding-v1/evidence/ztd-cpjsc/manual-O-acceptance.md |
+| O-20 | 顶栏切换工作目录 | 同一窗口立即切到该目录的界面/接口（数据、模板、设置全是该目录的），不新窗口、不新进程、不重启（S-3）  | 未做（无 GUI 会话）；自动化等价断言见 plans/data-dir-binding-v1/evidence/ztd-cpjsc/manual-O-acceptance.md |
+| O-21 | 客户端已运行时再次双击/快捷方式/带 `--data-dir` | 已有主窗口恢复并置前；无第二进程、无第二窗口；当前工作目录不变（S-4）  | 未做（无 GUI 会话）；自动化等价断言见 plans/data-dir-binding-v1/evidence/ztd-cpjsc/manual-O-acceptance.md |
+| O-22 | 两个工作目录分别配 6680 / 6681 | 各自 running，互不干扰，二维码分别带各自端口（S-5）  | 未做（无 GUI 会话）；自动化等价断言见 plans/data-dir-binding-v1/evidence/ztd-cpjsc/manual-O-acceptance.md |
+| O-23 | 改大端端口保存（配置=新，服务还在旧） | 该工作目录持续显示 restart_required 错误 +「重启此工作目录业务服务」；点击后按新端口重起成功，提示消失；二维码用新端口（S-6）  | 未做（无 GUI 会话）；自动化等价断言见 plans/data-dir-binding-v1/evidence/ztd-cpjsc/manual-O-acceptance.md |
+| O-24 | 改到一个被其它程序占用的端口并重启服务 | 不回落；显示 port_in_use 错误与处理指引（关程序 / 换端口 / 重试）；其它工作目录不受影响（S-7）  | 未做（无 GUI 会话）；自动化等价断言见 plans/data-dir-binding-v1/evidence/ztd-cpjsc/manual-O-acceptance.md |
+| O-25 | 启动时配置端口被其它程序占用 | 该工作目录不启动，主窗口可见错误指引；其它工作目录照常运行；不能生成该目录二维码（S-8）  | 未做（无 GUI 会话）；自动化等价断言见 plans/data-dir-binding-v1/evidence/ztd-cpjsc/manual-O-acceptance.md |
+| O-26 | 两个工作目录配置了同一端口 | 两者都标 port_conflict_workdir（指名对方）并要求改其一；不悄悄让一个赢；保存端口时直接拒绝同值（S-9）  | 未做（无 GUI 会话）；自动化等价断言见 plans/data-dir-binding-v1/evidence/ztd-cpjsc/manual-O-acceptance.md |
+| O-27 | 工作目录业务服务失败时切换/使用别的工作目录 | 正常切换、正常使用，无连带失败（S-10）  | 未做（无 GUI 会话）；自动化等价断言见 plans/data-dir-binding-v1/evidence/ztd-cpjsc/manual-O-acceptance.md |
+| O-28 | 新建/重命名/设默认/移除工作目录 | 新建即起服务；重命名/设默认即时；移除先停服务、只删登记不删文件（S-11）  | 未做（无 GUI 会话）；自动化等价断言见 plans/data-dir-binding-v1/evidence/ztd-cpjsc/manual-O-acceptance.md |
+| O-29 | 关窗到托盘 / 退出 | 托盘期所有业务服务仍在；退出后全停，下次启动重新起（S-12）  | 未做（无 GUI 会话）；自动化等价断言见 plans/data-dir-binding-v1/evidence/ztd-cpjsc/manual-O-acceptance.md |
+| O-30 | 从 v0.7.5 升级 | 旧指针/默认数据自动成为唯一工作目录；不丢数据；首次进入选择页（S-13）  | 未做（无 GUI 会话）；自动化等价断言见 plans/data-dir-binding-v1/evidence/ztd-cpjsc/manual-O-acceptance.md |
+| O-31 | `-headless` 测试路径 | 行为不变：单目录单服务、无 SingleInstance（S-14）  | 未做（无 GUI 会话）；自动化等价断言见 plans/data-dir-binding-v1/evidence/ztd-cpjsc/manual-O-acceptance.md |
+
 ## 结果汇总
 
 | 分区 | 通过 | 失败 | 备注 |
@@ -297,6 +320,7 @@ python3 -I scripts/package-acceptance.py --tag v0.0.0 \
 | L 网络设置与固定端口 | | | |
 | M v0.7.3 真机回归 | | | |
 | N 托盘常驻 | | | |
+| O 全局唯一客户端 + 每工作目录业务服务 | | | |
 
 验收结论：☐ 通过　☐ 有条件通过（附问题清单）　☐ 不通过
 

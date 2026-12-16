@@ -1841,6 +1841,9 @@ async function main() {
         if (!["env", "pointer", "default"].includes(info.data_dir_source)) {
           throw new Error(`GET /api/data/info 的 data_dir_source 应为 env/pointer/default，实际 ${JSON.stringify(info.data_dir_source)}`);
         }
+        if (info.data_dir_bound !== true) {
+          throw new Error(`GET /api/data/info 的 data_dir_bound 应为 true，实际 ${JSON.stringify(info.data_dir_bound)}`);
+        }
         if (!Number.isInteger(info.slip_count) || info.slip_count <= 0) {
           throw new Error(`GET /api/data/info 的 slip_count 应大于 0，实际 ${info.slip_count}`);
         }
@@ -1850,6 +1853,50 @@ async function main() {
         const dirPath = (await page.locator(".data-safety .data-dir-path").innerText()).trim();
         if (dirPath !== info.data_dir) {
           throw new Error(`数据安全页的数据目录应为 ${info.data_dir}，实际 ${dirPath}`);
+        }
+        const dirsResp = await fetch(`${base}/api/data/dirs`);
+        if (!dirsResp.ok) {
+          throw new Error(`GET /api/data/dirs 失败：HTTP ${dirsResp.status} ${await dirsResp.text()}`);
+        }
+        const dirsBody = await dirsResp.json();
+        if (dirsBody.current !== info.data_dir || !Array.isArray(dirsBody.dirs)) {
+          throw new Error(`GET /api/data/dirs 响应不符：${JSON.stringify(dirsBody)}`);
+        }
+        for (const item of dirsBody.dirs) {
+          if (typeof item.path !== "string" || typeof item.name !== "string" || item.name === "" || typeof item.is_default !== "boolean" || typeof item.is_current !== "boolean" || typeof item.in_use !== "boolean") {
+            throw new Error(`GET /api/data/dirs 的 dirs 元素不符：${JSON.stringify(item)}`);
+          }
+        }
+        const workdirsResp = await fetch(`${base}/api/workdirs`);
+        if (!workdirsResp.ok) {
+          throw new Error(`GET /api/workdirs 失败：HTTP ${workdirsResp.status} ${await workdirsResp.text()}`);
+        }
+        const workdirsBody = await workdirsResp.json();
+        if (!Array.isArray(workdirsBody.workdirs) || workdirsBody.workdirs.length === 0) {
+          throw new Error(`GET /api/workdirs 的 workdirs 不应为空：${JSON.stringify(workdirsBody)}`);
+        }
+        for (const item of workdirsBody.workdirs) {
+          if (typeof item.path !== "string" || typeof item.state !== "string" || typeof item.configured_port !== "number" || typeof item.effective_port !== "number") {
+            throw new Error(`GET /api/workdirs 的 workdirs 元素不符：${JSON.stringify(item)}`);
+          }
+        }
+        if (workdirsBody.workdirs[0].state !== "running") {
+          throw new Error(`headless 正常监听下 workdir state 应为 running：${JSON.stringify(workdirsBody.workdirs[0])}`);
+        }
+        if (!(await page.locator(".data-safety .data-dir-manager").isVisible())) {
+          throw new Error("数据安全页缺少 .data-dir-manager 数据目录管理区块");
+        }
+        if (!(await page.locator(".data-safety .data-dir-manager .data-dir-add").count())) {
+          throw new Error("数据目录管理缺少 .data-dir-add 添加数据目录… 按钮");
+        }
+        if (!(await page.locator(".data-safety .workdir-manager .workdir-rename").count())) {
+          throw new Error("工作目录管理缺少 .workdir-rename 重命名按钮");
+        }
+        if (!(await page.locator(".app-header .workdir-switcher").count())) {
+          throw new Error("主窗口顶栏缺少 .workdir-switcher 工作目录切换器");
+        }
+        if ((await page.locator(".data-safety .change-data-dir").count()) > 0) {
+          throw new Error("数据安全页不应再出现旧的 .change-data-dir 更换数据目录入口");
         }
         const infoText = (await page.locator(".data-safety .data-info").innerText()).replace(/\s+/g, " ").trim();
         if (!infoText.includes("目录来源")) {
@@ -1938,6 +1985,9 @@ async function main() {
         }
         if (appInfo.port_conflict !== "" || appInfo.lan_available !== true) {
           throw new Error(`headless 正常监听下 port_conflict 应为空且 lan_available=true，实际 ${JSON.stringify(appInfo)}`);
+        }
+        if (!appInfo.service_state || appInfo.service_state.state !== "running") {
+          throw new Error(`GET /api/app/info 的 service_state 应为 running：${JSON.stringify(appInfo.service_state)}`);
         }
 
         const networkResp = await fetch(`${base}/api/settings/network`);

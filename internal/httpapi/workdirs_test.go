@@ -1,0 +1,94 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/LuSrackhall/zhan_tie_dan/internal/workstate"
+)
+
+type fakeWorkdirs struct {
+	states    []workstate.ServiceState
+	active    string
+	switchFn  func(string) (string, error)
+	restartFn func(string) (workstate.ServiceState, error)
+	started   []string
+	stopped   []string
+}
+
+func (f *fakeWorkdirs) List() []workstate.ServiceState { return f.states }
+func (f *fakeWorkdirs) Active() string                 { return f.active }
+func (f *fakeWorkdirs) Switch(path string) (string, error) {
+	if f.switchFn != nil {
+		return f.switchFn(path)
+	}
+	f.active = path
+	return "http://127.0.0.1:6680/app/", nil
+}
+func (f *fakeWorkdirs) Restart(path string) (workstate.ServiceState, error) {
+	if f.restartFn != nil {
+		return f.restartFn(path)
+	}
+	return workstate.ServiceState{Path: path, State: workstate.StateRunning, ConfiguredPort: 6680, EffectivePort: 6680}, nil
+}
+func (f *fakeWorkdirs) Start(path string) error { f.started = append(f.started, path); return nil }
+func (f *fakeWorkdirs) Stop(path string) error  { f.stopped = append(f.stopped, path); return nil }
+
+func TestWorkdirsList(t *testing.T) {
+	withTestUserConfigDir(t)
+	dir := t.TempDir()
+	fw := &fakeWorkdirs{
+		active: dir,
+		states: []workstate.ServiceState{{Path: dir, Name: "当前", ConfiguredPort: 6680, EffectivePort: 6680, State: workstate.StateRunning}},
+	}
+	env := newTestEnv(t, func(opts *Options) { opts.Workdirs = fw })
+	rec := env.do(newRequest(http.MethodGet, "/api/workdirs", "", loopbackAddr))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var got workdirsJSON
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Active != dir || len(got.Workdirs) != 1 || got.Workdirs[0].State != "running" || !got.Workdirs[0].IsCurrent {
+		t.Fatalf("workdirs = %+v", got)
+	}
+}
+
+func TestWorkdirsSwitchAndRestart(t *testing.T) {
+	withTestUserConfigDir(t)
+	env := newTestEnv(t, func(opts *Options) { opts.Workdirs = &fakeWorkdirs{} })
+	rec := env.do(postJSON("/api/workdirs/switch", `{"path":"/tmp/a"}`, loopbackAddr))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "desktop_url") {
+		t.Fatalf("switch = %d, %s", rec.Code, rec.Body.String())
+	}
+	rec = env.do(postJSON("/api/workdirs/service/restart", `{"path":"/tmp/a"}`, loopbackAddr))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"state":"running"`) || !strings.Contains(rec.Body.String(), `"desktop_url":"http://127.0.0.1:6680/app/"`) {
+		t.Fatalf("restart = %d, %s", rec.Code, rec.Body.String())
+	}
+	// 非回环来源不可访问（adminOnly）。
+	rec = env.do(newRequest(http.MethodGet, "/api/workdirs", "", lanAddr))
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("lan /api/workdirs = %d, want 403", rec.Code)
+	}
+}
+
+func TestQRCodeBlockedByWorkdirState(t *testing.T) {
+	withTestUserConfigDir(t)
+	dir := ""
+	env := newTestEnv(t, func(opts *Options) {
+		dir = opts.Config.DataDir
+		opts.Workdirs = &fakeWorkdirs{states: []workstate.ServiceState{{Path: dir, ConfiguredPort: 6680, EffectivePort: 0, State: workstate.StatePortInUse, ErrorCode: "port_in_use"}}}
+	})
+	rec := env.do(newRequest(http.MethodGet, "/api/qrcode.png", "", loopbackAddr))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("qrcode while not running = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"port_conflict"`) || !strings.Contains(rec.Body.String(), `"service_state"`) {
+		t.Fatalf("qrcode body = %s", rec.Body.String())
+	}
+	_ = httptest.NewRecorder
+}

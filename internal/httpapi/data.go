@@ -16,6 +16,7 @@ import (
 	"github.com/LuSrackhall/zhan_tie_dan/internal/datafs"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/store"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/version"
+	"github.com/LuSrackhall/zhan_tie_dan/internal/workstate"
 )
 
 // maxBackupUpload 是 save-backup 桌面桥接允许的备份大小上限。
@@ -25,6 +26,7 @@ const maxBackupUpload = 1 << 30 // 1 GiB
 type dataInfoJSON struct {
 	DataDir       string `json:"data_dir"`
 	DataDirSource string `json:"data_dir_source"`
+	DataDirBound  bool   `json:"data_dir_bound"`
 	DBBytes       int64  `json:"db_bytes"`
 	ConfigBytes   int64  `json:"config_bytes"`
 	FontsBytes    int64  `json:"fonts_bytes"`
@@ -61,6 +63,7 @@ func (s *Server) handleDataInfo(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, dataInfoJSON{
 		DataDir:       s.cfg.DataDir,
 		DataDirSource: dataDirSource,
+		DataDirBound:  dataDirSource != config.DataDirSourceDefault,
 		DBBytes:       dbBytes,
 		ConfigBytes:   configBytes,
 		FontsBytes:    fontsBytes,
@@ -152,18 +155,11 @@ func (s *Server) handleDataChangeDir(w http.ResponseWriter, r *http.Request) {
 	}
 	target, err := datafs.ValidateChangeDir(req.Path)
 	if err != nil {
-		switch {
-		case errors.Is(err, datafs.ErrDatabaseTooNew):
-			writeError(w, http.StatusBadRequest, "database_too_new", err.Error())
-		case errors.Is(err, datafs.ErrInvalidDatabase):
-			writeError(w, http.StatusBadRequest, "invalid_database", err.Error())
-		case errors.Is(err, datafs.ErrInvalidConfig):
-			writeError(w, http.StatusBadRequest, "invalid_config", err.Error())
-		case errors.Is(err, datafs.ErrNotWritable):
-			writeError(w, http.StatusBadRequest, "not_writable", err.Error())
-		default:
-			writeError(w, http.StatusBadRequest, "invalid_path", err.Error())
-		}
+		writeDataDirValidationError(w, err)
+		return
+	}
+	if st, ok := s.workdirStateForPath(target); ok && st.State == workstate.StateRunning {
+		writeError(w, http.StatusConflict, "data_dir_in_use", "该数据目录正在被另一实例使用，请换一个目录")
 		return
 	}
 	if err := s.writeDataDirPointer(target); err != nil {

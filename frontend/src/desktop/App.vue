@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import AppHeader from "./components/AppHeader.vue";
-import { getAppInfo, type AppInfo, type Slip } from "./api";
+import { getWorkdirs, restartWorkdirService, type Slip, type WorkdirServiceState, type WorkdirsInfo } from "./api";
 import { useTemplateSettings } from "./templates";
 import DataSafety from "./views/DataSafety.vue";
 import MobileEntry from "./views/MobileEntry.vue";
@@ -23,19 +23,61 @@ const view = ref<View>({ name: "list" });
 const listVersion = ref(0);
 const { refresh, color } = useTemplateSettings();
 
-// 端口冲突状态在启动时读取一次：冲突只会因重启应用而改变，不需要轮询。
-const appInfo = ref<AppInfo | null>(null);
+// 工作目录业务服务状态（GET /api/workdirs 轮询：状态会因改端口/重启服务而变）。
+const workdirsInfo = ref<WorkdirsInfo | null>(null);
+let workdirTimer: number | undefined;
 
-const conflictMessage = computed(() => {
-  const info = appInfo.value;
-  if (!info || info.port_conflict === "") {
+const currentService = computed<WorkdirServiceState | null>(() => {
+  const info = workdirsInfo.value;
+  if (!info) {
+    return null;
+  }
+  return info.workdirs.find((item) => item.is_current) ?? info.workdirs.find((item) => item.path === info.active) ?? null;
+});
+
+const serviceMessage = computed(() => {
+  const st = currentService.value;
+  if (!st || st.state === "running") {
     return "";
   }
-  if (info.port_conflict === "already_running") {
-    return "粘贴单已在运行。请使用已打开的窗口；如需重新打开，请先关闭正在运行的实例。";
+  switch (st.state) {
+    case "port_in_use":
+      return `端口 ${st.configured_port} 被其它程序占用，手机扫码填单不可用。请关闭占用该端口的程序，或到 数据安全 → 网络设置 换一个端口，然后点「重启此工作目录业务服务」。`;
+    case "port_conflict_workdir":
+      return `与工作目录「${st.conflict_with}」的端口 ${st.configured_port} 冲突，请到 数据安全 → 网络设置 改其中一个端口。`;
+    case "restart_required":
+      return `端口已改为 ${st.configured_port}，当前服务仍用 ${st.effective_port}。点「重启此工作目录业务服务」后生效。`;
+    case "error":
+      return st.error_detail || st.error_code || "工作目录业务服务异常";
+    default:
+      return st.error_detail || "工作目录业务服务未运行";
   }
-  return `端口 ${info.configured_port} 被占用，手机扫码填单当前不可用。请关闭占用该端口的程序后重启，或在「数据安全 → 网络设置」更换端口。`;
 });
+
+async function loadWorkdirs(): Promise<void> {
+  try {
+    workdirsInfo.value = await getWorkdirs();
+  } catch {
+    // 服务状态读不到时不阻塞主流程。
+  }
+}
+
+async function retryService(): Promise<void> {
+  const st = currentService.value;
+  if (!st) {
+    return;
+  }
+  try {
+    const next = await restartWorkdirService(st.path);
+    if (next.desktop_url) {
+      window.location.assign(next.desktop_url);
+      return;
+    }
+  } catch {
+    // 重启请求失败：回读状态，让横幅显示当前错误。
+  }
+  await loadWorkdirs();
+}
 
 // 预印色是全局 CSS 变量：设置加载或保存后同步到根元素，桌面端预印元素即时变色。
 watch(
@@ -71,18 +113,17 @@ function showData(): void {
   view.value = { name: "data" };
 }
 
-async function loadAppInfo(): Promise<void> {
-  try {
-    appInfo.value = await getAppInfo();
-  } catch {
-    // 冲突横幅属于启动增强提示：读取失败时保持隐藏，不影响主流程。
-  }
-}
-
 // 顶栏的模板切换与模板设置页共用同一份设置。
 onMounted(() => {
   void refresh();
-  void loadAppInfo();
+  void loadWorkdirs();
+  workdirTimer = window.setInterval(() => void loadWorkdirs(), 3000);
+});
+
+onBeforeUnmount(() => {
+  if (workdirTimer !== undefined) {
+    window.clearInterval(workdirTimer);
+  }
 });
 </script>
 
@@ -97,12 +138,25 @@ onMounted(() => {
 
     <main class="app-main">
       <div
-        v-if="conflictMessage !== '' && view.name !== 'mobile'"
-        class="port-conflict-banner"
+        v-if="serviceMessage !== '' && view.name !== 'mobile'"
+        class="port-error-banner"
         role="alert"
       >
-        <span class="port-conflict-text">{{ conflictMessage }}</span>
-        <button type="button" class="btn btn-small" @click="showData">前往网络设置</button>
+        <span class="port-error-text">{{ serviceMessage }}</span>
+        <button type="button" class="btn btn-small port-error-retry" @click="retryService">
+          重试启动该工作目录服务
+        </button>
+        <button
+          v-if="currentService?.state === 'restart_required'"
+          type="button"
+          class="btn btn-small port-error-restart-service"
+          @click="retryService"
+        >
+          重启此工作目录业务服务
+        </button>
+        <button type="button" class="btn btn-small port-error-change-port" @click="showData">
+          前往网络设置
+        </button>
       </div>
       <SlipList
         v-if="view.name === 'list'"

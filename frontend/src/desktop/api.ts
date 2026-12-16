@@ -144,11 +144,62 @@ export interface AppInfo {
   port_conflict: PortConflict;
   /** 局域网手机入口是否可用（冲突时为 false）。 */
   lan_available: boolean;
+  /** 数据目录是否已绑定（data_dir_source != "default"）。 */
+  data_dir_bound: boolean;
+  /** 当前工作目录业务服务状态（GET /api/workdirs 同形）。 */
+  service_state?: WorkdirServiceState;
 }
 
 /** 读取程序信息与端口状态（GET /api/app/info，管理类接口，仅本机可用）。 */
 export function getAppInfo(): Promise<AppInfo> {
   return requestJSON("/api/app/info");
+}
+
+/** 工作目录业务服务状态：running / port_in_use / port_conflict_workdir / restart_required / error。 */
+export type WorkdirServiceStatus = "running" | "port_in_use" | "port_conflict_workdir" | "restart_required" | "error" | string;
+
+/** 一个工作目录业务服务的状态（GET /api/workdirs 的 workdirs 元素）。 */
+export interface WorkdirServiceState {
+  path: string;
+  name: string;
+  is_default: boolean;
+  is_current: boolean;
+  configured_port: number;
+  effective_port: number;
+  state: WorkdirServiceStatus;
+  error_code: string;
+  error_detail: string;
+  conflict_with: string;
+}
+
+/** 工作目录业务服务状态表（GET /api/workdirs）。 */
+export interface WorkdirsInfo {
+  active: string;
+  workdirs: WorkdirServiceState[];
+}
+
+/** 读取全部工作目录业务服务状态（管理类接口，仅本机可用）。 */
+export function getWorkdirs(): Promise<WorkdirsInfo> {
+  return requestJSON("/api/workdirs");
+}
+
+/** 同窗口切换到另一个工作目录：返回 desktop_url，调用方 window.location.assign。 */
+export function switchWorkdir(path: string): Promise<{ ok: boolean; desktop_url: string }> {
+  return requestJSON("/api/workdirs/switch", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path }),
+  });
+}
+
+/** 重启此工作目录业务服务（只停/起该目录服务，重读配置并试新端口）；成功后 desktop_url 为新端口页面。 */
+export type WorkdirServiceRestart = WorkdirServiceState & { desktop_url: string };
+export function restartWorkdirService(path: string): Promise<WorkdirServiceRestart> {
+  return requestJSON("/api/workdirs/service/restart", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path }),
+  });
 }
 
 /** 网络设置（GET/PUT /api/settings/network）。 */
@@ -158,7 +209,7 @@ export interface NetworkSettings {
   /** 当前实际监听端口。 */
   effective_port: number;
   port_source: PortSource;
-  /** 配置端口与生效端口不一致时为 true，需重启应用生效。 */
+  /** 配置端口与生效端口不一致时为 true，需「重启此工作目录业务服务」生效。 */
   restart_required: boolean;
 }
 
@@ -167,7 +218,7 @@ export function getNetworkSettings(): Promise<NetworkSettings> {
   return requestJSON("/api/settings/network");
 }
 
-/** 保存端口（PUT /api/settings/network）；重启应用后生效。 */
+/** 保存端口（PUT /api/settings/network）；保存后由「重启此工作目录业务服务」生效。 */
 export function setNetworkPort(port: number): Promise<NetworkSettings> {
   return requestJSON("/api/settings/network", {
     method: "PUT",
@@ -307,6 +358,8 @@ export interface DataInfo {
   data_dir: string;
   /** 数据目录来源：env（环境变量）、pointer（指针文件）或 default（平台默认）。 */
   data_dir_source: string;
+  /** 数据目录是否已绑定：data_dir_source != "default"。 */
+  data_dir_bound: boolean;
   db_bytes: number;
   config_bytes: number;
   fonts_bytes: number;
@@ -329,6 +382,69 @@ export interface DataInfo {
 /** 读取数据目录占用与单据概况（管理类接口，仅本机可用）。 */
 export function getDataInfo(): Promise<DataInfo> {
   return requestJSON("/api/data/info");
+}
+
+/** 已绑定数据目录项（GET /api/data/dirs 的 dirs 元素，含业务服务状态字段）。 */
+export interface DataDirBinding {
+  path: string;
+  name: string;
+  is_default: boolean;
+  is_current: boolean;
+  in_use: boolean;
+  configured_port: number;
+  effective_port: number;
+  state: WorkdirServiceStatus;
+  error_code: string;
+  error_detail: string;
+  conflict_with: string;
+}
+
+/** 数据目录注册表（GET /api/data/dirs）。 */
+export interface DataDirsInfo {
+  current: string;
+  default: string;
+  dirs: DataDirBinding[];
+}
+
+/** 读取数据目录注册表（管理类接口，仅本机可用）。 */
+export function getDataDirs(): Promise<DataDirsInfo> {
+  return requestJSON("/api/data/dirs");
+}
+
+/** 把一个数据目录加入注册表（先经 ValidateChangeDir 校验）。 */
+export function addDataDir(path: string, name = ""): Promise<{ added: boolean; path: string }> {
+  return requestJSON("/api/data/dirs", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path, name }),
+  });
+}
+
+/** 重命名一个已绑定工作目录。 */
+export function renameDataDir(path: string, name: string): Promise<{ renamed: boolean }> {
+  return requestJSON("/api/data/dirs/rename", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path, name }),
+  });
+}
+
+/** 把已绑定数据目录设为默认数据目录。 */
+export function setDefaultDataDir(path: string): Promise<{ default: string }> {
+  return requestJSON("/api/data/dirs/default", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path }),
+  });
+}
+
+/** 移除一个数据目录绑定（只删绑定，不删数据文件）。 */
+export function removeDataDir(path: string): Promise<{ removed: boolean }> {
+  return requestJSON("/api/data/dirs/remove", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path }),
+  });
 }
 
 /** 导出备份得到的 zip 内容与建议文件名。 */

@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
-import { ApiError, getAppInfo } from "../api";
+import { computed, onMounted, ref } from "vue";
+import { ApiError, getAppInfo, getWorkdirs, switchWorkdir, type WorkdirServiceState } from "../api";
 import { useTemplateSettings } from "../templates";
 
 defineProps<{ active: "list" | "form" | "preview" | "settings" | "mobile" | "data" }>();
@@ -13,6 +13,50 @@ const emit = defineEmits<{
 const { settings, busy, switchTemplate } = useTemplateSettings();
 const switchError = ref("");
 const appVersion = ref("");
+const workDirs = ref<WorkdirServiceState[]>([]);
+const workDirMenuOpen = ref(false);
+const workDirBusy = ref(false);
+const workDirError = ref("");
+const currentWorkDirName = computed(() => {
+  const current = workDirs.value.find((item) => item.is_current);
+  return current?.name || current?.path || "工作目录";
+});
+
+async function loadWorkDirs(): Promise<void> {
+  try {
+    workDirs.value = (await getWorkdirs()).workdirs ?? [];
+  } catch {
+    // 工作目录切换器仅顶栏辅助入口：读取失败时静默隐藏。
+  }
+}
+
+function toggleWorkDirMenu(): void {
+  workDirMenuOpen.value = !workDirMenuOpen.value;
+  if (workDirMenuOpen.value) {
+    void loadWorkDirs();
+  }
+}
+
+async function switchWorkDir(item: WorkdirServiceState): Promise<void> {
+  if (workDirBusy.value) {
+    return;
+  }
+  if (item.is_current) {
+    workDirMenuOpen.value = false;
+    return;
+  }
+  workDirBusy.value = true;
+  workDirError.value = "";
+  try {
+    const result = await switchWorkdir(item.path);
+    window.location.assign(result.desktop_url);
+    workDirMenuOpen.value = false;
+  } catch (err) {
+    workDirError.value = err instanceof ApiError ? err.message : "切换工作目录失败，请稍后重试";
+  } finally {
+    workDirBusy.value = false;
+  }
+}
 
 onMounted(async () => {
   try {
@@ -20,6 +64,7 @@ onMounted(async () => {
   } catch {
     // 版本号仅用于展示：读取失败时静默隐藏。
   }
+  void loadWorkDirs();
 });
 
 async function onSwitch(event: Event): Promise<void> {
@@ -50,6 +95,36 @@ async function onSwitch(event: Event): Promise<void> {
       }}</span>
     </div>
     <div class="app-tools">
+      <div class="workdir-switcher">
+        <button
+          type="button"
+          class="workdir-switcher-button"
+          aria-haspopup="listbox"
+          @click="toggleWorkDirMenu"
+        >
+          <span class="workdir-switcher-label">工作目录</span>
+          <span class="workdir-switcher-current">{{ currentWorkDirName }}</span>
+        </button>
+        <div v-if="workDirMenuOpen" class="workdir-switcher-menu" role="listbox">
+          <button
+            v-for="item in workDirs"
+            :key="item.path"
+            type="button"
+            class="workdir-switcher-item"
+            :class="{ 'is-current': item.is_current }"
+            :disabled="workDirBusy"
+            @click="switchWorkDir(item)"
+          >
+            <span class="workdir-switcher-item-name">{{ item.name }}</span>
+            <span class="workdir-switcher-item-path">{{ item.path }}</span>
+            <span v-if="item.is_current" class="workdir-switcher-current-badge">当前</span>
+            <span v-if="item.state === 'running'" class="workdir-switcher-running">运行中</span>
+            <span class="workdir-switcher-item-state">{{ item.state }}</span>
+            <span class="workdir-switcher-item-port">端口 {{ item.configured_port }}</span>
+          </button>
+          <p v-if="workDirError !== ''" class="workdir-switcher-error" role="alert">{{ workDirError }}</p>
+        </div>
+      </div>
       <label v-if="settings" class="template-switch-wrap">
         <span class="template-switch-label">当前模板</span>
         <select

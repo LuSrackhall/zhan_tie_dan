@@ -541,6 +541,9 @@ async function checkDataInfo(baseUrl) {
   if (!["env", "pointer", "default"].includes(info.data_dir_source)) {
     throw new Error(`GET /api/data/info 的 data_dir_source 应为 env/pointer/default，实际 ${JSON.stringify(info.data_dir_source)}`);
   }
+  if (info.data_dir_bound !== true) {
+    throw new Error(`GET /api/data/info 的 data_dir_bound 应为 true，实际 ${JSON.stringify(info.data_dir_bound)}`);
+  }
   if (!Number.isInteger(info.db_bytes) || info.db_bytes <= 0) {
     throw new Error(`GET /api/data/info 的 db_bytes 应大于 0，实际 ${info.db_bytes}`);
   }

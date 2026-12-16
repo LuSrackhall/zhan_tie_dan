@@ -6,6 +6,8 @@
 package config
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -203,7 +205,20 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	return loadConfigFrom(dir, source)
+}
 
+// LoadDir 读取指定数据目录的 config.json，不经过全局数据目录解析（不读
+// 环境变量、指针与 override）。每个工作目录业务服务用 LoadDir 读自己的
+// 配置，不能用全局 SetDataDirOverride 互相串。
+func LoadDir(dir string) (Config, error) {
+	if strings.TrimSpace(dir) == "" {
+		return Config{}, errors.New("数据目录不能为空")
+	}
+	return loadConfigFrom(dir, DataDirSourcePointer)
+}
+
+func loadConfigFrom(dir, source string) (Config, error) {
 	path := filepath.Join(dir, FileName)
 	port := DefaultHTTPPort
 	current := DefaultTemplate
@@ -423,15 +438,90 @@ func DataDirFromEnv() bool {
 	return os.Getenv("ZTD_DATA_DIR") != ""
 }
 
-// resolveDataDir 按优先级给出数据目录及其来源：ZTD_DATA_DIR > 用户级指针
-// 文件 > 旧版可执行文件同目录的指针文件 > Windows %LOCALAPPDATA%\ZhanTieDan
-// / 其余平台（开发模式）./data。
+// dataDirOverride 是 --data-dir flag 传入的显式数据目录：最高优先级，高于
+// ZTD_DATA_DIR。空串表示未设置。
+var dataDirOverride string
+
+// SetDataDirOverride 设置进程级 --data-dir 显式数据目录（空串清除）。
+func SetDataDirOverride(dir string) {
+	dataDirOverride = dir
+}
+
+// DataDirState 是数据目录绑定状态的快照。
+type DataDirState struct {
+	// Dir 是解析后的数据目录（不保证存在）。
+	Dir string
+	// Source 是数据目录来源：env、pointer 或 default。
+	Source string
+	// Bound 报告数据目录是否已绑定：env、pointer 算已绑定，default 算未绑定。
+	Bound bool
+}
+
+// GetDataDirState 返回当前数据目录及其绑定状态。
+func GetDataDirState() (DataDirState, error) {
+	dir, source, err := resolveDataDir()
+	if err != nil {
+		return DataDirState{}, err
+	}
+	return DataDirState{Dir: dir, Source: source, Bound: source != DataDirSourceDefault}, nil
+}
+
+// DefaultDataDir 返回平台默认数据目录（未绑定时的回退位置）。
+func DefaultDataDir() string {
+	return defaultDataDir()
+}
+
+// DefaultDataDirHasData 报告平台默认数据目录下是否已有旧数据库文件：
+// 是则说明是从旧版本升级来的老用户，应自动认领而不弹引导。
+func DefaultDataDirHasData() bool {
+	info, err := os.Stat(filepath.Join(defaultDataDir(), "zhan-tie-dan.db"))
+	return err == nil && !info.IsDir()
+}
+
+// DataDirFingerprint 返回数据目录的稳定指纹：canonical 化（Abs →
+// EvalSymlinks，失败用 Abs 结果）后 sha256，取前 16 个 hex 字符。
+// Windows 上先转小写，保证同一路径的大小写不同写法得到同一指纹。
+func DataDirFingerprint(dir string) string {
+	return dataDirFingerprint(dir, runtime.GOOS)
+}
+
+func dataDirFingerprint(dir, goos string) string {
+	canonical := canonicalDataDirPath(dir, goos)
+	sum := sha256.Sum256([]byte(canonical))
+	return hex.EncodeToString(sum[:])[:16]
+}
+
+// canonicalDataDirPath 是数据目录的规范化路径：Abs → EvalSymlinks（失败用
+// Abs 结果）→ Windows 转小写。DataDirFingerprint 与注册表去重共用此口径。
+func canonicalDataDirPath(dir, goos string) string {
+	canonical := dir
+	if abs, err := filepath.Abs(canonical); err == nil {
+		canonical = abs
+	}
+	if resolved, err := filepath.EvalSymlinks(canonical); err == nil {
+		canonical = resolved
+	}
+	if goos == "windows" {
+		canonical = strings.ToLower(canonical)
+	}
+	return canonical
+}
+
+// resolveDataDir 按优先级给出数据目录及其来源：--data-dir 显式指定 > ZTD_DATA_DIR >
+// data-dirs.json 的 default > 用户级指针文件 > 旧版可执行文件同目录的指针文件 >
+// Windows %LOCALAPPDATA%\ZhanTieDan / 其余平台（开发模式）./data。
 //
 // 读到旧版 exe 同目录指针时尽力迁移到用户级指针：迁移失败只忽略，不阻断
 // 启动，仍返回旧指针指向的目录。
 func resolveDataDir() (string, string, error) {
+	if dataDirOverride != "" {
+		return dataDirOverride, DataDirSourcePointer, nil
+	}
 	if v := os.Getenv("ZTD_DATA_DIR"); v != "" {
 		return v, DataDirSourceEnv, nil
+	}
+	if dir, ok := dataDirsDefault(); ok {
+		return dir, DataDirSourcePointer, nil
 	}
 	if path, ok := userPointerPath(); ok {
 		if dir, ok := dataDirFromPointerFile(path); ok {

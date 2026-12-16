@@ -116,31 +116,52 @@ macOS 的 `.app` 包内为 `~/Library/Application Support/ZhanTieDan/data`，其
 旧版（v0.7.4 及更早）macOS 默认从启动目录的 `data/` 读数据；升级到 `.app` 后如列表为空，
 在「数据安全 → 更换数据目录」选择原来的 `data/` 目录并重启即可。
 
+### 全局唯一客户端 + 每工作目录业务服务（v0.7.6 补充 3 最终模型）
+
+- **全局唯一客户端**：同一用户同一时刻只有 1 个客户端进程、1 个主窗口（固定 SingleInstance
+  `com.lusrackhall.zhantiedan.client`，不按目录分）。再次启动（含快捷方式、带 `--data-dir`
+  参数）只恢复并置前已有窗口（含托盘隐藏），不再开第二个进程/窗口。
+- **每工作目录一套业务服务**：每个已绑定工作目录有自己完整的一套业务服务（自己的数据目录、
+  DB、config、模板/设置、HTTP 服务、二维码），各自监听该目录 `config.json` 的 `http.port`。
+  同一客户端进程内运行；顶栏 `.workdir-switcher` 同窗口切换（`GET /api/workdirs` →
+  `POST /api/workdirs/switch` → `desktop_url` 同窗口导航），不新窗口、不新进程、不重启。
+- **端口绑定工作目录**：配置端口 == 该工作目录业务服务实际监听端口 == 该目录二维码端口。
+  端口被占用时不回落 `127.0.0.1:0`、不改端口：`port_in_use` / `port_conflict_workdir` /
+  `restart_required` / `error` 持续显示 `.port-error-banner[role=alert]`（不可关闭），
+  有 `.port-error-retry`（重试启动该工作目录服务）、`.port-error-change-port`（去网络设置）、
+  `.port-error-restart-service`（重启此工作目录业务服务）。保存端口撞同端口另一工作目录返回 409
+  `port_conflict_workdir`。`/api/qrcode*` 仅在 state==running 且 effective==configured 时 200。
+- **工作目录入口**：首次启动是主窗口内的「选择工作目录」页（`.workdir-chooser`：`.workdir-item`
+  的 name/path/state/port、`.workdir-enter-default`「进入默认工作目录」、`.workdir-open`「打开」、
+  `.workdir-new`「新建工作目录…」）；无绑定时同页为 `.data-dir-setup` 绑定页（选文件夹→起名→
+  可设默认）。数据安全页 `.workdir-manager` 保留新建/重命名/设默认/移除（只删登记不删文件）。
+- **注册表**：`os.UserConfigDir()/ZhanTieDan/data-dirs.json`（v2，`default` + `dirs:[{path,name}]`，
+  兼容读 v1），原子写、按规范化路径去重；旧 `zhan-tie-dan.data-dir` 指针视为默认目录项。
+  `ZTD_DATA_DIR` 仍为显式指定；`-headless` 路径保持单目录单服务、无 SingleInstance。
+  桌面 `--data-dir` 不再开新进程（仅作为启动时选择该已绑定工作目录的提示）。
+
 回滚说明：v0.7.2 及更早版本不读取用户级指针；从 v0.7.3 回滚旧版后，程序会使用旧 exe
 同目录指针或平台默认目录，数据不会丢失，但需在「数据安全 → 更换数据目录」重新选择
 原数据目录。
 
 ## 网络与端口
 
-桌面端使用**固定端口**语义：只监听配置端口（默认 6680，允许范围 1024–65535），
-不再为了让程序启动而静默顺延到其它端口——否则已打印的二维码海报（编码了
-IP:端口）会悄悄失效。
+桌面端使用**固定端口**语义：每个工作目录的业务服务只监听该目录的配置端口（默认 6680，
+允许范围 1024–65535），不静默改端口、不回落随机回环端口。状态由 `GET /api/workdirs` 给出
+（state：`running` | `port_in_use` | `port_conflict_workdir` | `restart_required` | `error`）：
 
-- **端口被占用时**：桌面端仍会打开窗口，但 HTTP 服务只监听 `127.0.0.1` 上的临时
-  回环端口（不暴露给局域网），界面顶部显示 `.port-conflict-banner` 冲突横幅：
-  - 占用者是其它程序：「端口 X 被占用，手机扫码填单当前不可用」；
-  - 占用者是本应用的另一实例：「粘贴单已在运行」。
-  此时 `GET /api/qrcode.png` 返回 503 `port_conflict`，手机扫码入口不可用。
-- **修改端口**：入口在「数据安全 → 网络设置」与手机填单海报页。保存前会弹确认框，
-  明确提示「已打印的二维码海报将失效」；保存**重启应用后生效**，重启后请重新打印
-  二维码海报。保存成功后页面显示重启提示。
-- **`ZTD_HTTP_PORT` 环境变量**：存在时覆盖配置端口（来源显示为 `env`），界面只读、
-  禁止修改（与 `ZTD_DATA_DIR` 覆盖数据目录的处理一致）。
-- **headless 模式**（测试/调试）：保留原有的 10 个端口顺延行为，并在启动日志输出
-  配置端口、实际端口与冲突状态，避免破坏测试工具的端口协商。
-- `GET /api/app/info` 与 `GET /api/settings/network` 会返回 `configured_port` /
-  `effective_port` / `port_source`（`config` 或 `env`）/ `port_conflict`
-  （空、`port_in_use` 或 `already_running`）等运行态字段，供界面与外部排查使用。
+- 端口被其它程序占用：该工作目录业务服务不启动，主窗口 `.port-error-banner[role=alert]`
+  持续显示 `port_in_use` 错误与指引；其它工作目录照常运行；该目录 `/api/qrcode.png` 返回
+  503 `port_conflict`。
+- 两个工作目录配置同一端口：两者都 `port_conflict_workdir`（点名对方），保存端口时直接拒绝。
+- 改端口保存后配置端口与生效端口不一致：持续 `restart_required`，点「重启此工作目录业务服务」
+  只停/起该目录服务并按新端口重试；失败继续显示错误。
+- **修改端口**：入口在「数据安全 → 网络设置」与手机填单海报页。确认文案明确提示「已打印的
+  二维码海报将失效」；保存后由「重启此工作目录业务服务」生效（`.network-restart-service`）。
+- **`ZTD_HTTP_PORT` 环境变量**：存在时覆盖配置端口（来源显示为 `env`），界面只读、禁止修改。
+- **headless 模式**（测试/调试）：保留原有 10 个端口顺延行为。
+- `GET /api/app/info` 与 `GET /api/settings/network` 返回 `configured_port` / `effective_port` /
+  `port_source` / `port_conflict` / `service_state` 等运行态字段。
 
 ## 下载
 

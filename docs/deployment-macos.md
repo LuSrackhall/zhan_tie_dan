@@ -73,9 +73,22 @@
   伴随文件、`fonts/`（可选：放入中文字体文件可覆盖系统字体）。
 - 旧版（v0.7.4 及更早）从启动目录的 `data/` 读数据。升级为 `.app` 后如列表为空，
   在「数据安全 → 更换数据目录」选择原来的 `data/` 目录并重启即可继续使用旧数据。
+- **v0.7.6 补充 3 最终模型：全局唯一客户端 + 每工作目录业务服务**：同一用户同一时刻只有
+  1 个客户端进程、1 个主窗口（固定 SingleInstance `com.lusrackhall.zhantiedan.client`）；再次启动
+  只恢复并置前已有窗口。每个已绑定工作目录 = 自己一套独立业务服务（自己的数据目录、DB、
+  config、HTTP 服务），各自监听该目录 `config.json` 的 `http.port`。顶栏 `.workdir-switcher`
+  同窗口切换工作目录（`GET /api/workdirs` / `POST /api/workdirs/switch` 的 `desktop_url`），
+  不新窗口、不新进程、不重启。端口冲突/不一致持续显示 `.port-error-banner[role=alert]`
+  （`port_in_use` / `port_conflict_workdir` / `restart_required` / `error`），提供
+  `.port-error-retry`、`.port-error-change-port`、`.port-error-restart-service`；数据安全页
+  网络设置「重启此工作目录业务服务」`.network-restart-service`。启动第一入口是主窗口内
+  「选择工作目录」页（`.workdir-chooser`：`.workdir-item`、`.workdir-enter-default`「进入默认
+  工作目录」、`.workdir-open`「打开」、`.workdir-new`「新建工作目录…」）；无绑定走
+  `.data-dir-setup` 绑定页；数据安全页 `.workdir-manager` 保留新建/重命名/设默认/移除；
+  注册表 `os.UserConfigDir()/ZhanTieDan/data-dirs.json` v2。
 - 可用环境变量 `ZTD_DATA_DIR` 指定任意数据目录，`ZTD_HTTP_PORT` 覆盖端口
-  （默认 6680；桌面模式固定端口，被占用时仅监听本机回环临时端口并在界面提示，
-  可在「数据安全 → 网络设置」修改后重启；headless 模式保留 10 个端口顺延，
+  （默认 6680；每个工作目录业务服务固定用该目录配置端口，被占用时不回落、显示
+  `port_in_use` 错误并可在「数据安全 → 网络设置」改；headless 模式保留 10 个端口顺延，
   实际端口见启动日志）。
 - **备份**：退出应用后，复制整个数据目录即可；**恢复**：退出应用，用备份覆盖
   数据目录后重新启动。数据库迁移在启动时自动执行，旧数据继续可用。

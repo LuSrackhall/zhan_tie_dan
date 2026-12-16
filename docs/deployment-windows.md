@@ -110,7 +110,7 @@ powershell -ExecutionPolicy Bypass -File scripts/build-windows.ps1 -Output bin/z
    `%LOCALAPPDATA%\Programs\ZhanTieDan\zhan-tie-dan.exe`（双击即可运行，无需安装）。
 2. 首次启动时 Windows 防火墙会弹窗询问网络访问：**勾选「专用网络」并允许**，
    否则手机无法通过局域网打开页面（见 §5）。仅在桌面打印使用可不放开。
-3. 程序首次启动会自动创建数据目录 `%LOCALAPPDATA%\ZhanTieDan\`：
+3. v0.7.6 起全新安装首次启动先显示「绑定数据目录」引导，选定目录后才创建数据；绑定后（或老用户自动认领）数据目录的默认位置为 `%LOCALAPPDATA%\ZhanTieDan\`：
 
    | 文件 | 说明 |
    |---|---|
@@ -191,6 +191,19 @@ winget install --id Microsoft.EdgeWebView2Runtime
 
 数据全部在数据目录 `%LOCALAPPDATA%\ZhanTieDan\`（可用环境变量 `ZTD_DATA_DIR` 覆盖）。
 
+> v0.7.6 补充 3 最终模型：全局唯一客户端（单进程单窗口，固定 SingleInstance
+> `com.lusrackhall.zhantiedan.client`）+ 每工作目录一套业务服务（每个已绑定工作目录各有自己的
+> 数据目录、config、HTTP 服务与端口）。顶栏 `.workdir-switcher` 同窗口切换工作目录
+> （`GET /api/workdirs` / `POST /api/workdirs/switch` 的 `desktop_url`），不新窗口、不新进程、
+> 不重启。端口冲突/不一致持续显示 `.port-error-banner[role=alert]`（`port_in_use` /
+> `port_conflict_workdir` / `restart_required` / `error`）并带 `.port-error-retry` /
+> `.port-error-change-port` / `.port-error-restart-service`；数据安全页网络设置
+> `.network-restart-service`「重启此工作目录业务服务」。启动第一入口为主窗口内
+> 「选择工作目录」页（`.workdir-chooser`）；无绑定走 `.data-dir-setup` 绑定页；
+> 数据安全页 `.workdir-manager` 保留新建/重命名/设默认/移除；注册表
+> `os.UserConfigDir()\ZhanTieDan\data-dirs.json` v2（旧 `zhan-tie-dan.data-dir` 指针为默认项）。
+> `-headless` 保持单目录单服务；桌面 `--data-dir` 不再开新进程。
+
 **备份（建议每周/每月一次）**：
 
 1. 退出应用（确保窗口关闭、进程结束，让 WAL 正常落盘）；
@@ -237,8 +250,8 @@ winget install --id Microsoft.EdgeWebView2Runtime
   }
   ```
 
-  修改后重启应用生效；也可在应用「数据安全 → 网络设置」或手机填单海报页修改
-  （保存前会提示已打印的二维码海报将失效，重启后生效）。
+  修改后需「重启此工作目录业务服务」生效；也可在应用「数据安全 → 网络设置」或手机填单海报页修改
+  （保存前会提示已打印的二维码海报将失效，保存后点「重启此工作目录业务服务」）。
 - 环境变量（优先级高于配置文件）：`ZTD_HTTP_PORT`（端口）、`ZTD_DATA_DIR`（数据目录）。
   `ZTD_HTTP_PORT` 生效时界面显示来源为环境变量，端口只读、不可在界面修改。
 - 管理类接口只接受本机回环访问；手机端只能使用填单/预览相关接口。
@@ -250,7 +263,7 @@ winget install --id Microsoft.EdgeWebView2Runtime
 | 双击无窗口 / 提示缺少 WebView2 | 未安装运行时 | 按 §4 安装后重启应用 |
 | 手机扫码打不开页面 | 防火墙未放行 / 不在同一网段 / 选错候选 IP | 按 §5 放行端口；确认同一 Wi-Fi；试二维码卡片列出的其他地址 |
 | 手机扫码后提示服务 503 `lan_unavailable` | 电脑没有局域网 IP | 连接局域网后点「刷新二维码」 |
-| 端口被占用 | 其他程序占用 6680 | 桌面模式不再自动顺延：应用仅监听本机回环临时端口并在界面显示「端口被占用」横幅（二维码 503，手机扫码不可用）；关闭占用程序后重启，或在「数据安全 → 网络设置」修改端口后重启。双开第二个实例会提示「粘贴单已在运行」 |
+| 端口被占用 | 其他程序占用 6680 | 该工作目录业务服务不启动（state=port_in_use，不回落），主窗口 `.port-error-banner` 显示错误与处理指引（关程序/换端口/重试）；其它工作目录照常；`/api/qrcode.png` 503 `port_conflict`。改端口后点「重启此工作目录业务服务」 |
 | 打印没反应 | 未设置默认 PDF 程序 / 无打印机 | 设置默认阅读器；在阅读器打印对话框里选择打印机 |
 | 打印版式偏移 | 阅读器做了页面缩放 | 打印时选「实际大小 / 100%」、A4 横向 |
 | PDF 中文乱码或缺字 | 系统缺中文字体 | 把中文字体文件放进 `%LOCALAPPDATA%\ZhanTieDan\fonts\`（优先于系统字体，目录需手动创建）后重启；或用 `ZTD_PDF_FONT` 环境变量直接指向字体文件 |

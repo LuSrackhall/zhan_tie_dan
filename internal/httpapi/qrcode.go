@@ -10,21 +10,49 @@ import (
 
 	"github.com/LuSrackhall/zhan_tie_dan/internal/netbind"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/netinfo"
+	"github.com/LuSrackhall/zhan_tie_dan/internal/workstate"
 )
+
+// qrBlockedDetail 把工作目录业务服务状态映射为二维码不可用的 detail 文案。
+func qrBlockedDetail(st workstate.ServiceState) string {
+	switch st.State {
+	case workstate.StatePortInUse:
+		return fmt.Sprintf("端口 %d 被其它程序占用，手机扫码填单不可用", st.ConfiguredPort)
+	case workstate.StatePortConflictWorkdir:
+		return fmt.Sprintf("与工作目录「%s」的端口 %d 冲突，手机扫码填单不可用", st.ConflictWith, st.ConfiguredPort)
+	case workstate.StateRestartRequired:
+		return fmt.Sprintf("端口已改为 %d，当前服务仍用 %d，请重启此工作目录业务服务", st.ConfiguredPort, st.EffectivePort)
+	case workstate.StateError:
+		if st.ErrorDetail != "" {
+			return st.ErrorDetail
+		}
+	}
+	return "工作目录业务服务未运行，手机扫码填单不可用"
+}
 
 // handleQRCode 生成指向手机入口 http://<lan-ip>:<port>/m 的二维码 PNG。
 // 响应头 X-Mobile-URL 携带二维码内容，便于桌面页展示地址文本；
 // 多网卡机器上 X-Mobile-URLs 额外携带全部候选入口地址（首选在前，逗号
 // 分隔），供桌面页在扫码不通时提示用户核对网段。
-// 启动时存在端口冲突则返回 503 port_conflict：冲突状态下服务只监听本机
-// 回环，手机入口不可用。
+// 仅当该工作目录业务服务 state==running 且 effective==configured 时 200；
+// 否则 503 port_conflict 并带 service_state/detail。
 // 管理类接口：仅本机可访问（管理守卫在路由层）。
 func (s *Server) handleQRCode(w http.ResponseWriter, r *http.Request) {
-	if s.portConflict != "" {
+	if s.workdirs != nil {
+		st, ok := s.workdirStateForPath(s.cfg.DataDir)
+		if !ok || st.State != workstate.StateRunning || st.EffectivePort != st.ConfiguredPort {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+				"error":         "port_conflict",
+				"detail":        qrBlockedDetail(st),
+				"service_state": st,
+			})
+			return
+		}
+	} else if s.portConflict != "" {
 		detail := "端口被占用，手机扫码填单不可用"
 		switch s.portConflict {
 		case netbind.ConflictAlreadyRunning:
-			detail = "粘贴单已在运行，手机扫码填单不可用"
+			detail = "凭证助手已在运行，手机扫码填单不可用"
 		case netbind.ConflictPortInUse:
 			detail = fmt.Sprintf("端口 %d 被占用，手机扫码填单不可用", s.configuredPort)
 		}
