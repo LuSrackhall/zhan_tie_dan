@@ -1875,6 +1875,9 @@ async function main() {
         if (!Array.isArray(workdirsBody.workdirs) || workdirsBody.workdirs.length === 0) {
           throw new Error(`GET /api/workdirs 的 workdirs 不应为空：${JSON.stringify(workdirsBody)}`);
         }
+        if (workdirsBody.chooser_url !== "") {
+          throw new Error(`headless 下 GET /api/workdirs 的 chooser_url 应为空串：${JSON.stringify(workdirsBody.chooser_url)}`);
+        }
         for (const item of workdirsBody.workdirs) {
           if (typeof item.path !== "string" || typeof item.state !== "string" || typeof item.configured_port !== "number" || typeof item.effective_port !== "number") {
             throw new Error(`GET /api/workdirs 的 workdirs 元素不符：${JSON.stringify(item)}`);
@@ -1895,6 +1898,11 @@ async function main() {
         if (!(await page.locator(".app-header .workdir-switcher").count())) {
           throw new Error("主窗口顶栏缺少 .workdir-switcher 工作目录切换器");
         }
+        await page.locator(".app-header .workdir-switcher-button").click();
+        if ((await page.locator(".app-header .workdir-switcher-chooser").count()) > 0) {
+          throw new Error("headless 下不应显示「返回工作目录选择页」入口");
+        }
+        await page.locator(".app-header .workdir-switcher-button").click();
         if ((await page.locator(".data-safety .change-data-dir").count()) > 0) {
           throw new Error("数据安全页不应再出现旧的 .change-data-dir 更换数据目录入口");
         }

@@ -176,6 +176,7 @@ export interface WorkdirServiceState {
 export interface WorkdirsInfo {
   active: string;
   workdirs: WorkdirServiceState[];
+  chooser_url?: string;
 }
 
 /** 读取全部工作目录业务服务状态（管理类接口，仅本机可用）。 */

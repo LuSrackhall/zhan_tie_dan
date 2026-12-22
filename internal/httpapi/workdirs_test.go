@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -11,12 +12,13 @@ import (
 )
 
 type fakeWorkdirs struct {
-	states    []workstate.ServiceState
-	active    string
-	switchFn  func(string) (string, error)
-	restartFn func(string) (workstate.ServiceState, error)
-	started   []string
-	stopped   []string
+	states     []workstate.ServiceState
+	active     string
+	chooserURL string
+	switchFn   func(string) (string, error)
+	restartFn  func(string) (workstate.ServiceState, error)
+	started    []string
+	stopped    []string
 }
 
 func (f *fakeWorkdirs) List() []workstate.ServiceState { return f.states }
@@ -36,13 +38,15 @@ func (f *fakeWorkdirs) Restart(path string) (workstate.ServiceState, error) {
 }
 func (f *fakeWorkdirs) Start(path string) error { f.started = append(f.started, path); return nil }
 func (f *fakeWorkdirs) Stop(path string) error  { f.stopped = append(f.stopped, path); return nil }
+func (f *fakeWorkdirs) ChooserURL() string      { return f.chooserURL }
 
 func TestWorkdirsList(t *testing.T) {
 	withTestUserConfigDir(t)
 	dir := t.TempDir()
 	fw := &fakeWorkdirs{
-		active: dir,
-		states: []workstate.ServiceState{{Path: dir, Name: "当前", ConfiguredPort: 6680, EffectivePort: 6680, State: workstate.StateRunning}},
+		active:     dir,
+		chooserURL: "http://127.0.0.1:54321",
+		states:     []workstate.ServiceState{{Path: dir, Name: "当前", ConfiguredPort: 6680, EffectivePort: 6680, State: workstate.StateRunning}},
 	}
 	env := newTestEnv(t, func(opts *Options) { opts.Workdirs = fw })
 	rec := env.do(newRequest(http.MethodGet, "/api/workdirs", "", loopbackAddr))
@@ -55,6 +59,31 @@ func TestWorkdirsList(t *testing.T) {
 	}
 	if got.Active != dir || len(got.Workdirs) != 1 || got.Workdirs[0].State != "running" || !got.Workdirs[0].IsCurrent {
 		t.Fatalf("workdirs = %+v", got)
+	}
+	if want := "http://127.0.0.1:54321/?workdir=" + url.QueryEscape(dir); got.ChooserURL != want {
+		t.Fatalf("chooser_url = %q, want %q", got.ChooserURL, want)
+	}
+}
+
+func TestWorkdirsListChooserURLEmpty(t *testing.T) {
+	withTestUserConfigDir(t)
+	dir := t.TempDir()
+	env := newTestEnv(t, func(opts *Options) {
+		opts.Workdirs = &fakeWorkdirs{
+			active: dir,
+			states: []workstate.ServiceState{{Path: dir, Name: "当前", ConfiguredPort: 6680, EffectivePort: 6680, State: workstate.StateRunning}},
+		}
+	})
+	rec := env.do(newRequest(http.MethodGet, "/api/workdirs", "", loopbackAddr))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var got workdirsJSON
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.ChooserURL != "" {
+		t.Fatalf("chooser_url = %q, want empty", got.ChooserURL)
 	}
 }
 

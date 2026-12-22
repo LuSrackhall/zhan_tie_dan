@@ -131,10 +131,15 @@ macOS 的 `.app` 包内为 `~/Library/Application Support/ZhanTieDan/data`，其
   有 `.port-error-retry`（重试启动该工作目录服务）、`.port-error-change-port`（去网络设置）、
   `.port-error-restart-service`（重启此工作目录业务服务）。保存端口撞同端口另一工作目录返回 409
   `port_conflict_workdir`。`/api/qrcode*` 仅在 state==running 且 effective==configured 时 200。
-- **工作目录入口**：首次启动是主窗口内的「选择工作目录」页（`.workdir-chooser`：`.workdir-item`
-  的 name/path/state/port、`.workdir-enter-default`「进入默认工作目录」、`.workdir-open`「打开」、
-  `.workdir-new`「新建工作目录…」）；无绑定时同页为 `.data-dir-setup` 绑定页（选文件夹→起名→
-  可设默认）。数据安全页 `.workdir-manager` 保留新建/重命名/设默认/移除（只删登记不删文件）。
+- **工作目录入口**：首次启动是主窗口内的「选择工作目录」页（`.workdir-chooser`：`.chooser-head`
+  的「选择工作目录」页头、`.workdir-default-card` 默认工作目录主卡片（`#enter-default`
+  「进入默认工作目录」）、`.workdir-section` 的「全部工作目录」卡片列表（`.workdir-item` 的
+  `.workdir-name`/`.workdir-path`/`.workdir-port`/`.workdir-state` 中文 pill/`.workdir-default`/
+  `.workdir-current` 徽标/`.workdir-open`「进入」）、`.workdir-empty` 空状态、`.data-dir-setup`
+  新建面板（`#setup-cancel` 取消））。顶栏 `.workdir-switcher` 菜单底部「返回工作目录选择页」
+  （`.workdir-switcher-chooser`）可回到选择页；`GET /api/workdirs` 的 `chooser_url` 带
+  `?workdir=` 当前路径，headless 为空串。数据安全页 `.workdir-manager` 保留新建/重命名/设默认/移除
+  （只删登记不删文件）。
 - **注册表**：`os.UserConfigDir()/ZhanTieDan/data-dirs.json`（v2，`default` + `dirs:[{path,name}]`，
   兼容读 v1），原子写、按规范化路径去重；旧 `zhan-tie-dan.data-dir` 指针视为默认目录项。
   `ZTD_DATA_DIR` 仍为显式指定；`-headless` 路径保持单目录单服务、无 SingleInstance。

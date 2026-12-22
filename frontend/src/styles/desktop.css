@@ -2274,14 +2274,45 @@ body,
 }
 
 .workdir-switcher-running {
-  background: #f3e9c8;
-  color: #6a5417;
+  background: #e7f1ec;
+  color: #2f5d50;
 }
 
 .workdir-switcher-error {
   margin: 6px 12px;
   color: #b23a2b;
   font-size: 12px;
+}
+
+.workdir-switcher-divider {
+  border-top: 1px solid #eee8d8;
+  margin: 4px 0;
+}
+
+.workdir-switcher-chooser {
+  display: block;
+  width: 100%;
+  padding: 8px 12px;
+  border: none;
+  background: transparent;
+  color: #2b2a26;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.workdir-switcher-chooser:hover {
+  background: #f4f0e4;
+}
+
+.workdir-switcher-state-port_in_use,
+.workdir-switcher-state-port_conflict_workdir,
+.workdir-switcher-state-error {
+  color: #b23a2b;
+}
+
+.workdir-switcher-state-restart_required {
+  color: #6a5417;
 }
 
 /* ---------- 工作目录业务服务错误横幅（v0.7.6 补充 3） ---------- */

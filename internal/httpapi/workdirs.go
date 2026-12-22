@@ -3,6 +3,7 @@ package httpapi
 import (
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/LuSrackhall/zhan_tie_dan/internal/workstate"
@@ -17,6 +18,7 @@ type Workdirs interface {
 	Restart(path string) (workstate.ServiceState, error)
 	Start(path string) error
 	Stop(path string) error
+	ChooserURL() string
 }
 
 // workdirItemJSON 是 GET /api/workdirs 的 workdirs 数组元素。
@@ -35,8 +37,9 @@ type workdirItemJSON struct {
 
 // workdirsJSON 是 GET /api/workdirs 的响应体。
 type workdirsJSON struct {
-	Active   string            `json:"active"`
-	Workdirs []workdirItemJSON `json:"workdirs"`
+	Active     string            `json:"active"`
+	Workdirs   []workdirItemJSON `json:"workdirs"`
+	ChooserURL string            `json:"chooser_url"`
 }
 
 // workdirServiceRestartJSON 是 POST /api/workdirs/service/restart 的响应体：
@@ -127,7 +130,13 @@ func (s *Server) handleWorkdirsList(w http.ResponseWriter, r *http.Request) {
 	for _, st := range states {
 		items = append(items, s.workdirItem(st, bindings, active))
 	}
-	writeJSON(w, http.StatusOK, workdirsJSON{Active: active, Workdirs: items})
+	chooserURL := ""
+	if s.workdirs != nil {
+		if base := strings.TrimRight(s.workdirs.ChooserURL(), "/"); base != "" {
+			chooserURL = base + "/?workdir=" + url.QueryEscape(active)
+		}
+	}
+	writeJSON(w, http.StatusOK, workdirsJSON{Active: active, Workdirs: items, ChooserURL: chooserURL})
 }
 
 // handleWorkdirsSwitch 把 active 设为 path 并返回 desktop_url（同一窗口切换）。
