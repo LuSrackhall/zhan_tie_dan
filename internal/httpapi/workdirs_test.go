@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -12,13 +13,14 @@ import (
 )
 
 type fakeWorkdirs struct {
-	states     []workstate.ServiceState
-	active     string
-	chooserURL string
-	switchFn   func(string) (string, error)
-	restartFn  func(string) (workstate.ServiceState, error)
-	started    []string
-	stopped    []string
+	states       []workstate.ServiceState
+	active       string
+	chooserURL   string
+	switchFn     func(string) (string, error)
+	restartFn    func(string) (workstate.ServiceState, error)
+	autoAssignFn func(string) (workstate.ServiceState, error)
+	started      []string
+	stopped      []string
 }
 
 func (f *fakeWorkdirs) List() []workstate.ServiceState { return f.states }
@@ -35,6 +37,12 @@ func (f *fakeWorkdirs) Restart(path string) (workstate.ServiceState, error) {
 		return f.restartFn(path)
 	}
 	return workstate.ServiceState{Path: path, State: workstate.StateRunning, ConfiguredPort: 6680, EffectivePort: 6680}, nil
+}
+func (f *fakeWorkdirs) AutoAssignPort(path string) (workstate.ServiceState, error) {
+	if f.autoAssignFn != nil {
+		return f.autoAssignFn(path)
+	}
+	return workstate.ServiceState{Path: path, State: workstate.StateRunning, ConfiguredPort: 6681, EffectivePort: 6681}, nil
 }
 func (f *fakeWorkdirs) Start(path string) error { f.started = append(f.started, path); return nil }
 func (f *fakeWorkdirs) Stop(path string) error  { f.stopped = append(f.stopped, path); return nil }
@@ -102,6 +110,50 @@ func TestWorkdirsSwitchAndRestart(t *testing.T) {
 	rec = env.do(newRequest(http.MethodGet, "/api/workdirs", "", lanAddr))
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("lan /api/workdirs = %d, want 403", rec.Code)
+	}
+}
+
+func TestWorkdirsAutoPort(t *testing.T) {
+	withTestUserConfigDir(t)
+	var gotPath string
+	env := newTestEnv(t, func(opts *Options) {
+		opts.Workdirs = &fakeWorkdirs{autoAssignFn: func(path string) (workstate.ServiceState, error) {
+			gotPath = path
+			return workstate.ServiceState{Path: path, Name: "乙", ConfiguredPort: 6681, EffectivePort: 6681, State: workstate.StateRunning}, nil
+		}}
+	})
+	rec := env.do(postJSON("/api/workdirs/auto-port", `{"path":"/tmp/a"}`, loopbackAddr))
+	if rec.Code != http.StatusOK || gotPath != "/tmp/a" {
+		t.Fatalf("auto-port = %d, path = %q, body = %s", rec.Code, gotPath, rec.Body.String())
+	}
+	var body struct {
+		State          string `json:"state"`
+		ConfiguredPort int    `json:"configured_port"`
+		DesktopURL     string `json:"desktop_url"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.State != workstate.StateRunning || body.ConfiguredPort != 6681 || body.DesktopURL != "http://127.0.0.1:6681/app/" {
+		t.Fatalf("auto-port body = %s", rec.Body.String())
+	}
+}
+
+func TestWorkdirsAutoPortErrors(t *testing.T) {
+	withTestUserConfigDir(t)
+	env := newTestEnv(t, func(opts *Options) {
+		opts.Workdirs = &fakeWorkdirs{autoAssignFn: func(path string) (workstate.ServiceState, error) {
+			if path == "/tmp/missing" {
+				return workstate.ServiceState{}, fmt.Errorf("工作目录未绑定：%s", path)
+			}
+			return workstate.ServiceState{}, fmt.Errorf("该工作目录当前不是端口冲突状态")
+		}}
+	})
+	for _, path := range []string{"/tmp/missing", "/tmp/running"} {
+		rec := env.do(postJSON("/api/workdirs/auto-port", fmt.Sprintf(`{"path":%q}`, path), loopbackAddr))
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("auto-port %s = %d, want 400, body = %s", path, rec.Code, rec.Body.String())
+		}
 	}
 }
 

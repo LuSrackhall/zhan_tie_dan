@@ -254,6 +254,7 @@ func New(opts Options) *Server {
 	mux.Handle("GET /api/workdirs", s.adminOnly(http.HandlerFunc(s.handleWorkdirsList)))
 	mux.Handle("POST /api/workdirs/switch", s.adminOnly(http.HandlerFunc(s.handleWorkdirsSwitch)))
 	mux.Handle("POST /api/workdirs/service/restart", s.adminOnly(http.HandlerFunc(s.handleWorkdirsServiceRestart)))
+	mux.Handle("POST /api/workdirs/auto-port", s.adminOnly(http.HandlerFunc(s.handleWorkdirsAutoPort)))
 	// 桌面动作桥接（保存备份、目录/文件选择对话框）。
 	mux.Handle("POST /api/data/save-backup", s.adminOnly(http.HandlerFunc(s.handleDataSaveBackup)))
 	mux.Handle("POST /api/data/pick-directory", s.adminOnly(http.HandlerFunc(s.handleDataPickDirectory)))

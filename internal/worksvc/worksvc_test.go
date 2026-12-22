@@ -167,7 +167,7 @@ func TestManagerStartNewDirectory(t *testing.T) {
 	}
 }
 
-func TestManagerStartDuplicatePortMarksBothConflict(t *testing.T) {
+func TestManagerStartDuplicatePortAutoAssignsNewPort(t *testing.T) {
 	withWorksvcUserConfig(t)
 	port := freePort(t)
 	dirA, dirB := t.TempDir(), t.TempDir()
@@ -187,10 +187,26 @@ func TestManagerStartDuplicatePortMarksBothConflict(t *testing.T) {
 	if len(states) != 2 {
 		t.Fatalf("states = %+v", states)
 	}
+	var stA, stB ServiceState
 	for _, st := range states {
-		if st.State != StatePortConflictWorkdir || st.EffectivePort != 0 || st.ConflictWith == "" || st.ConflictWith == st.Name {
-			t.Fatalf("state = %+v", st)
+		if st.Path == dirA {
+			stA = st
+		} else if st.Path == dirB {
+			stB = st
 		}
+	}
+	if stA.State != StateRunning || stA.EffectivePort != port || stA.ConfiguredPort != port {
+		t.Fatalf("original dir state = %+v, want running on %d", stA, port)
+	}
+	if stB.State != StateRunning || stB.ConfiguredPort == port || stB.EffectivePort != stB.ConfiguredPort {
+		t.Fatalf("new dir state = %+v, want running on a new port", stB)
+	}
+	cfg, err := config.LoadDir(dirB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.HTTP.Port != stB.ConfiguredPort {
+		t.Fatalf("new dir config port = %d, want %d", cfg.HTTP.Port, stB.ConfiguredPort)
 	}
 }
 
@@ -301,5 +317,132 @@ func TestManagerConcurrentAccess(t *testing.T) {
 	states := m.List()
 	if len(states) != 1 || states[0].State != StateRunning {
 		t.Fatalf("states after concurrent access = %+v", states)
+	}
+}
+
+func setAutoPortStart(t *testing.T, port int) {
+	t.Helper()
+	old := autoPortStart
+	autoPortStart = port
+	t.Cleanup(func() { autoPortStart = old })
+}
+
+func TestManagerStartNewEmptyDirectoryAutoAssignsPort(t *testing.T) {
+	withWorksvcUserConfig(t)
+	dirA := t.TempDir()
+	portA := freePort(t)
+	writeDirConfig(t, dirA, portA)
+	_ = config.AddDataDirBinding(dirA, "甲")
+	m := NewManager()
+	defer m.StopAll()
+	_ = m.StartAll()
+
+	dirB := t.TempDir()
+	if err := config.AddDataDirBinding(dirB, "乙"); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Start(dirB); err != nil {
+		t.Fatal(err)
+	}
+	states := m.List()
+	if len(states) != 2 {
+		t.Fatalf("states = %+v", states)
+	}
+	var stA, stB ServiceState
+	for _, st := range states {
+		switch st.Path {
+		case dirA:
+			stA = st
+		case dirB:
+			stB = st
+		}
+	}
+	if stA.State != StateRunning || stA.EffectivePort != portA {
+		t.Fatalf("original dir state = %+v, want running on %d", stA, portA)
+	}
+	if stB.State != StateRunning || stB.ConfiguredPort == portA || stB.EffectivePort != stB.ConfiguredPort {
+		t.Fatalf("new empty dir state = %+v", stB)
+	}
+	cfg, err := config.LoadDir(dirB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.HTTP.Port != stB.ConfiguredPort {
+		t.Fatalf("new dir config port = %d, want %d", cfg.HTTP.Port, stB.ConfiguredPort)
+	}
+}
+
+func TestManagerStartSkipsExternallyOccupiedPort(t *testing.T) {
+	withWorksvcUserConfig(t)
+	blocker, err := net.Listen("tcp4", "0.0.0.0:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer blocker.Close()
+	blocked := blocker.Addr().(*net.TCPAddr).Port
+	setAutoPortStart(t, blocked)
+
+	dir := t.TempDir()
+	writeDirConfig(t, dir, blocked)
+	_ = config.AddDataDirBinding(dir, "甲")
+	m := NewManager()
+	defer m.StopAll()
+	if err := m.Start(dir); err != nil {
+		t.Fatal(err)
+	}
+	st := m.List()[0]
+	if st.State != StateRunning || st.ConfiguredPort == blocked || st.EffectivePort != st.ConfiguredPort {
+		t.Fatalf("state = %+v, want running on a port other than occupied %d", st, blocked)
+	}
+}
+
+func TestManagerAutoAssignPort(t *testing.T) {
+	withWorksvcUserConfig(t)
+	port := freePort(t)
+	dirA, dirB := t.TempDir(), t.TempDir()
+	writeDirConfig(t, dirA, port)
+	writeDirConfig(t, dirB, port)
+	_ = config.AddDataDirBinding(dirA, "甲")
+	_ = config.AddDataDirBinding(dirB, "乙")
+	m := NewManager()
+	defer m.StopAll()
+	_ = m.StartAll()
+	for _, st := range m.List() {
+		if st.State != StatePortConflictWorkdir {
+			t.Fatalf("precondition state = %+v, want port_conflict_workdir", st)
+		}
+	}
+
+	st, err := m.AutoAssignPort(dirA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.State != StateRunning || st.ConfiguredPort == port || st.EffectivePort != st.ConfiguredPort {
+		t.Fatalf("auto assigned state = %+v", st)
+	}
+	cfg, err := config.LoadDir(dirA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.HTTP.Port != st.ConfiguredPort {
+		t.Fatalf("dirA config port = %d, want %d", cfg.HTTP.Port, st.ConfiguredPort)
+	}
+	for _, s := range m.List() {
+		if s.Path == dirB && s.State == StatePortConflictWorkdir {
+			t.Fatalf("other conflict dir should no longer conflict: %+v", s)
+		}
+	}
+	if _, err := m.AutoAssignPort(dirA); err == nil {
+		t.Fatalf("AutoAssignPort on a running dir should error")
+	}
+}
+
+func TestPickFreePortLockedNoFreePort(t *testing.T) {
+	used := make(map[int]bool)
+	for port := config.MinHTTPPort; port <= config.MaxHTTPPort; port++ {
+		used[port] = true
+	}
+	if _, err := (&Manager{}).pickFreePortLocked(used); err == nil {
+		t.Fatal("pickFreePortLocked should error when every port is used")
 	}
 }

@@ -89,6 +89,12 @@
   `.data-dir-setup` 绑定页；顶栏 `.workdir-switcher` 菜单底部「返回工作目录选择页」
   `.workdir-switcher-chooser` 可回选择页；数据安全页 `.workdir-manager` 保留新建/重命名/设默认/移除；
   注册表 `os.UserConfigDir()/ZhanTieDan/data-dirs.json` v2。
+- **v0.7.8 新建工作目录自动分配端口**：新建/添加工作目录时先看该目录 config 的 `http.port`
+  是否被其它工作目录占用且可试绑；否则从 6680 起向上找第一个不在 used、可 `netbind.ListenExact`
+  试绑的端口，只改该目录 `config.json` 的 `http.port` 并启动（原运行中目录不受影响）；全范围
+  无可用端口 → 该目录 `error_code=no_free_port`。`port_conflict_workdir` 横幅的
+  `.port-error-auto-port`「自动分配端口」按钮（`POST /api/workdirs/auto-port`）与数据安全页
+  `.workdir-auto-port` 可一键修复。
 - 可用环境变量 `ZTD_DATA_DIR` 指定任意数据目录，`ZTD_HTTP_PORT` 覆盖端口
   （默认 6680；每个工作目录业务服务固定用该目录配置端口，被占用时不回落、显示
   `port_in_use` 错误并可在「数据安全 → 网络设置」改；headless 模式保留 10 个端口顺延，

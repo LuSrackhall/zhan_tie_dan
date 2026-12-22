@@ -203,6 +203,15 @@ export function restartWorkdirService(path: string): Promise<WorkdirServiceResta
   });
 }
 
+/** 为 port_conflict_workdir 的工作目录一键自动分配可用端口并启动服务。 */
+export function autoAssignWorkdirPort(path: string): Promise<WorkdirServiceRestart> {
+  return requestJSON("/api/workdirs/auto-port", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ path }),
+  });
+}
+
 /** 网络设置（GET/PUT /api/settings/network）。 */
 export interface NetworkSettings {
   /** 配置端口。 */

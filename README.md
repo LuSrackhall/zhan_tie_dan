@@ -155,10 +155,20 @@ macOS 的 `.app` 包内为 `~/Library/Application Support/ZhanTieDan/data`，其
 允许范围 1024–65535），不静默改端口、不回落随机回环端口。状态由 `GET /api/workdirs` 给出
 （state：`running` | `port_in_use` | `port_conflict_workdir` | `restart_required` | `error`）：
 
+- **新建/添加工作目录自动分配端口**：`Manager.Start` 在 `recomputePortConflictsLocked` 之前为新
+  目录确定端口——该目录 `config.json` 的 `http.port` 未被其它工作目录占用且可 `netbind.ListenExact`
+  试绑就保留；否则从 `config.DefaultHTTPPort`（6680）起向上找第一个不在 used 且可试绑的端口，用
+  `config.Settings.SetPort` 只改该目录 `config.json` 的 `http.port` 并启动。原运行中的工作目录不受
+  影响。全范围无可用端口 → 该目录 `error` / `error_code=no_free_port`。
+- **一键「自动分配端口」**：`port_conflict_workdir` 的 `.port-error-banner` 有 `.port-error-auto-port`
+  「自动分配端口」按钮（`POST /api/workdirs/auto-port`，`{"path"}`，响应同 restart：state +
+  `desktop_url`）；数据安全页 `.workdir-manager` 冲突行有 `.workdir-auto-port` 按钮。点后选新端口、
+  只改该目录 config 的 http.port 并起该目录服务，不再让用户改 config.json。
 - 端口被其它程序占用：该工作目录业务服务不启动，主窗口 `.port-error-banner[role=alert]`
   持续显示 `port_in_use` 错误与指引；其它工作目录照常运行；该目录 `/api/qrcode.png` 返回
   503 `port_conflict`。
-- 两个工作目录配置同一端口：两者都 `port_conflict_workdir`（点名对方），保存端口时直接拒绝。
+- 两个工作目录配置同一端口：两者都 `port_conflict_workdir`（点名对方），保存端口时直接拒绝；
+  可点 `.port-error-auto-port`「自动分配端口」一键修复。
 - 改端口保存后配置端口与生效端口不一致：持续 `restart_required`，点「重启此工作目录业务服务」
   只停/起该目录服务并按新端口重试；失败继续显示错误。
 - **修改端口**：入口在「数据安全 → 网络设置」与手机填单海报页。确认文案明确提示「已打印的

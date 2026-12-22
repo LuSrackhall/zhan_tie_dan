@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import AppHeader from "./components/AppHeader.vue";
-import { getWorkdirs, restartWorkdirService, type Slip, type WorkdirServiceState, type WorkdirsInfo } from "./api";
+import { autoAssignWorkdirPort, getWorkdirs, restartWorkdirService, type Slip, type WorkdirServiceState, type WorkdirsInfo } from "./api";
 import { useTemplateSettings } from "./templates";
 import DataSafety from "./views/DataSafety.vue";
 import MobileEntry from "./views/MobileEntry.vue";
@@ -44,7 +44,7 @@ const serviceMessage = computed(() => {
     case "port_in_use":
       return `端口 ${st.configured_port} 被其它程序占用，手机扫码填单不可用。请关闭占用该端口的程序，或到 数据安全 → 网络设置 换一个端口，然后点「重启此工作目录业务服务」。`;
     case "port_conflict_workdir":
-      return `与工作目录「${st.conflict_with}」的端口 ${st.configured_port} 冲突，请到 数据安全 → 网络设置 改其中一个端口。`;
+      return `与工作目录「${st.conflict_with}」的端口 ${st.configured_port} 冲突。可点「自动分配端口」分配空闲端口。`;
     case "restart_required":
       return `端口已改为 ${st.configured_port}，当前服务仍用 ${st.effective_port}。点「重启此工作目录业务服务」后生效。`;
     case "error":
@@ -75,6 +75,23 @@ async function retryService(): Promise<void> {
     }
   } catch {
     // 重启请求失败：回读状态，让横幅显示当前错误。
+  }
+  await loadWorkdirs();
+}
+
+async function autoAssignPort(): Promise<void> {
+  const st = currentService.value;
+  if (!st) {
+    return;
+  }
+  try {
+    const next = await autoAssignWorkdirPort(st.path);
+    if (next.desktop_url) {
+      window.location.assign(next.desktop_url);
+      return;
+    }
+  } catch {
+    // 自动分配端口失败：回读状态，让横幅显示当前错误。
   }
   await loadWorkdirs();
 }
@@ -145,6 +162,14 @@ onBeforeUnmount(() => {
         <span class="port-error-text">{{ serviceMessage }}</span>
         <button type="button" class="btn btn-small port-error-retry" @click="retryService">
           重试启动该工作目录服务
+        </button>
+        <button
+          v-if="currentService?.state === 'port_conflict_workdir'"
+          type="button"
+          class="btn btn-small port-error-auto-port"
+          @click="autoAssignPort"
+        >
+          自动分配端口
         </button>
         <button
           v-if="currentService?.state === 'restart_required'"
