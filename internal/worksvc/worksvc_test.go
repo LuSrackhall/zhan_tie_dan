@@ -65,6 +65,17 @@ func TestManagerStartAllAndSwitch(t *testing.T) {
 	}
 }
 
+func TestManagerChooserURL(t *testing.T) {
+	m := NewManager()
+	if got := m.ChooserURL(); got != "" {
+		t.Fatalf("ChooserURL() = %q, want empty", got)
+	}
+	m.SetControlShellURL("http://127.0.0.1:43210/")
+	if got := m.ChooserURL(); got != "http://127.0.0.1:43210" {
+		t.Fatalf("ChooserURL() = %q", got)
+	}
+}
+
 func TestManagerDuplicatePortsBothConflict(t *testing.T) {
 	withWorksvcUserConfig(t)
 	port := freePort(t)

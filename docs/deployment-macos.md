@@ -82,9 +82,12 @@
   （`port_in_use` / `port_conflict_workdir` / `restart_required` / `error`），提供
   `.port-error-retry`、`.port-error-change-port`、`.port-error-restart-service`；数据安全页
   网络设置「重启此工作目录业务服务」`.network-restart-service`。启动第一入口是主窗口内
-  「选择工作目录」页（`.workdir-chooser`：`.workdir-item`、`.workdir-enter-default`「进入默认
-  工作目录」、`.workdir-open`「打开」、`.workdir-new`「新建工作目录…」）；无绑定走
-  `.data-dir-setup` 绑定页；数据安全页 `.workdir-manager` 保留新建/重命名/设默认/移除；
+  「选择工作目录」页（`.workdir-chooser`：`.chooser-head` 页头、`.workdir-default-card` 默认
+  工作目录主卡片（`#enter-default`「进入默认工作目录」）、`.workdir-section` 的「全部工作目录」
+  卡片列表（`.workdir-item`、`.workdir-open`「进入」、`.workdir-state` 中文 pill、`.workdir-current`
+  徽标）、`.workdir-empty` 空状态、`.data-dir-setup` 新建面板（`#setup-cancel` 取消））；无绑定走
+  `.data-dir-setup` 绑定页；顶栏 `.workdir-switcher` 菜单底部「返回工作目录选择页」
+  `.workdir-switcher-chooser` 可回选择页；数据安全页 `.workdir-manager` 保留新建/重命名/设默认/移除；
   注册表 `os.UserConfigDir()/ZhanTieDan/data-dirs.json` v2。
 - 可用环境变量 `ZTD_DATA_DIR` 指定任意数据目录，`ZTD_HTTP_PORT` 覆盖端口
   （默认 6680；每个工作目录业务服务固定用该目录配置端口，被占用时不回落、显示

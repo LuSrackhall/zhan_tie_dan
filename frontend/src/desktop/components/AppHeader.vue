@@ -17,17 +17,36 @@ const workDirs = ref<WorkdirServiceState[]>([]);
 const workDirMenuOpen = ref(false);
 const workDirBusy = ref(false);
 const workDirError = ref("");
+const chooserUrl = ref("");
 const currentWorkDirName = computed(() => {
   const current = workDirs.value.find((item) => item.is_current);
   return current?.name || current?.path || "工作目录";
 });
 
+function stateText(state: string): string {
+  const names: Record<string, string> = {
+    running: "运行中",
+    port_in_use: "端口被占用",
+    port_conflict_workdir: "端口冲突",
+    restart_required: "待重启",
+    error: "服务异常",
+  };
+  return names[state] || state;
+}
+
 async function loadWorkDirs(): Promise<void> {
   try {
-    workDirs.value = (await getWorkdirs()).workdirs ?? [];
+    const info = await getWorkdirs();
+    workDirs.value = info.workdirs ?? [];
+    chooserUrl.value = info.chooser_url ?? "";
   } catch {
     // 工作目录切换器仅顶栏辅助入口：读取失败时静默隐藏。
   }
+}
+
+function openChooser(): void {
+  workDirMenuOpen.value = false;
+  window.location.assign(chooserUrl.value);
 }
 
 function toggleWorkDirMenu(): void {
@@ -100,6 +119,7 @@ async function onSwitch(event: Event): Promise<void> {
           type="button"
           class="workdir-switcher-button"
           aria-haspopup="listbox"
+          :aria-expanded="workDirMenuOpen"
           @click="toggleWorkDirMenu"
         >
           <span class="workdir-switcher-label">工作目录</span>
@@ -118,11 +138,17 @@ async function onSwitch(event: Event): Promise<void> {
             <span class="workdir-switcher-item-name">{{ item.name }}</span>
             <span class="workdir-switcher-item-path">{{ item.path }}</span>
             <span v-if="item.is_current" class="workdir-switcher-current-badge">当前</span>
-            <span v-if="item.state === 'running'" class="workdir-switcher-running">运行中</span>
-            <span class="workdir-switcher-item-state">{{ item.state }}</span>
+            <span
+              class="workdir-switcher-item-state"
+              :class="['workdir-switcher-state-' + item.state, item.state === 'running' ? 'workdir-switcher-running' : '']"
+            >{{ stateText(item.state) }}</span>
             <span class="workdir-switcher-item-port">端口 {{ item.configured_port }}</span>
           </button>
           <p v-if="workDirError !== ''" class="workdir-switcher-error" role="alert">{{ workDirError }}</p>
+          <div class="workdir-switcher-divider"></div>
+          <button v-if="chooserUrl !== ''" type="button" class="workdir-switcher-chooser" @click="openChooser">
+            返回工作目录选择页
+          </button>
         </div>
       </div>
       <label v-if="settings" class="template-switch-wrap">

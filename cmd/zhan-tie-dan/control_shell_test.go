@@ -18,9 +18,27 @@ func TestControlShellPage(t *testing.T) {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
 	body := rec.Body.String()
-	for _, want := range []string{"workdir-chooser", "workdir-item", "workdir-running", "workdir-default", "workdir-enter-default", "workdir-open", "workdir-new", "进入默认工作目录", "新建工作目录…", "data-dir-setup", "使用前请先绑定数据目录（存放全部单据数据）", "port-error-banner", `role="alert"`, "port-error-retry", "port-error-change-port", "port-error-restart-service"} {
+	for _, want := range []string{
+		"workdir-chooser", "chooser-head", "chooser-brand", "chooser-sub", "选择工作目录", "选择一个工作目录进入",
+		"workdir-default-card", "workdir-default-name", "workdir-default-path", "进入默认工作目录",
+		"workdir-section", "workdir-count", "workdir-item", "workdir-running", "workdir-default", "workdir-current",
+		"workdir-state", "workdir-open", "workdir-new", "workdir-empty", "还没有工作目录", "选择一个文件夹，作为你的第一个工作目录",
+		"data-dir-setup", "新建工作目录", "空文件夹将新建一套数据，已有数据将直接接续",
+		"selected-path", "name-input", "default-checkbox", "setup-error", "pick-button", "confirm-button", "setup-cancel",
+		"port-error-banner", `role="alert"`, "port-error-title", "port-error-text",
+		"port-error-retry", "port-error-change-port", "port-error-restart-service",
+	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("page missing %q", want)
+		}
+	}
+	for _, gone := range []string{
+		"每个工作目录 = 有一套自己的数据与业务服务",
+		"默认项置顶：点「进入默认工作目录」直接进入",
+		"使用前请先绑定数据目录（存放全部单据数据）",
+	} {
+		if strings.Contains(body, gone) {
+			t.Fatalf("page still contains old copy %q", gone)
 		}
 	}
 }

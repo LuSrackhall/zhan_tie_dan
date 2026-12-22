@@ -486,7 +486,7 @@ onBeforeUnmount(() => {
         <section class="settings-block data-dir-manager workdir-manager">
           <h3>工作目录管理</h3>
           <p class="panel-sub">
-            工作目录 = 有名字的数据目录：每个工作目录一套独立业务服务（各自端口）。顶栏「工作目录」切换器在同一窗口内切换。
+            工作目录 = 有名字的数据目录：每个工作目录一套独立业务服务（各自端口）。顶栏「工作目录」切换器在同一窗口内切换；顶栏工作目录菜单 → 返回工作目录选择页。
           </p>
           <p class="panel-sub">
             当前窗口工作目录：<span class="mono data-dir-current">{{ info.data_dir }}</span>

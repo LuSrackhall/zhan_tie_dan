@@ -72,6 +72,13 @@ func (m *Manager) SetControlShellURL(base string) {
 	m.controlURL = strings.TrimRight(base, "/")
 }
 
+// ChooserURL 返回控制壳页面的基地址（未设置时为空串）。
+func (m *Manager) ChooserURL() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.controlURL
+}
+
 func key(path string) string { return config.DataDirFingerprint(path) }
 
 // StartAll 读取全部已绑定工作目录并为每个启动一套业务服务。单个服务失败

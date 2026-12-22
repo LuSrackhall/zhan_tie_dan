@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -72,6 +73,7 @@ func TestWorkdirsManagerHTTPIntegration(t *testing.T) {
 	if err := m.StartAll(); err != nil {
 		t.Fatal(err)
 	}
+	m.SetControlShellURL("http://127.0.0.1:54321")
 	srv := httpapi.New(httpapi.Options{
 		Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Config:         config.Config{DataDir: dirA, HTTP: config.HTTP{Port: portA}},
@@ -86,8 +88,9 @@ func TestWorkdirsManagerHTTPIntegration(t *testing.T) {
 		t.Fatalf("GET /api/workdirs = %d, %s", rec.Code, rec.Body.String())
 	}
 	var listing struct {
-		Active   string `json:"active"`
-		Workdirs []struct {
+		Active     string `json:"active"`
+		ChooserURL string `json:"chooser_url"`
+		Workdirs   []struct {
 			Path          string `json:"path"`
 			State         string `json:"state"`
 			EffectivePort int    `json:"effective_port"`
@@ -98,6 +101,9 @@ func TestWorkdirsManagerHTTPIntegration(t *testing.T) {
 	}
 	if len(listing.Workdirs) != 2 || listing.Active != dirA {
 		t.Fatalf("listing = %s", rec.Body.String())
+	}
+	if want := "http://127.0.0.1:54321/?workdir=" + url.QueryEscape(dirA); listing.ChooserURL != want {
+		t.Fatalf("chooser_url = %q, want %q", listing.ChooserURL, want)
 	}
 	for _, wd := range listing.Workdirs {
 		if wd.State != "running" || wd.EffectivePort == 0 {

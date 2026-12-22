@@ -5,85 +5,157 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>凭证助手 · 选择工作目录</title>
 <style>
-  html, body { height: 100%; margin: 0; }
-  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; background: #f6f4ee; color: #2b2a26; }
-  .workdir-chooser { height: 100%; box-sizing: border-box; padding: 28px 40px; display: flex; flex-direction: column; gap: 12px; }
-  h1 { font-size: 22px; margin: 0; }
-  p { margin: 0; line-height: 1.6; font-size: 14px; }
-  .hint { color: #6b6658; }
-  .workdir-enter-default { width: 100%; font-size: 16px; padding: 12px 18px; border-radius: 8px; border: 1px solid #3f7f6e; background: #3f7f6e; color: #fff; cursor: pointer; }
+  :root {
+    --paper: #f6f4ee;
+    --ink: #2b2a26;
+    --accent: #3f7f6e;
+    --muted: #6b6658;
+    --line: #ded8c8;
+    --card: #fff;
+  }
+  * { box-sizing: border-box; }
+  html, body { min-height: 100%; margin: 0; }
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; background: var(--paper); color: var(--ink); }
+  .workdir-chooser { max-width: 880px; margin: 0 auto; padding: 40px 32px; display: flex; flex-direction: column; gap: 20px; }
+  .chooser-head { display: flex; flex-direction: column; gap: 6px; }
+  .chooser-brand { color: var(--accent); font-size: 13px; font-weight: 600; letter-spacing: 0.08em; }
+  h1 { font-size: 28px; margin: 0; }
+  .chooser-sub { margin: 0; color: var(--muted); font-size: 14px; }
+  h2 { font-size: 16px; margin: 0 0 10px; }
+  .workdir-count { color: var(--muted); font-size: 13px; font-weight: 400; }
+  .workdir-default-card { border: 1px solid var(--line); border-radius: 12px; background: var(--card); padding: 18px; display: flex; flex-direction: column; gap: 6px; }
+  .workdir-default-card[hidden] { display: none; }
+  .workdir-default-eyebrow { color: var(--accent); font-size: 12px; font-weight: 600; }
+  .workdir-default-name { font-size: 20px; font-weight: 600; }
+  .workdir-default-path { color: var(--muted); font-size: 12px; word-break: break-all; }
+  .workdir-default-meta { color: var(--muted); font-size: 13px; }
+  .workdir-enter-default { margin-top: 8px; width: 100%; font-size: 16px; padding: 12px 18px; border-radius: 8px; border: 1px solid var(--accent); background: var(--accent); color: #fff; cursor: pointer; }
   .workdir-enter-default:disabled { opacity: .45; cursor: default; }
-  .workdir-list { list-style: none; margin: 0; padding: 0; overflow-y: auto; max-height: 300px; }
-  .workdir-item { display: flex; align-items: center; gap: 10px; padding: 8px 6px; border-bottom: 1px solid #ded8c8; }
-  .workdir-name { font-weight: 600; }
-  .workdir-path { color: #6b6658; font-size: 12px; word-break: break-all; }
-  .workdir-port { color: #6b6658; font-size: 12px; }
-  .workdir-state { font-size: 12px; }
+  .workdir-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+  .workdir-item { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 18px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
+  .workdir-item:hover { border-color: var(--accent); box-shadow: 0 2px 10px rgba(63, 127, 110, .12); }
+  .workdir-main { min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+  .workdir-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .workdir-name { font-size: 16px; font-weight: 600; }
+  .workdir-path { color: var(--muted); font-size: 12px; word-break: break-all; }
+  .workdir-meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .workdir-port { color: var(--muted); font-size: 12px; }
+  .workdir-state { font-size: 12px; border-radius: 999px; padding: 2px 8px; }
+  .workdir-state-running { background: #e7f1ec; color: #2f5d50; }
+  .workdir-state-port_in_use, .workdir-state-port_conflict_workdir, .workdir-state-error { background: #f9e8e5; color: #b23a2b; }
+  .workdir-state-restart_required { background: #f6eec7; color: #6a5417; }
   .workdir-error { color: #b23a2b; font-size: 12px; }
-  .workdir-default { background: #e7f1ec; color: #2f5d50; border-radius: 4px; padding: 1px 6px; font-size: 12px; }
-  .workdir-running { background: #f3e9c8; color: #6a5417; border-radius: 4px; padding: 1px 6px; font-size: 12px; }
-  .workdir-open, .workdir-new { font-size: 14px; padding: 6px 14px; border-radius: 6px; border: 1px solid #8a7f63; background: #fff; cursor: pointer; }
-  .actions { margin-top: auto; display: flex; gap: 10px; }
-  .error { color: #b23a2b; min-height: 20px; }
-  .data-dir-setup { display: none; flex-direction: column; gap: 12px; border-top: 1px solid #ded8c8; padding-top: 12px; }
+  .workdir-default, .workdir-current { border-radius: 4px; padding: 1px 6px; font-size: 12px; }
+  .workdir-default { background: #e7f1ec; color: #2f5d50; }
+  .workdir-current { background: #e9eef9; color: #2f4f7d; }
+  .workdir-open, .workdir-new { font-size: 14px; padding: 8px 16px; border-radius: 6px; border: 1px solid #8a7f63; background: #fff; cursor: pointer; }
+  .workdir-open { flex: none; }
+  .workdir-open:hover, .workdir-new:hover { border-color: var(--accent); color: var(--accent); }
+  .workdir-empty { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 48px 20px; border: 1px dashed var(--line); border-radius: 12px; text-align: center; }
+  .workdir-empty[hidden] { display: none; }
+  .workdir-empty-title { margin: 0; font-size: 18px; font-weight: 600; }
+  .workdir-empty-sub { margin: 0; color: var(--muted); font-size: 13px; }
+  .actions { display: flex; gap: 10px; }
+  .error { color: #b23a2b; min-height: 20px; margin: 0; }
+  .data-dir-setup { display: none; flex-direction: column; gap: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); padding: 18px; }
   .data-dir-setup.is-open { display: flex; }
+  .data-dir-setup h2 { font-size: 18px; margin: 0; }
+  .data-dir-setup .hint { color: var(--muted); font-size: 13px; margin: 0; }
   .data-dir-setup .path { padding: 10px 12px; border: 1px solid #c9c2ad; border-radius: 6px; background: #fff; min-height: 20px; word-break: break-all; }
+  .data-dir-setup .field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+  .data-dir-setup input[type="text"] { font-size: 14px; padding: 8px 10px; border: 1px solid #c9c2ad; border-radius: 6px; }
   .data-dir-setup button { font-size: 14px; padding: 8px 18px; border-radius: 6px; border: 1px solid #8a7f63; background: #fff; cursor: pointer; }
-  .data-dir-setup button.primary { background: #3f7f6e; border-color: #3f7f6e; color: #fff; }
+  .data-dir-setup button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
   .data-dir-setup button:disabled { opacity: .45; cursor: default; }
-  .port-error-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; border: 1px solid #b23a2b; border-radius: 6px; padding: 12px; background: #fff6f4; }
+  .port-error-banner { display: flex; flex-direction: column; gap: 8px; border: 1px solid #b23a2b; border-radius: 8px; padding: 12px 14px; background: #fff6f4; }
   .port-error-banner[hidden] { display: none; }
-  .port-error-text { flex: 1 1 100%; }
+  .port-error-title { color: #b23a2b; font-size: 14px; font-weight: 600; }
+  .port-error-text { font-size: 13px; line-height: 1.5; }
+  .port-error-actions { display: flex; flex-wrap: wrap; gap: 8px; }
   .port-error-banner button { font-size: 13px; padding: 4px 10px; border-radius: 6px; border: 1px solid #8a7f63; background: #fff; cursor: pointer; }
+  :focus-visible { outline: 2px solid #3f7f6e; outline-offset: 2px; }
+  @media (max-width: 720px) {
+    .workdir-chooser { padding: 24px 16px; }
+    .workdir-item { flex-direction: column; align-items: stretch; }
+    .workdir-open { width: 100%; }
+  }
 </style>
 </head>
 <body>
 <div class="workdir-chooser">
-  <h1>凭证助手</h1>
-  <p>每个工作目录 = 有一套自己的数据与业务服务。选择要进入的工作目录。</p>
-  <p class="hint">默认项置顶：点「进入默认工作目录」直接进入；也可选择其他目录，或新建工作目录。</p>
+  <header class="chooser-head">
+    <span class="chooser-brand">凭证助手</span>
+    <h1>选择工作目录</h1>
+    <p class="chooser-sub">选择一个工作目录进入</p>
+  </header>
+
   <div id="port-error-banner" class="port-error-banner" role="alert" hidden>
-    <span class="port-error-text" id="port-error-text"></span>
-    <button type="button" class="port-error-retry" id="port-error-retry">重试启动该工作目录服务</button>
-    <button type="button" class="port-error-restart-service" id="port-error-restart-service">重启此工作目录业务服务</button>
-    <button type="button" class="port-error-change-port" id="port-error-change-port">前往网络设置</button>
+    <div class="port-error-title" id="port-error-title"></div>
+    <div class="port-error-text" id="port-error-text"></div>
+    <div class="port-error-actions">
+      <button type="button" class="port-error-retry" id="port-error-retry">重试启动该工作目录服务</button>
+      <button type="button" class="port-error-restart-service" id="port-error-restart-service">重启此工作目录业务服务</button>
+      <button type="button" class="port-error-change-port" id="port-error-change-port">前往网络设置</button>
+    </div>
   </div>
-  <div id="default-wrap">
+
+  <section id="default-wrap" class="workdir-default-card" hidden>
+    <div class="workdir-default-eyebrow">默认工作目录</div>
     <div class="workdir-default-name" id="default-name"></div>
+    <div class="workdir-default-path" id="default-path"></div>
+    <div class="workdir-default-meta" id="default-meta"></div>
     <button type="button" id="enter-default" class="workdir-enter-default" disabled>进入默认工作目录</button>
-  </div>
-  <ul class="workdir-list" id="workdir-list"></ul>
+  </section>
+
+  <section class="workdir-section">
+    <h2>全部工作目录 <span class="workdir-count" id="workdir-count">0</span></h2>
+    <ul class="workdir-list" id="workdir-list"></ul>
+    <div class="workdir-empty" id="workdir-empty" hidden>
+      <p class="workdir-empty-title">还没有工作目录</p>
+      <p class="workdir-empty-sub">选择一个文件夹，作为你的第一个工作目录</p>
+    </div>
+  </section>
+
   <p class="error" id="error-text"></p>
-  <div class="actions">
+
+  <div class="actions" id="workdir-actions">
     <button type="button" id="new-button" class="workdir-new">新建工作目录…</button>
   </div>
 
   <div class="data-dir-setup" id="data-dir-setup">
-    <h2>绑定数据目录</h2>
-    <p>使用前请先绑定数据目录（存放全部单据数据）。</p>
-    <p class="hint">选一个空文件夹（或不存在的新文件夹）= 新建一套空数据；选已有数据的文件夹 = 接续已有数据。</p>
-    <div class="path" id="selected-path">尚未选择数据目录</div>
+    <h2>新建工作目录</h2>
+    <p class="hint">空文件夹将新建一套数据，已有数据将直接接续</p>
+    <div class="path" id="selected-path">尚未选择文件夹</div>
     <label class="field">名称
       <input id="name-input" type="text" maxlength="32" placeholder="工作目录名称" disabled>
     </label>
-    <label class="field"><input type="checkbox" id="default-checkbox" checked> 设为默认</label>
+    <label class="field"><input type="checkbox" id="default-checkbox" checked> 设为默认工作目录</label>
     <p class="error" id="setup-error"></p>
     <div class="actions">
-      <button type="button" id="pick-button">选择数据目录…</button>
-      <button type="button" id="confirm-button" class="primary" disabled>确认</button>
+      <button type="button" id="pick-button">选择文件夹…</button>
+      <button type="button" id="confirm-button" class="primary" disabled>创建并进入</button>
+      <button type="button" id="setup-cancel" hidden>取消</button>
     </div>
   </div>
 </div>
 <script>
   let dirs = [];
   let defaultPath = "";
+  let lastDirsJSON = "";
   const listEl = document.getElementById("workdir-list");
+  const defaultCard = document.getElementById("default-wrap");
   const defaultNameEl = document.getElementById("default-name");
+  const defaultPathEl = document.getElementById("default-path");
+  const defaultMetaEl = document.getElementById("default-meta");
   const enterDefaultBtn = document.getElementById("enter-default");
   const errorEl = document.getElementById("error-text");
   const portErrorBanner = document.getElementById("port-error-banner");
+  const portErrorTitle = document.getElementById("port-error-title");
   const portErrorText = document.getElementById("port-error-text");
   const setupEl = document.getElementById("data-dir-setup");
+  const setupCancel = document.getElementById("setup-cancel");
+  const workdirCountEl = document.getElementById("workdir-count");
+  const workdirEmptyEl = document.getElementById("workdir-empty");
   let errorWorkdir = null;
   let portPollTimer = 0;
 
@@ -92,22 +164,23 @@
       running: "运行中",
       port_in_use: "端口被占用",
       port_conflict_workdir: "端口冲突",
-      restart_required: "配置端口已改，服务尚未按新端口生效",
-      error: "错误",
+      restart_required: "待重启",
+      error: "服务异常",
     };
     return names[d.state] || d.state || "";
   }
 
   function serviceMessage(d) {
+    const name = d.name || d.path || "";
     switch (d.state) {
       case "port_in_use":
-        return `端口 ${d.configured_port} 被其它程序占用，手机扫码填单不可用。请关闭占用该端口的程序，或到 数据安全 → 网络设置 换一个端口，然后点「重启此工作目录业务服务」。`;
+        return `「${name}」的端口 ${d.configured_port} 被其它程序占用。关闭占用程序，或到「数据安全 → 网络设置」更换端口。`;
       case "port_conflict_workdir":
-        return `与工作目录「${d.conflict_with}」的端口 ${d.configured_port} 冲突，请到 数据安全 → 网络设置 改其中一个端口。`;
+        return `「${name}」的端口 ${d.configured_port} 与「${d.conflict_with}」冲突。请到「数据安全 → 网络设置」修改其中一个端口。`;
       case "restart_required":
-        return `端口已改为 ${d.configured_port}，当前服务仍用 ${d.effective_port}。点「重启此工作目录业务服务」后生效。`;
+        return `「${name}」的端口已改为 ${d.configured_port}，服务仍用 ${d.effective_port}。点「重启此工作目录业务服务」后生效。`;
       case "error":
-        return d.error_detail || d.error_code || "工作目录业务服务异常";
+        return d.error_detail || d.error_code || "服务异常";
       default:
         return d.error_detail || "工作目录业务服务未运行";
     }
@@ -136,8 +209,7 @@
       try {
         const res = await fetch("/api/workdirs");
         const data = await res.json();
-        dirs = data.workdirs || [];
-        render();
+        applyWorkdirs(data.workdirs || []);
         if (!errorWorkdir) return;
         if (errorWorkdir.state === "running") { await switchTo(errorWorkdir.path); return; }
       } catch (e) {}
@@ -168,62 +240,112 @@
   function render() {
     listEl.innerHTML = "";
     defaultPath = "";
+    const def = dirs.find((d) => d.is_default) || null;
+    if (def) {
+      defaultPath = def.path;
+      defaultNameEl.textContent = def.name || def.path;
+      defaultPathEl.textContent = def.path;
+      defaultMetaEl.textContent = "端口 " + (def.configured_port || 0) + " · " + stateText(def);
+      defaultCard.hidden = false;
+    } else {
+      defaultNameEl.textContent = "";
+      defaultPathEl.textContent = "";
+      defaultMetaEl.textContent = "";
+      defaultCard.hidden = true;
+    }
+    enterDefaultBtn.disabled = !defaultPath;
+    enterDefaultBtn.onclick = () => { if (defaultPath) switchTo(defaultPath); };
+    workdirCountEl.textContent = String(dirs.length);
+    workdirEmptyEl.hidden = dirs.length !== 0;
+    setupCancel.hidden = dirs.length === 0;
+    const newButtonEl = document.getElementById("new-button");
+    if (dirs.length === 0) workdirEmptyEl.appendChild(newButtonEl);
+    else document.getElementById("workdir-actions").appendChild(newButtonEl);
+
     for (const d of dirs) {
-      if (d.is_default) defaultPath = d.path;
       const li = document.createElement("li");
       li.className = "workdir-item";
+      if (d.is_current) {
+        li.classList.add("is-current");
+        li.setAttribute("aria-current", "true");
+      }
+      const main = document.createElement("div");
+      main.className = "workdir-main";
+
+      const title = document.createElement("div");
+      title.className = "workdir-title";
       const name = document.createElement("span");
       name.className = "workdir-name";
       name.textContent = d.name || d.path;
-      const path = document.createElement("span");
+      title.appendChild(name);
+      if (d.is_default) { const s = document.createElement("span"); s.className = "workdir-default"; s.textContent = "默认"; title.appendChild(s); }
+      if (d.is_current) { const s = document.createElement("span"); s.className = "workdir-current"; s.textContent = "当前"; title.appendChild(s); }
+      main.appendChild(title);
+
+      const path = document.createElement("div");
       path.className = "workdir-path";
       path.textContent = d.path;
+      main.appendChild(path);
+
+      const meta = document.createElement("div");
+      meta.className = "workdir-meta";
       const port = document.createElement("span");
       port.className = "workdir-port";
-      port.textContent = "端口 " + (d.configured_port || 0) + " / " + (d.effective_port || 0);
+      port.textContent = "端口 " + (d.configured_port || 0);
+      meta.appendChild(port);
       const state = document.createElement("span");
-      state.className = "workdir-state";
+      state.className = "workdir-state workdir-state-" + d.state + (d.state === "running" ? " workdir-running" : "");
       state.textContent = stateText(d);
-      li.appendChild(name); li.appendChild(path); li.appendChild(port); li.appendChild(state);
-      if (d.is_default) { const s = document.createElement("span"); s.className = "workdir-default"; s.textContent = "默认"; li.appendChild(s); }
-      if (d.state === "running") { const s = document.createElement("span"); s.className = "workdir-running"; s.textContent = "运行中"; li.appendChild(s); }
+      meta.appendChild(state);
+      main.appendChild(meta);
+
       if (d.state !== "running") {
         const err = document.createElement("span");
         err.className = "workdir-error";
         err.textContent = d.error_detail || d.error_code || "";
-        li.appendChild(err);
+        main.appendChild(err);
       }
+      li.appendChild(main);
+
       const open = document.createElement("button");
-      open.type = "button"; open.className = "workdir-open"; open.textContent = "打开";
+      open.type = "button"; open.className = "workdir-open"; open.textContent = "进入";
       open.addEventListener("click", () => switchTo(d.path));
       li.appendChild(open);
       listEl.appendChild(li);
     }
-    const def = dirs.find((d) => d.is_default);
-    defaultNameEl.textContent = def ? (def.name || def.path) + " — " + def.path : "暂无默认工作目录";
-    enterDefaultBtn.disabled = !defaultPath;
-    enterDefaultBtn.onclick = () => { if (defaultPath) switchTo(defaultPath); };
-    if (dirs.length === 0) setupEl.classList.add("is-open");
 
     const focus = new URLSearchParams(window.location.search).get("workdir");
     const focused = focus ? dirs.find((x) => x.path === focus) : null;
     const problem = focused && focused.state !== "running" ? focused : dirs.find((x) => x.state !== "running") || null;
     errorWorkdir = problem;
     portErrorBanner.hidden = problem === null;
-    if (problem) portErrorText.textContent = serviceMessage(problem);
+    if (problem) {
+      portErrorTitle.textContent = stateText(problem);
+      portErrorText.textContent = serviceMessage(problem);
+    }
+  }
+
+  function applyWorkdirs(next) {
+    const nextJSON = JSON.stringify(next);
+    if (nextJSON === lastDirsJSON) return;
+    lastDirsJSON = nextJSON;
+    dirs = next;
+    render();
   }
 
   async function load() {
     try {
       const res = await fetch("/api/workdirs");
       const data = await res.json();
-      dirs = data.workdirs || [];
-      render();
+      applyWorkdirs(data.workdirs || []);
     } catch (e) { errorEl.textContent = String(e); }
   }
 
   document.getElementById("new-button").addEventListener("click", () => {
     setupEl.classList.add("is-open");
+  });
+  setupCancel.addEventListener("click", () => {
+    setupEl.classList.remove("is-open");
   });
 
   let selected = "";
@@ -239,7 +361,7 @@
     try {
       const res = await fetch("/api/setup/pick-directory", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
       const data = await res.json();
-      if (!res.ok) { setupErrorEl.textContent = data.detail || data.error || "选择目录失败"; return; }
+      if (!res.ok) { setupErrorEl.textContent = data.detail || data.error || "选择文件夹失败"; return; }
       if (data.ok && data.path) {
         selected = data.path;
         pathEl.textContent = data.path;

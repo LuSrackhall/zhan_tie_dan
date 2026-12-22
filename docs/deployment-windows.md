@@ -199,7 +199,10 @@ winget install --id Microsoft.EdgeWebView2Runtime
 > `port_conflict_workdir` / `restart_required` / `error`）并带 `.port-error-retry` /
 > `.port-error-change-port` / `.port-error-restart-service`；数据安全页网络设置
 > `.network-restart-service`「重启此工作目录业务服务」。启动第一入口为主窗口内
-> 「选择工作目录」页（`.workdir-chooser`）；无绑定走 `.data-dir-setup` 绑定页；
+> 「选择工作目录」页（`.workdir-chooser`：`.chooser-head` 页头、`.workdir-default-card` 默认
+> 工作目录主卡片、`.workdir-section`「全部工作目录」卡片列表、`.workdir-empty` 空状态、
+> `.data-dir-setup` 新建面板）；无绑定走 `.data-dir-setup` 绑定页；顶栏 `.workdir-switcher`
+> 菜单底部「返回工作目录选择页」`.workdir-switcher-chooser` 可回选择页；
 > 数据安全页 `.workdir-manager` 保留新建/重命名/设默认/移除；注册表
 > `os.UserConfigDir()\ZhanTieDan\data-dirs.json` v2（旧 `zhan-tie-dan.data-dir` 指针为默认项）。
 > `-headless` 保持单目录单服务；桌面 `--data-dir` 不再开新进程。
