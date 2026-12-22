@@ -16,6 +16,7 @@ type Workdirs interface {
 	Active() string
 	Switch(path string) (desktopURL string, err error)
 	Restart(path string) (workstate.ServiceState, error)
+	AutoAssignPort(path string) (workstate.ServiceState, error)
 	Start(path string) error
 	Stop(path string) error
 	ChooserURL() string
@@ -180,6 +181,32 @@ func (s *Server) handleWorkdirsServiceRestart(w http.ResponseWriter, r *http.Req
 	st, err := s.workdirs.Restart(path)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "not_bound", "该工作目录未绑定")
+		return
+	}
+	writeJSON(w, http.StatusOK, workdirServiceRestartJSON{
+		workdirItemJSON: s.workdirItem(st, s.listBindingViews(), s.workdirs.Active()),
+		DesktopURL:      workdirDesktopURL(st),
+	})
+}
+
+// handleWorkdirsAutoPort 为 port_conflict_workdir 的工作目录一键自动分配可用端口并启动服务。
+func (s *Server) handleWorkdirsAutoPort(w http.ResponseWriter, r *http.Request) {
+	if s.workdirs == nil {
+		writeError(w, http.StatusServiceUnavailable, "workdirs_unavailable", "工作目录服务管理器不可用")
+		return
+	}
+	var req dataDirPathRequest
+	if !decodeJSONBody(w, r, &req) {
+		return
+	}
+	path := strings.TrimSpace(req.Path)
+	if path == "" {
+		writeError(w, http.StatusBadRequest, "invalid_path", "目录不能为空")
+		return
+	}
+	st, err := s.workdirs.AutoAssignPort(path)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "auto_port_failed", err.Error())
 		return
 	}
 	writeJSON(w, http.StatusOK, workdirServiceRestartJSON{

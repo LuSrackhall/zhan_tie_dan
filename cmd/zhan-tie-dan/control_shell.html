@@ -94,6 +94,7 @@
     <div class="port-error-text" id="port-error-text"></div>
     <div class="port-error-actions">
       <button type="button" class="port-error-retry" id="port-error-retry">重试启动该工作目录服务</button>
+      <button type="button" class="port-error-auto-port" id="port-error-auto-port" hidden>自动分配端口</button>
       <button type="button" class="port-error-restart-service" id="port-error-restart-service">重启此工作目录业务服务</button>
       <button type="button" class="port-error-change-port" id="port-error-change-port">前往网络设置</button>
     </div>
@@ -152,6 +153,7 @@
   const portErrorBanner = document.getElementById("port-error-banner");
   const portErrorTitle = document.getElementById("port-error-title");
   const portErrorText = document.getElementById("port-error-text");
+  const portErrorAutoPort = document.getElementById("port-error-auto-port");
   const setupEl = document.getElementById("data-dir-setup");
   const setupCancel = document.getElementById("setup-cancel");
   const workdirCountEl = document.getElementById("workdir-count");
@@ -176,7 +178,7 @@
       case "port_in_use":
         return `「${name}」的端口 ${d.configured_port} 被其它程序占用。关闭占用程序，或到「数据安全 → 网络设置」更换端口。`;
       case "port_conflict_workdir":
-        return `「${name}」的端口 ${d.configured_port} 与「${d.conflict_with}」冲突。请到「数据安全 → 网络设置」修改其中一个端口。`;
+        return `与工作目录「${d.conflict_with}」的端口 ${d.configured_port} 冲突。可点「自动分配端口」分配空闲端口。`;
       case "restart_required":
         return `「${name}」的端口已改为 ${d.configured_port}，服务仍用 ${d.effective_port}。点「重启此工作目录业务服务」后生效。`;
       case "error":
@@ -203,6 +205,23 @@
     } catch (e) { errorEl.textContent = String(e); }
   }
 
+  async function autoAssignErrorWorkdir() {
+    const d = errorWorkdir;
+    if (!d) return;
+    errorEl.textContent = "";
+    try {
+      const res = await fetch("/api/workdirs/auto-port", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: d.path }),
+      });
+      const data = await res.json();
+      if (!res.ok) { errorEl.textContent = data.detail || data.error || "自动分配端口失败"; return; }
+      if (data.desktop_url) window.location.assign(data.desktop_url);
+      else { await load(); scheduleErrorPoll(); }
+    } catch (e) { errorEl.textContent = String(e); }
+  }
+
   function scheduleErrorPoll() {
     if (portPollTimer) window.clearTimeout(portPollTimer);
     portPollTimer = window.setTimeout(async () => {
@@ -218,9 +237,10 @@
   }
 
   document.getElementById("port-error-retry").addEventListener("click", restartErrorWorkdir);
+  document.getElementById("port-error-auto-port").addEventListener("click", autoAssignErrorWorkdir);
   document.getElementById("port-error-restart-service").addEventListener("click", restartErrorWorkdir);
   document.getElementById("port-error-change-port").addEventListener("click", () => {
-    if (errorWorkdir) window.alert("请打开 " + errorWorkdir.path + "/config.json，修改 http.port 后点「重试启动该工作目录服务」。");
+    if (errorWorkdir) window.alert("请到已进入的工作目录 → 数据安全 → 网络设置 修改端口，或点「自动分配端口」。");
   });
 
   async function switchTo(path) {
@@ -319,6 +339,7 @@
     const problem = focused && focused.state !== "running" ? focused : dirs.find((x) => x.state !== "running") || null;
     errorWorkdir = problem;
     portErrorBanner.hidden = problem === null;
+    portErrorAutoPort.hidden = !(errorWorkdir && errorWorkdir.state === "port_conflict_workdir");
     if (problem) {
       portErrorTitle.textContent = stateText(problem);
       portErrorText.textContent = serviceMessage(problem);

@@ -27,6 +27,7 @@ type controlShellDeps struct {
 	active            func() string
 	switchWorkdir     func(string) (string, error)
 	restartService    func(string) (workstate.ServiceState, error)
+	autoAssignPort    func(string) (workstate.ServiceState, error)
 	startWorkdir      func(string) error
 	listBindings      func() ([]config.DataDirBinding, error)
 	validateChangeDir func(string) (string, error)
@@ -162,6 +163,28 @@ func newControlShellHandler(deps controlShellDeps) http.Handler {
 			DesktopURL:   controlShellDesktopURL(st),
 		})
 	})
+	mux.HandleFunc("POST /api/workdirs/auto-port", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Path string `json:"path"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			writeSetupError(w, http.StatusBadRequest, "invalid_json", "请求体不是合法 JSON")
+			return
+		}
+		if deps.autoAssignPort == nil {
+			writeSetupError(w, http.StatusServiceUnavailable, "workdirs_unavailable", "工作目录服务管理器不可用")
+			return
+		}
+		st, err := deps.autoAssignPort(strings.TrimSpace(req.Path))
+		if err != nil {
+			writeSetupError(w, http.StatusBadRequest, "auto_port_failed", err.Error())
+			return
+		}
+		writeSetupJSON(w, http.StatusOK, controlShellRestartResponse{
+			ServiceState: st,
+			DesktopURL:   controlShellDesktopURL(st),
+		})
+	})
 	pick := func(w http.ResponseWriter, r *http.Request) {
 		if deps.pickDirectory == nil {
 			writeSetupError(w, http.StatusServiceUnavailable, "desktop_unavailable", "选择目录仅在桌面应用内可用")
@@ -252,6 +275,7 @@ func startControlShell(manager *worksvc.Manager) (*controlShellServer, error) {
 		active:         manager.Active,
 		switchWorkdir:  manager.Switch,
 		restartService: manager.Restart,
+		autoAssignPort: manager.AutoAssignPort,
 		startWorkdir:   manager.Start,
 		listBindings:   config.ListDataDirBindings,
 		pickDirectory:  (&desktop.Actions{}).PickDirectory,

@@ -129,3 +129,53 @@ func TestWorkdirsManagerHTTPIntegration(t *testing.T) {
 		t.Fatalf("restart body = %s", rec.Body.String())
 	}
 }
+
+// TestWorkdirsManagerHTTPIntegrationAutoPort 走真实 worksvc.Manager 验证
+// POST /api/workdirs/auto-port 能把 port_conflict_workdir 的目录恢复为 running。
+func TestWorkdirsManagerHTTPIntegrationAutoPort(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", home)
+	t.Setenv("AppData", home)
+	t.Setenv("LOCALAPPDATA", home)
+	t.Setenv("ZTD_HTTP_PORT", "")
+
+	dirA, dirB := t.TempDir(), t.TempDir()
+	port := integrationFreePort(t)
+	integrationWriteConfig(t, dirA, port)
+	integrationWriteConfig(t, dirB, port)
+	if err := config.AddDataDirBinding(dirA, "甲"); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.AddDataDirBinding(dirB, "乙"); err != nil {
+		t.Fatal(err)
+	}
+	m := worksvc.NewManager()
+	defer m.StopAll()
+	if err := m.StartAll(); err != nil {
+		t.Fatal(err)
+	}
+	srv := httpapi.New(httpapi.Options{
+		Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Config:         config.Config{DataDir: dirA, HTTP: config.HTTP{Port: port}},
+		ConfiguredPort: port,
+		EffectivePort:  port,
+		Workdirs:       m,
+	})
+	h := srv.Handler()
+	rec := integrationRequest(h, http.MethodPost, "/api/workdirs/auto-port", fmt.Sprintf(`{"path":%q}`, dirA))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("auto-port = %d, %s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		State          string `json:"state"`
+		ConfiguredPort int    `json:"configured_port"`
+		DesktopURL     string `json:"desktop_url"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.State != "running" || body.ConfiguredPort == port || body.DesktopURL != fmt.Sprintf("http://127.0.0.1:%d/app/", body.ConfiguredPort) {
+		t.Fatalf("auto-port body = %s", rec.Body.String())
+	}
+}

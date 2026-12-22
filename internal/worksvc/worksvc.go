@@ -142,6 +142,9 @@ func (m *Manager) Start(path string) error {
 			if m.active == "" {
 				m.active = b.Path
 			}
+			if err := m.ensureNewEntryPortLocked(e); err != nil {
+				return err
+			}
 			m.recomputePortConflictsLocked()
 			if e.state == StatePortConflictWorkdir {
 				return nil

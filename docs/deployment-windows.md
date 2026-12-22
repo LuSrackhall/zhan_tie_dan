@@ -207,6 +207,12 @@ winget install --id Microsoft.EdgeWebView2Runtime
 > `os.UserConfigDir()\ZhanTieDan\data-dirs.json` v2（旧 `zhan-tie-dan.data-dir` 指针为默认项）。
 > `-headless` 保持单目录单服务；桌面 `--data-dir` 不再开新进程。
 
+**v0.7.8 新建工作目录自动分配端口**：新建/添加工作目录时先看该目录 config 的 `http.port` 是否被
+其它工作目录占用且可试绑；否则从 6680 起向上找第一个不在 used、可 `netbind.ListenExact` 试绑的
+端口，只改该目录 `config.json` 的 `http.port` 并启动（原运行中目录不受影响）；全范围无可用端口 →
+该目录 `error_code=no_free_port`。`port_conflict_workdir` 横幅的 `.port-error-auto-port`
+「自动分配端口」按钮（`POST /api/workdirs/auto-port`）与数据安全页 `.workdir-auto-port` 可一键修复。
+
 **备份（建议每周/每月一次）**：
 
 1. 退出应用（确保窗口关闭、进程结束，让 WAL 正常落盘）；

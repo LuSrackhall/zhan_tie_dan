@@ -5,6 +5,7 @@
 import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import {
   ApiError,
+  autoAssignWorkdirPort,
   addDataDir,
   exportBackup,
   getDataDirs,
@@ -45,7 +46,7 @@ const showImportConfirm = ref(false);
 
 const dataDirs = ref<DataDirBinding[]>([]);
 const dataDirsDefault = ref("");
-const dataDirsBusy = ref<"" | "add" | "open" | "default" | "remove" | "rename">("");
+const dataDirsBusy = ref<"" | "add" | "open" | "default" | "remove" | "rename" | "auto-port">("");
 const dataDirsNotice = ref("");
 const dataDirsError = ref("");
 
@@ -206,6 +207,32 @@ async function restartWorkdir(): Promise<void> {
     actionError.value = st.error_detail || st.error_code || "重启此工作目录业务服务失败，请稍后重试";
   } catch (err) {
     actionError.value = errorMessage(err, "重启此工作目录业务服务失败，请稍后重试");
+  }
+}
+
+async function autoAssignPort(item: DataDirBinding): Promise<void> {
+  if (dataDirsBusy.value !== "") {
+    return;
+  }
+  dataDirsBusy.value = "auto-port";
+  dataDirsNotice.value = "";
+  dataDirsError.value = "";
+  try {
+    const st = await autoAssignWorkdirPort(item.path);
+    if (st.desktop_url) {
+      window.location.assign(st.desktop_url);
+      return;
+    }
+    await refreshDataDirs();
+    if (st.state === "running") {
+      dataDirsNotice.value = `已为 ${item.name} 自动分配端口并启动服务。`;
+    } else {
+      dataDirsError.value = st.error_detail || st.error_code || "自动分配端口失败，请稍后重试";
+    }
+  } catch (err) {
+    dataDirsError.value = errorMessage(err, "自动分配端口失败，请稍后重试");
+  } finally {
+    dataDirsBusy.value = "";
   }
 }
 
@@ -516,6 +543,15 @@ onBeforeUnmount(() => {
               <span v-if="item.state === 'running'" class="data-dir-running workdir-running">运行中</span>
               <span class="workdir-port-state">端口 {{ item.configured_port }} → {{ item.effective_port }} · {{ item.state }}</span>
               <span v-if="item.error_detail" class="workdir-error">{{ item.error_detail }}</span>
+              <button
+                v-if="item.state === 'port_conflict_workdir'"
+                type="button"
+                class="btn btn-small workdir-auto-port"
+                :disabled="dataDirsBusy !== ''"
+                @click="autoAssignPort(item)"
+              >
+                自动分配端口
+              </button>
               <button
                 type="button"
                 class="btn btn-small data-dir-open workdir-open"

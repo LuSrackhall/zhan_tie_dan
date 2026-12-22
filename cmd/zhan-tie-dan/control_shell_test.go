@@ -26,7 +26,8 @@ func TestControlShellPage(t *testing.T) {
 		"data-dir-setup", "新建工作目录", "空文件夹将新建一套数据，已有数据将直接接续",
 		"selected-path", "name-input", "default-checkbox", "setup-error", "pick-button", "confirm-button", "setup-cancel",
 		"port-error-banner", `role="alert"`, "port-error-title", "port-error-text",
-		"port-error-retry", "port-error-change-port", "port-error-restart-service",
+		"port-error-retry", "port-error-change-port", "port-error-restart-service", "port-error-auto-port",
+		"自动分配端口",
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("page missing %q", want)
@@ -36,6 +37,8 @@ func TestControlShellPage(t *testing.T) {
 		"每个工作目录 = 有一套自己的数据与业务服务",
 		"默认项置顶：点「进入默认工作目录」直接进入",
 		"使用前请先绑定数据目录（存放全部单据数据）",
+		"config.json，修改 http.port 后点",
+		"请到「数据安全 → 网络设置」修改其中一个端口",
 	} {
 		if strings.Contains(body, gone) {
 			t.Fatalf("page still contains old copy %q", gone)
@@ -121,6 +124,31 @@ func TestControlShellRestartFailureHasNoDesktopURL(t *testing.T) {
 	}
 	if body["state"] != workstate.StatePortInUse || body["desktop_url"] != "" {
 		t.Fatalf("restart body = %s", rec.Body.String())
+	}
+}
+
+func TestControlShellAutoPortReturnsDesktopURL(t *testing.T) {
+	var gotPath string
+	h := newControlShellHandler(controlShellDeps{
+		autoAssignPort: func(p string) (workstate.ServiceState, error) {
+			gotPath = p
+			return workstate.ServiceState{Path: p, Name: "乙", ConfiguredPort: 6681, EffectivePort: 6681, State: workstate.StateRunning}, nil
+		},
+	})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/workdirs/auto-port", strings.NewReader(`{"path":"/tmp/work-b"}`)))
+	if rec.Code != http.StatusOK || gotPath != "/tmp/work-b" {
+		t.Fatalf("auto-port = %d, path = %q, body = %s", rec.Code, gotPath, rec.Body.String())
+	}
+	var body struct {
+		State      string `json:"state"`
+		DesktopURL string `json:"desktop_url"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.State != workstate.StateRunning || body.DesktopURL != "http://127.0.0.1:6681/app/" {
+		t.Fatalf("auto-port body = %+v", body)
 	}
 }
 
