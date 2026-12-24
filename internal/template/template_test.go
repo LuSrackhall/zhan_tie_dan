@@ -6,9 +6,9 @@ import (
 	"testing"
 )
 
-func TestRegistryContainsFourTemplates(t *testing.T) {
+func TestRegistryContainsEightTemplates(t *testing.T) {
 	all := All()
-	want := []string{SimpleA4HW, SimpleA4RB, StandardA4HW, StandardA4RB}
+	want := []string{SimpleA4HW, SimpleA4RB, StandardA4HW, StandardA4RB, SimpleA4HWPayee, SimpleA4RBPayee, StandardA4HWPayee, StandardA4RBPayee}
 	if len(all) != len(want) {
 		t.Fatalf("All() 返回 %d 个模板，期望 %d 个", len(all), len(want))
 	}
@@ -59,12 +59,21 @@ func TestTemplateFields(t *testing.T) {
 	simpleRB, _ := Get(SimpleA4RB)
 	standardHW, _ := Get(StandardA4HW)
 	standardRB, _ := Get(StandardA4RB)
+	simpleHWPayee, _ := Get(SimpleA4HWPayee)
+	simpleRBPayee, _ := Get(SimpleA4RBPayee)
+	standardHWPayee, _ := Get(StandardA4HWPayee)
+	standardRBPayee, _ := Get(StandardA4RBPayee)
+	all := []Template{simpleHW, simpleRB, standardHW, standardRB, simpleHWPayee, simpleRBPayee, standardHWPayee, standardRBPayee}
 
 	names := map[string]string{
-		SimpleA4HW:   "简明粘贴单（经办人+证明人）",
-		SimpleA4RB:   "简明粘贴单（报销人）",
-		StandardA4HW: "标准粘贴单（经办人+证明人）",
-		StandardA4RB: "标准粘贴单（报销人）",
+		SimpleA4HW:        "简明粘贴单（经办人+证明人）",
+		SimpleA4RB:        "简明粘贴单（报销人）",
+		StandardA4HW:      "标准粘贴单（经办人+证明人）",
+		StandardA4RB:      "标准粘贴单（报销人）",
+		SimpleA4HWPayee:   "简明粘贴单（经办人+证明人+收款方）",
+		SimpleA4RBPayee:   "简明粘贴单（报销人+收款方）",
+		StandardA4HWPayee: "标准粘贴单（经办人+证明人+收款方）",
+		StandardA4RBPayee: "标准粘贴单（报销人+收款方）",
 	}
 	for id, want := range names {
 		tmpl, _ := Get(id)
@@ -73,9 +82,9 @@ func TestTemplateFields(t *testing.T) {
 		}
 	}
 
-	// 公共字段：四模板都有、都是 Core、全部必填。
+	// 公共字段：八模板都有、都是 Core、全部必填。
 	coreKeys := []string{FieldDate, FieldSummary, FieldAmount, FieldHandler, FieldAttachments}
-	for _, tmpl := range []Template{simpleHW, simpleRB, standardHW, standardRB} {
+	for _, tmpl := range all {
 		for _, key := range coreKeys {
 			f, ok := Field(tmpl, key)
 			if !ok {
@@ -96,6 +105,14 @@ func TestTemplateFields(t *testing.T) {
 			if !reflect.DeepEqual(extras, []string{FieldWitness}) {
 				t.Errorf("%s 专有字段 = %v，期望 [witness]", tmpl.ID, extras)
 			}
+		case SimpleA4HWPayee, StandardA4HWPayee:
+			if !reflect.DeepEqual(extras, []string{FieldWitness, FieldPayee}) {
+				t.Errorf("%s 专有字段 = %v，期望 [witness payee]", tmpl.ID, extras)
+			}
+		case SimpleA4RBPayee, StandardA4RBPayee:
+			if !reflect.DeepEqual(extras, []string{FieldPayee}) {
+				t.Errorf("%s 专有字段 = %v，期望 [payee]", tmpl.ID, extras)
+			}
 		default:
 			if len(extras) != 0 {
 				t.Errorf("%s 不应有专有字段，实际 %v", tmpl.ID, extras)
@@ -107,8 +124,9 @@ func TestTemplateFields(t *testing.T) {
 	wantKinds := map[string]FieldKind{
 		FieldDate: KindDate, FieldSummary: KindSummary, FieldAmount: KindAmount,
 		FieldHandler: KindText, FieldAttachments: KindCount, FieldWitness: KindText,
+		FieldPayee: KindText,
 	}
-	for _, tmpl := range []Template{simpleHW, simpleRB, standardHW, standardRB} {
+	for _, tmpl := range all {
 		for _, f := range tmpl.Fields {
 			if wantKinds[f.Key] != f.Kind {
 				t.Errorf("%s.%s 的类型 = %q，期望 %q", tmpl.ID, f.Key, f.Kind, wantKinds[f.Key])
@@ -124,11 +142,16 @@ func TestTemplateFields(t *testing.T) {
 		attLabel   string
 		attUnit    string
 		hasWitness bool
+		hasPayee   bool
 	}{
-		{SimpleA4HW, "费用名称", "经办人", "附单据", "张", true},
-		{SimpleA4RB, "费用名称", "报销人", "附单据", "张", false},
-		{StandardA4HW, "事由", "经办人", "单据及附件共", "页", true},
-		{StandardA4RB, "事由", "报销人", "单据及附件共", "页", false},
+		{SimpleA4HW, "费用名称", "经办人", "附单据", "张", true, false},
+		{SimpleA4RB, "费用名称", "报销人", "附单据", "张", false, false},
+		{StandardA4HW, "事由", "经办人", "单据及附件共", "页", true, false},
+		{StandardA4RB, "事由", "报销人", "单据及附件共", "页", false, false},
+		{SimpleA4HWPayee, "费用名称", "经办人", "附单据", "张", true, true},
+		{SimpleA4RBPayee, "费用名称", "报销人", "附单据", "张", false, true},
+		{StandardA4HWPayee, "事由", "经办人", "单据及附件共", "页", true, true},
+		{StandardA4RBPayee, "事由", "报销人", "单据及附件共", "页", false, true},
 	} {
 		tmpl, _ := Get(c.id)
 		if f, _ := Field(tmpl, FieldSummary); f.Label != c.summary {
@@ -148,6 +171,14 @@ func TestTemplateFields(t *testing.T) {
 			}
 		} else if ok {
 			t.Errorf("%s 不应声明 witness", c.id)
+		}
+		payee, ok := Field(tmpl, FieldPayee)
+		if c.hasPayee {
+			if !ok || !payee.Required || payee.Core || payee.Label != "收款方" {
+				t.Errorf("%s payee = %+v, %v", c.id, payee, ok)
+			}
+		} else if ok {
+			t.Errorf("%s 不应声明 payee", c.id)
 		}
 	}
 }

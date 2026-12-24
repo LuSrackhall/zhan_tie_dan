@@ -5,9 +5,10 @@
  *
  *  1. 产物静态检查：internal/webassets/dist 下全部 JS 的 `static{` 计数为 0
  *     （旧 WebKit 不认 ES2022 class static block，构建目标必须完成降级）；
- *  2. 模板注册表与 4 个变体：默认模板 simple-a4-hw，下拉恰有 4 项
- *     （simple-a4-hw,simple-a4-rb,standard-a4-hw,standard-a4-rb，顺序固定），
- *     逐一断言证明人字段与签字栏数（简明 hw 2 栏 / rb 1 栏，标准 hw 4 栏 / rb 3 栏）；
+ *  2. 模板注册表与 8 个变体：默认模板 simple-a4-hw，下拉恰有 8 项
+ *     （simple-a4-hw,simple-a4-rb,standard-a4-hw,standard-a4-rb,
+ *     simple-a4-hw-payee,simple-a4-rb-payee,standard-a4-hw-payee,standard-a4-rb-payee，顺序固定），
+ *     逐一断言证明人字段、收款方字段与签字栏数（简明 hw 2 栏 / rb 1 栏，标准 hw 4 栏 / rb 3 栏）；
  *  3. 桌面 /app 预览：打开一张粘贴单的全屏预览，canvas 实际渲染出内容（非纯白）；
  *  4. resize 复渲染：resize → 连续两次 resize → 返回列表再进入，
  *     canvas 均正常且不出现错误态；
@@ -101,18 +102,35 @@ const EXPECT_FAILURE = process.env.SMOKE_EXPECT_OLD_API_FAILURE === "1";
 const KEEP_TMP = process.env.SMOKE_KEEP === "1";
 
 /** 内置模板 ID（顺序即下拉框顺序）与各变体的证明人字段/签字栏期望。 */
-const TEMPLATE_IDS = ["simple-a4-hw", "simple-a4-rb", "standard-a4-hw", "standard-a4-rb"];
+const TEMPLATE_IDS = [
+  "simple-a4-hw",
+  "simple-a4-rb",
+  "standard-a4-hw",
+  "standard-a4-rb",
+  "simple-a4-hw-payee",
+  "simple-a4-rb-payee",
+  "standard-a4-hw-payee",
+  "standard-a4-rb-payee",
+];
 const TEMPLATE_NAMES = [
   "简明粘贴单（经办人+证明人）",
   "简明粘贴单（报销人）",
   "标准粘贴单（经办人+证明人）",
   "标准粘贴单（报销人）",
+  "简明粘贴单（经办人+证明人+收款方）",
+  "简明粘贴单（报销人+收款方）",
+  "标准粘贴单（经办人+证明人+收款方）",
+  "标准粘贴单（报销人+收款方）",
 ];
 const TEMPLATE_VARIANTS = {
-  "simple-a4-hw": { witness: true, signatureLabels: ["经办人：", "证明人："] },
-  "simple-a4-rb": { witness: false, signatureLabels: ["报销人："] },
-  "standard-a4-hw": { witness: true, signatureLabels: ["经办人：", "证明人：", "复核：", "批准："] },
-  "standard-a4-rb": { witness: false, signatureLabels: ["报销人：", "复核：", "批准："] },
+  "simple-a4-hw": { witness: true, payee: false, signatureLabels: ["经办人：", "证明人："] },
+  "simple-a4-rb": { witness: false, payee: false, signatureLabels: ["报销人："] },
+  "standard-a4-hw": { witness: true, payee: false, signatureLabels: ["经办人：", "证明人：", "复核：", "批准："] },
+  "standard-a4-rb": { witness: false, payee: false, signatureLabels: ["报销人：", "复核：", "批准："] },
+  "simple-a4-hw-payee": { witness: true, payee: true, signatureLabels: ["经办人：", "证明人："] },
+  "simple-a4-rb-payee": { witness: false, payee: true, signatureLabels: ["报销人："] },
+  "standard-a4-hw-payee": { witness: true, payee: true, signatureLabels: ["经办人：", "证明人：", "复核：", "批准："] },
+  "standard-a4-rb-payee": { witness: false, payee: true, signatureLabels: ["报销人：", "复核：", "批准："] },
 };
 
 const results = [];
@@ -169,8 +187,8 @@ async function sketchSignatureLabels(page) {
 }
 
 /**
- * 模板注册表与 4 个变体：接口与下拉框都恰有 4 个新模板（顺序固定），默认
- * simple-a4-hw；逐模板打开新建页，断言「证明人」字段有无与签字栏数差异。
+ * 模板注册表与 8 个变体：接口与下拉框都恰有 8 个模板（顺序固定），默认
+ * simple-a4-hw；逐模板打开新建页，断言「证明人」「收款方」字段有无与签字栏数差异。
  */
 async function checkTemplateVariants(browser, baseUrl) {
   const settings = await fetchTemplateSettings(baseUrl);
@@ -185,8 +203,8 @@ async function checkTemplateVariants(browser, baseUrl) {
   if (settings.template !== "simple-a4-hw") {
     throw new Error(`默认模板应为 simple-a4-hw，实际 ${settings.template}`);
   }
-  record("模板注册表 4 项且顺序正确", true, ids.join(","));
-  record("模板显示名 4 项正确", true, names.join(" / "));
+  record("模板注册表 8 项且顺序正确", true, ids.join(","));
+  record("模板显示名 8 项正确", true, names.join(" / "));
   record("默认模板 simple-a4-hw", true, settings.template);
 
   const context = await browser.newContext({ viewport: { width: 1000, height: 700 } });
@@ -203,7 +221,7 @@ async function checkTemplateVariants(browser, baseUrl) {
     if (optionIds.join(",") !== TEMPLATE_IDS.join(",")) {
       throw new Error(`模板下拉框选项应为 ${TEMPLATE_IDS.join(",")}，实际 ${optionIds.join(",") || "无"}`);
     }
-    record("模板下拉框 4 项且顺序正确", true, optionIds.join(","));
+    record("模板下拉框 8 项且顺序正确", true, optionIds.join(","));
 
     const navLabels = await page
       .locator(".app-nav button")
@@ -227,9 +245,13 @@ async function checkTemplateVariants(browser, baseUrl) {
       await page.locator(".list-panel").waitFor({ state: "visible", timeout: 10000 });
       await page.locator(".list-toolbar").getByRole("button", { name: "新建粘贴单" }).click();
       await page.locator(".slip-form").waitFor({ state: "visible", timeout: 10000 });
-      const witnessCount = await page.getByPlaceholder("例如：李四").count();
+      const witnessCount = await page.locator(".slip-form .field-label", { hasText: "证明人" }).count();
       if (variant.witness !== (witnessCount === 1)) {
         throw new Error(`模板 ${templateId} 的「证明人」字段应${variant.witness ? "存在" : "不存在"}，实际 ${witnessCount} 个`);
+      }
+      const payeeCount = await page.locator(".slip-form .field-label", { hasText: "收款方" }).count();
+      if (variant.payee !== (payeeCount === 1)) {
+        throw new Error(`模板 ${templateId} 的「收款方」字段应${variant.payee ? "存在" : "不存在"}，实际 ${payeeCount} 个`);
       }
       const labels = await sketchSignatureLabels(page);
       if (!labels || labels.join(",") !== variant.signatureLabels.join(",")) {
@@ -240,7 +262,7 @@ async function checkTemplateVariants(browser, baseUrl) {
         );
       }
       record(
-        `模板 ${templateId}：证明人字段${variant.witness ? "有" : "无"}、签字栏 ${variant.signatureLabels.length} 栏`,
+        `模板 ${templateId}：证明人字段${variant.witness ? "有" : "无"}、收款方字段${variant.payee ? "有" : "无"}、签字栏 ${variant.signatureLabels.length} 栏`,
         true,
         labels.join(" / "),
       );
@@ -720,7 +742,7 @@ async function main() {
     // SSE：桌面列表实时刷新依赖的变更事件流最小检查。
     await checkSlipEvents(baseUrl);
 
-    // 2：模板注册表与 4 个变体（证明人字段与签字栏差异）。
+    // 2：模板注册表与 8 个变体（证明人/收款方字段与签字栏差异）。
     await checkTemplateVariants(browser, baseUrl);
 
     // 3-4：桌面正常流程（预览渲染 + resize + 返回重进）。

@@ -204,6 +204,17 @@ func (g *Generator) drawSignature(ctx *canvas.Context, x, baseline, w float64, l
 	g.preRule(ctx, StrokeLight, lineStart, lineY, right, lineY)
 }
 
+// attachmentCountWidth 返回 drawAttachmentCount 的整块排版宽度（标签 + 数字格位
+// + 单位），用于给同一行左侧的收款方留位。
+func attachmentCountWidth(face *canvas.FontFace, label, unit string, n *int) float64 {
+	text := ""
+	if n != nil {
+		text = strconv.Itoa(*n)
+	}
+	slot := max(countSlot, textWidth(face, text, 0))
+	return textWidth(face, label, 0) + sigGap + slot + sigGap + textWidth(face, unit, 0)
+}
+
 // drawAttachmentCount 右对齐印「标签 N 单位」：标签与单位是预印绿，数字是动态黑。
 // 数字印在固定宽度的格位正中，n 为 nil 时格位留空供手写——预印层的位置不随
 // 数字位数变化。数字宽度超出格位（非法数据）时格位按实际宽度撑开，不与标签重叠。
@@ -248,6 +259,25 @@ func dateLabelText(label string) string { return label + dateLabelColon }
 // （标签紧贴它右侧的日期空位）。
 func drawDateLabel(ctx *canvas.Context, face preprintedFace, label string, x, baseline, maxW float64, align canvas.TextAlign) float64 {
 	return drawPreText(ctx, face, fitLine(face.FontFace, dateLabelText(label), maxW, 0), x, baseline, 0, align)
+}
+
+// drawPayeeLine 在日期行上印「<收款方标签>：<值>」：标签预印色、值动态黑，同一
+// 基线左对齐。值空只印标签；超出 maxW 用 fitLine 截断防越界。返回实际画出的宽度。
+func (g *Generator) drawPayeeLine(ctx *canvas.Context, x, baseline, maxW float64, label, value string) float64 {
+	labelFace := g.pre(labelPt, canvas.FontRegular)
+	typedFace := g.typed(typedPt, canvas.FontRegular)
+	text := fitLine(labelFace.FontFace, dateLabelText(label), maxW, 0)
+	w := drawPreText(ctx, labelFace, text, x, baseline, 0, canvas.Left)
+	if w >= maxW {
+		return w
+	}
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return w
+	}
+	text = fitLine(typedFace.FontFace, value, maxW-w, 0)
+	drawTypedText(ctx, typedFace, text, x+w, baseline, 0, canvas.Left)
+	return w + textWidth(typedFace.FontFace, text, 0)
 }
 
 // dateSlotsWidth 返回「年 月 日」整行的排版宽度（空位 + 单位字）。

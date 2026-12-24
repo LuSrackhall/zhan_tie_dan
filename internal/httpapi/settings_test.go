@@ -198,7 +198,7 @@ func TestTemplateSwitchAffectsNewSlips(t *testing.T) {
 	if got.Color != config.DefaultPrintColor {
 		t.Fatalf("default color = %q, want %q", got.Color, config.DefaultPrintColor)
 	}
-	wantIDs := []string{template.SimpleA4HW, template.SimpleA4RB, template.StandardA4HW, template.StandardA4RB}
+	wantIDs := []string{template.SimpleA4HW, template.SimpleA4RB, template.StandardA4HW, template.StandardA4RB, template.SimpleA4HWPayee, template.SimpleA4RBPayee, template.StandardA4HWPayee, template.StandardA4RBPayee}
 	if len(got.Templates) != len(wantIDs) {
 		t.Fatalf("templates = %+v，期望 %d 个内置模板", got.Templates, len(wantIDs))
 	}
@@ -207,7 +207,7 @@ func TestTemplateSwitchAffectsNewSlips(t *testing.T) {
 			t.Fatalf("templates[%d] = %q，期望 %q", i, got.Templates[i].ID, id)
 		}
 	}
-	wantFieldCounts := []int{6, 5, 6, 5}
+	wantFieldCounts := []int{6, 5, 6, 5, 7, 6, 7, 6}
 	for i, want := range wantFieldCounts {
 		if len(got.Templates[i].Fields) != want {
 			t.Fatalf("%s 字段数量 = %d，期望 %d", wantIDs[i], len(got.Templates[i].Fields), want)
@@ -581,7 +581,7 @@ func TestPrintColorSetting(t *testing.T) {
 		t.Fatalf("PUT print-color status = %d, body = %s", rec.Code, rec.Body.String())
 	}
 	setting := decodeTemplateSetting(t, rec.Body.Bytes())
-	if setting.Color != "#8A5A2B" || setting.Template != config.TemplateSimpleHW || len(setting.Templates) != 4 {
+	if setting.Color != "#8A5A2B" || setting.Template != config.TemplateSimpleHW || len(setting.Templates) != 8 {
 		t.Fatalf("PUT print-color 响应 = %+v", setting)
 	}
 	if got := decodeTemplateSetting(t, env.do(newRequest(http.MethodGet, "/api/settings/template", "", loopbackAddr)).Body.Bytes()).Color; got != "#8A5A2B" {

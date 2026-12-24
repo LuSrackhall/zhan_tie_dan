@@ -95,6 +95,8 @@ func newSimpleLayout() simpleLayout {
 func init() {
 	drawers[template.SimpleA4HW] = drawSimple
 	drawers[template.SimpleA4RB] = drawSimple
+	drawers[template.SimpleA4HWPayee] = drawSimple
+	drawers[template.SimpleA4RBPayee] = drawSimple
 }
 
 // drawSimple 绘制简明版整页。两个模板 ID 共用绘制器：witness 字段是否存在
@@ -107,7 +109,7 @@ func drawSimple(g *Generator, slip Slip) *canvas.Canvas {
 	labels := resolvedLabels(slip.TemplateID, slip.Labels)
 
 	g.simpleFrame(ctx, lay)
-	g.simpleHeader(ctx, lay, labels, slip)
+	g.simpleHeader(ctx, lay, tmpl, labels, slip)
 	g.simplePasteHint(ctx, lay)
 	g.simpleSide(ctx, lay, labels, slip)
 	g.simpleUpper(ctx, lay, slip)
@@ -130,8 +132,9 @@ func (g *Generator) simpleFrame(ctx *canvas.Context, lay simpleLayout) {
 
 // simpleHeader 画居中标题与右上角日期行（预印色「<日期标签>：」+ 预印色单位字 +
 // 黑色数字）。日期标签取 labels（覆盖优先，否则模板默认），与其它栏名同一条
-// 解析路径；标签过长时截断为省略号且不越出标签位。
-func (g *Generator) simpleHeader(ctx *canvas.Context, lay simpleLayout, labels map[string]string, slip Slip) {
+// 解析路径；标签过长时截断为省略号且不越出标签位。带收款方字段的模板在日期行
+// 左侧空白处印「<收款方标签>：<值>」（与日期同基线）。
+func (g *Generator) simpleHeader(ctx *canvas.Context, lay simpleLayout, tmpl template.Template, labels map[string]string, slip Slip) {
 	g.drawTitle(ctx, "原始凭证粘贴单", PageW/2, simpleTitleBaseline, simpleTitlePt, simpleTitleLS)
 	label := g.pre(labelPt, canvas.FontRegular)
 	// 日期空位的位置与改动前一致（右对齐于表格右缘）；标签右对齐印在空位左侧，
@@ -139,6 +142,12 @@ func (g *Generator) simpleHeader(ctx *canvas.Context, lay simpleLayout, labels m
 	slotsX := lay.Form.Right() - dateSlotsWidth(label)
 	drawDateLabel(ctx, label, labels[template.FieldDate], slotsX-sigGap, lay.DateBaseline, simpleDateLabelMaxW, canvas.Right)
 	g.drawDateSlots(ctx, slotsX, lay.DateBaseline, slip.Date)
+	if _, ok := template.Field(tmpl, template.FieldPayee); ok {
+		titleFace := g.pre(simpleTitlePt, canvas.FontBold).FontFace
+		titleW := spacedWidth(titleFace, "原始凭证粘贴单", simpleTitleLS)
+		maxW := PageW/2 - titleW/2 - sigGap - lay.Form.X
+		g.drawPayeeLine(ctx, lay.Form.X, lay.DateBaseline, maxW, labels[template.FieldPayee], slip.Extra[template.FieldPayee])
+	}
 }
 
 // simplePasteHint 画粘贴区中央的预印提示。

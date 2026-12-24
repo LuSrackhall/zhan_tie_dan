@@ -107,7 +107,16 @@ const distDir = path.join(repoRoot, "internal", "webassets", "dist");
 const KEEP_TMP = process.env.ACCEPTANCE_KEEP === "1";
 
 /** 内置模板 ID（顺序即下拉框顺序）与默认模板/预印色。 */
-const TEMPLATE_IDS = ["simple-a4-hw", "simple-a4-rb", "standard-a4-hw", "standard-a4-rb"];
+const TEMPLATE_IDS = [
+  "simple-a4-hw",
+  "simple-a4-rb",
+  "standard-a4-hw",
+  "standard-a4-rb",
+  "simple-a4-hw-payee",
+  "simple-a4-rb-payee",
+  "standard-a4-hw-payee",
+  "standard-a4-rb-payee",
+];
 const DEFAULT_TEMPLATE = "simple-a4-hw";
 const DEFAULT_PRINT_COLOR = "#3F7F6E";
 const CUSTOM_PRINT_COLOR = "#8A5A2B";
@@ -118,6 +127,7 @@ const DEMO = {
   amount: "1234.56",
   amountUpper: "壹仟贰佰叁拾肆元伍角陆分",
   handler: "张三",
+  payee: "赵六",
 };
 
 function parseArgs(argv) {
@@ -777,12 +787,12 @@ async function main() {
       },
     );
 
-    // 3 模板切换（simple-a4-hw → standard-a4-rb → standard-a4-hw → simple-a4-rb → simple-a4-hw）。
+    // 3 模板切换（simple-a4-hw → standard-a4-rb → standard-a4-hw → simple-a4-rb → simple-a4-rb-payee → simple-a4-hw）。
     await runStep(
       {
-        action: "模板切换（4 模板变体）",
+        action: "模板切换（8 模板变体）",
         expected:
-          "顶栏当前模板从 simple-a4-hw 切到 standard-a4-rb（摘要标签「事由」、无「证明人」、签字区 3 栏）→ standard-a4-hw（有「证明人」、签字区 4 栏）→ simple-a4-rb（无「证明人」、签字区 1 栏且带附单据）→ 切回 simple-a4-hw；每次按当前模板建单的 template_id 与版式绑定正确，此前建的单子模板不变",
+          "顶栏当前模板从 simple-a4-hw 切到 standard-a4-rb（摘要标签「事由」、无「证明人」、签字区 3 栏）→ standard-a4-hw（有「证明人」、签字区 4 栏）→ simple-a4-rb（无「证明人」、签字区 1 栏且带附单据）→ simple-a4-rb-payee（有必填「收款方」、填后 sketch 出现「收款方：<值>」、签字区仍 1 栏）→ 切回 simple-a4-hw；每次按当前模板建单的 template_id 与版式绑定正确，此前建的单子模板不变",
         player: "main",
         failurePage: () => page,
       },
@@ -823,11 +833,11 @@ async function main() {
           }
         };
         const assertNoWitness = async () => {
-          if ((await page.getByPlaceholder("例如：李四").count()) !== 0) {
+          if ((await page.locator(".slip-form .field-label", { hasText: "证明人" }).count()) !== 0) {
             throw new Error("当前模板的新建页不应出现模板专有字段「证明人」");
           }
         };
-        const fillAndCreate = async ({ attachments = "2", witness = "", beforeSubmit } = {}) => {
+        const fillAndCreate = async ({ attachments = "2", witness = "", payee = "", beforeSubmit } = {}) => {
           await page.getByPlaceholder("例如：购买财务室办公用品一批（打印纸、文件夹）").fill(DEMO.summary);
           await page.getByPlaceholder("例如：1234.56").fill(DEMO.amount);
           await page.locator('.slip-form input[type="date"]').fill(slipDate);
@@ -835,6 +845,9 @@ async function main() {
           await page.getByPlaceholder("例如：3").fill(attachments);
           if (witness !== "") {
             await page.getByPlaceholder("例如：李四").fill(witness);
+          }
+          if (payee !== "") {
+            await page.getByPlaceholder("例如：李四").fill(payee);
           }
           if (beforeSubmit) {
             await beforeSubmit();
@@ -878,7 +891,7 @@ async function main() {
         await templateSelect.selectOption("standard-a4-hw");
         await waitForTemplate(base, "standard-a4-hw");
         await openNewForm();
-        if ((await page.getByPlaceholder("例如：李四").count()) !== 1) {
+        if ((await page.locator(".slip-form .field-label", { hasText: "证明人" }).count()) !== 1) {
           throw new Error("standard-a4-hw 的新建页应出现模板专有字段「证明人」");
         }
         await assertFieldLabels(["事由", "合计金额", "经办人", "单据及附件共"]);
@@ -916,6 +929,36 @@ async function main() {
         }
         step.screenshots.push(await capture(page, "按简明粘贴单（报销人）建单后的预览渲染", { selector: ".preview-panel" }));
 
+        // ③-b simple-a4-rb-payee：简明版 + 报销人 + 收款方（必填，非签字栏）。
+        await templateSelect.selectOption("simple-a4-rb-payee");
+        await waitForTemplate(base, "simple-a4-rb-payee");
+        await openNewForm();
+        await assertNoWitness();
+        await assertFieldLabels(["费用名称", "金额", "报销人", "附单据", "收款方"]);
+        await assertSketchSignatureLabels(page, ["报销人："], "simple-a4-rb-payee");
+        if ((await page.locator(".slip-form .field-label", { hasText: "收款方" }).locator(".required").count()) !== 1) {
+          throw new Error("simple-a4-rb-payee 的「收款方」应为必填字段");
+        }
+        step.screenshots.push(
+          await capture(page, "按「简明粘贴单（报销人+收款方）」渲染的新建页：出现必填「收款方」、签字区仍 1 栏", { selector: ".form-panel" }),
+        );
+        const payeeCreated = await fillAndCreate({
+          attachments: "1",
+          payee: DEMO.payee,
+          beforeSubmit: async () => {
+            const payeeSketch = (await page.locator(".form-preview .sketch").textContent()) ?? "";
+            if (!payeeSketch.includes(`收款方：${DEMO.payee}`)) {
+              throw new Error("simple-a4-rb-payee 的 sketch 未出现「收款方：<值>」");
+            }
+          },
+        });
+        await assertCreated(payeeCreated.id, "simple-a4-rb-payee", "simple-a4-rb-payee");
+        const payeePreviewSub = (await page.locator(".preview-panel .panel-sub").first().innerText()).trim();
+        if (!payeePreviewSub.includes("简明粘贴单（报销人+收款方）")) {
+          throw new Error(`预览页未标明 simple-a4-rb-payee 模板：${payeePreviewSub}`);
+        }
+        step.screenshots.push(await capture(page, "按简明粘贴单（报销人+收款方）建单后的预览渲染", { selector: ".preview-panel" }));
+
         // ④ 切回默认模板 simple-a4-hw；此前建的所有单子模板保持不变。
         await templateSelect.selectOption(DEFAULT_TEMPLATE);
         await waitForTemplate(base, DEFAULT_TEMPLATE);
@@ -928,7 +971,7 @@ async function main() {
         step.screenshots.push(
           await capture(page, "顶栏「当前模板」切回「简明粘贴单（经办人+证明人）」", { selector: ".template-switch" }),
         );
-        return `当前模板 standard-a4-rb → standard-a4-hw → simple-a4-rb → ${DEFAULT_TEMPLATE} 均已保存到服务端；建单 ${rbCreated.id}（standard-a4-rb，非白占比 ${rbCreated.ratio.toFixed(4)}）、${hwCreated.id}（standard-a4-hw，非白占比 ${hwCreated.ratio.toFixed(4)}）、${simpleRbCreated.id}（simple-a4-rb，非白占比 ${simpleRbCreated.ratio.toFixed(4)}）；合计金额栏名与金额行基线间距 ${totalGap.toFixed(3)}mm；${desktopSlipId} 仍为 ${DEFAULT_TEMPLATE}`;
+        return `当前模板 standard-a4-rb → standard-a4-hw → simple-a4-rb → simple-a4-rb-payee → ${DEFAULT_TEMPLATE} 均已保存到服务端；建单 ${rbCreated.id}（standard-a4-rb，非白占比 ${rbCreated.ratio.toFixed(4)}）、${hwCreated.id}（standard-a4-hw，非白占比 ${hwCreated.ratio.toFixed(4)}）、${simpleRbCreated.id}（simple-a4-rb，非白占比 ${simpleRbCreated.ratio.toFixed(4)}）、${payeeCreated.id}（simple-a4-rb-payee，非白占比 ${payeeCreated.ratio.toFixed(4)}）；合计金额栏名与金额行基线间距 ${totalGap.toFixed(3)}mm；${desktopSlipId} 仍为 ${DEFAULT_TEMPLATE}`;
       },
     );
 

@@ -68,7 +68,7 @@ type setTemplateLabelsRequest struct {
 
 // validTemplatesText 列举全部内置模板 ID，供错误文案使用。
 func validTemplatesText() string {
-	ids := make([]string, 0, 4)
+	ids := make([]string, 0, len(template.All()))
 	for _, tmpl := range template.All() {
 		ids = append(ids, tmpl.ID)
 	}

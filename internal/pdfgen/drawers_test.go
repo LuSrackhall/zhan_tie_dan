@@ -21,7 +21,7 @@ import (
 	"github.com/LuSrackhall/zhan_tie_dan/internal/template"
 )
 
-// 本文件是四个模板的「关键事实」测试：用记录型渲染器把绘制器画出的每个文字与
+// 本文件是八个模板的「关键事实」测试：用记录型渲染器把绘制器画出的每个文字与
 // 线条记下来，再断言版式几何、栏位存在、颜色归属（预印色 / 动态黑 / 签名灰）、
 // 折行不越格、金额大写逐格、缺值留空、标签覆盖。颜色断言落在「记录到的每个元素」
 // 与「真实 PDF 的内容流」上，而不是落在绘制器内部的字体面变量上。
@@ -320,7 +320,7 @@ func fullSlip(id string) Slip {
 		AmountCents: &amount,
 		Date:        &date,
 		Attachments: &attachments,
-		Extra:       map[string]string{template.FieldWitness: "李四"},
+		Extra:       map[string]string{template.FieldWitness: "李四", template.FieldPayee: "赵六"},
 	}
 }
 
@@ -332,11 +332,14 @@ func emptySlip(id string) Slip {
 	}
 }
 
-var templateIDs = []string{template.SimpleA4HW, template.SimpleA4RB, template.StandardA4HW, template.StandardA4RB}
+var templateIDs = []string{
+	template.SimpleA4HW, template.SimpleA4RB, template.StandardA4HW, template.StandardA4RB,
+	template.SimpleA4HWPayee, template.SimpleA4RBPayee, template.StandardA4HWPayee, template.StandardA4RBPayee,
+}
 
 // --- 颜色铁律 ---
 
-// TestInkDiscipline 四个模板画出的每个元素只属于三种墨色：预印色、动态黑、
+// TestInkDiscipline 八个模板画出的每个元素只属于三种墨色：预印色、动态黑、
 // 签名姓名灰；线条一律预印色。出现第四种颜色即失败。
 func TestInkDiscipline(t *testing.T) {
 	g := testGenerator(t)
@@ -429,7 +432,7 @@ func TestTypedContentIsBlack(t *testing.T) {
 	}
 }
 
-// TestSignatureNamesAreGray 四个模板的机器姓名都是固定浅灰（InkSignatureName），
+// TestSignatureNamesAreGray 八个模板的机器姓名都是固定浅灰（InkSignatureName），
 // 印在签字线上方、线的左段；hw 变体还应有证明人姓名。
 func TestSignatureNamesAreGray(t *testing.T) {
 	g := testGenerator(t)
@@ -1303,10 +1306,14 @@ func ptr(v int64) *int64 { return &v }
 func TestMissingValuesLeaveBlanks(t *testing.T) {
 	g := testGenerator(t)
 	sigCounts := map[string]int{
-		template.SimpleA4HW:   2,
-		template.SimpleA4RB:   1,
-		template.StandardA4HW: 4,
-		template.StandardA4RB: 3,
+		template.SimpleA4HW:        2,
+		template.SimpleA4RB:        1,
+		template.StandardA4HW:      4,
+		template.StandardA4RB:      3,
+		template.SimpleA4HWPayee:   2,
+		template.SimpleA4RBPayee:   1,
+		template.StandardA4HWPayee: 4,
+		template.StandardA4RBPayee: 3,
 	}
 	for _, id := range templateIDs {
 		full := record(t, g, fullSlip(id))
@@ -1838,13 +1845,13 @@ const maxLabel = "甲乙丙丁戊己庚辛"
 // 事由栏。领导审批、合计金额、金额（大写）是宽栏位，不在其中。
 func narrowCells(id string) map[string]Rect {
 	switch id {
-	case template.SimpleA4HW, template.SimpleA4RB:
+	case template.SimpleA4HW, template.SimpleA4RB, template.SimpleA4HWPayee, template.SimpleA4RBPayee:
 		lay := newSimpleLayout()
 		return map[string]Rect{
 			template.FieldSummary: lay.FeeHead,
 			template.FieldAmount:  lay.AmountHead,
 		}
-	case template.StandardA4HW, template.StandardA4RB:
+	case template.StandardA4HW, template.StandardA4RB, template.StandardA4HWPayee, template.StandardA4RBPayee:
 		lay := newStandardLayout(3)
 		return map[string]Rect{template.FieldSummary: lay.ReasonLabel}
 	}

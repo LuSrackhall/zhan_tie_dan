@@ -1358,7 +1358,7 @@ body,
   margin-top: 8px;
 }
 
-/* 4 个模板：紧凑 2×2 网格，示意宽约 260px。 */
+/* 8 个模板：紧凑 2×2 网格，示意宽约 260px。 */
 .template-picker {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
