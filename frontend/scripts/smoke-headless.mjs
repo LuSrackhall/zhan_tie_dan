@@ -34,6 +34,9 @@
  * 11. 网络设置：GET /api/app/info 含 configured_port/effective_port/port_source/
  *     port_conflict/lan_available；GET /api/settings/network 返回 200 且与
  *     app/info 一致（headless 由 ZTD_HTTP_PORT 指定，来源为 env）。
+ * 12. 模板设置空白模板预览：每张模板卡片有「预览」按钮（8 个），点开弹层显示
+ *     模板名、「空白模板（未填数据）」与大尺寸空白版式；关闭按钮 / Esc / 点遮罩
+ *     均可关，且不改当前模板。
  *
  * 播种的粘贴单与手机表单都按「当前模板」（默认 simple-a4-hw）填齐必填项：金额、
  * 附件数与模板专有字段「证明人」缺一不可，摘要至少 6 个有效字。
@@ -271,6 +274,97 @@ async function checkTemplateVariants(browser, baseUrl) {
     await setCurrentTemplate(baseUrl, "simple-a4-hw");
     record("模板变体检查后恢复默认 simple-a4-hw", true);
     record("模板变体检查无页面异常", pageErrors.length === 0, pageErrors.join(" | ") || "无 pageerror");
+  } finally {
+    await context.close();
+  }
+}
+
+/**
+ * 模板设置：每张模板卡片有「预览」按钮（8 个）→ 打开空白模板预览弹层
+ * （模板名、空白徽标、大尺寸空白版式）→ 关闭按钮 / Esc / 点遮罩都能关，且不改当前模板。
+ */
+async function checkTemplatePreview(browser, baseUrl) {
+  const context = await browser.newContext({ viewport: { width: 1000, height: 700 } });
+  const page = await context.newPage();
+  const pageErrors = [];
+  page.on("pageerror", (err) => pageErrors.push(String(err)));
+  try {
+    const before = await fetchTemplateSettings(baseUrl);
+    await page.goto(`${baseUrl}/app/`, { waitUntil: "domcontentloaded" });
+    await page.locator(".app-nav button", { hasText: "模板设置" }).click();
+    await page.locator(".template-picker").waitFor({ state: "visible", timeout: 20000 });
+
+    const previewButtons = page.locator(".template-card-preview");
+    if ((await previewButtons.count()) !== TEMPLATE_IDS.length) {
+      throw new Error(`.template-card-preview 应恰有 ${TEMPLATE_IDS.length} 个，实际 ${await previewButtons.count()}`);
+    }
+    for (const templateId of TEMPLATE_IDS) {
+      if ((await page.locator(`.template-card-preview[data-template-id="${templateId}"]`).count()) !== 1) {
+        throw new Error(`模板 ${templateId} 的卡片缺少 .template-card-preview 按钮`);
+      }
+    }
+    if ((await page.locator(".template-card-body .template-card-preview").count()) !== 0) {
+      throw new Error("「预览」按钮不应嵌在 .template-card-body 按钮内部");
+    }
+    record("模板设置 8 张模板卡都有「预览」按钮", true, `共 ${await previewButtons.count()} 个`);
+
+    const selectedBefore = await page
+      .locator(".template-card.is-selected .template-card-body")
+      .getAttribute("data-template-id");
+    const payeeButton = page.locator('.template-card-preview[data-template-id="simple-a4-hw-payee"]');
+    await payeeButton.click();
+    const dialog = page.locator(".template-preview-dialog");
+    await dialog.waitFor({ state: "visible", timeout: 10000 });
+    if ((await dialog.getAttribute("role")) !== "dialog" || (await dialog.getAttribute("aria-modal")) !== "true") {
+      throw new Error(".template-preview-dialog 应为 role=dialog aria-modal=true");
+    }
+    const dialogText = (await dialog.innerText()).replace(/\s+/g, " ");
+    for (const needle of ["模板预览", TEMPLATE_NAMES[4], "空白模板（未填数据）", "模板 ID：simple-a4-hw-payee"]) {
+      if (!dialogText.includes(needle)) {
+        throw new Error(`模板预览弹层缺少「${needle}」：${dialogText.slice(0, 300)}`);
+      }
+    }
+    const previewTexts = (await page.locator(".template-preview-paper svg text").allTextContents()).map((text) =>
+      text.trim(),
+    );
+    for (const needle of ["收款方：", "证明人：", "经办人："]) {
+      if (!previewTexts.some((text) => text.includes(needle))) {
+        throw new Error(`模板预览空白版式缺少预印标签「${needle}」`);
+      }
+    }
+    if (previewTexts.some((text) => text.includes("张三") || text.includes("冒烟"))) {
+      throw new Error("模板预览不应出现示例数据");
+    }
+    const svgBox = await page.locator(".template-preview-paper svg").boundingBox();
+    if (!svgBox || svgBox.width < 800) {
+      throw new Error(`模板预览版式图应为大尺寸（宽 ≥ 800px），实际 ${svgBox ? Math.round(svgBox.width) : "无"}`);
+    }
+    record("模板预览弹层：模板名 + 空白徽标 + 大尺寸空白版式", true, `svg 宽 ${Math.round(svgBox.width)}px`);
+
+    await page.locator(".template-preview-close").click();
+    await dialog.waitFor({ state: "hidden", timeout: 5000 });
+    await payeeButton.click();
+    await dialog.waitFor({ state: "visible", timeout: 5000 });
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden", timeout: 5000 });
+    await payeeButton.click();
+    await dialog.waitFor({ state: "visible", timeout: 5000 });
+    await page.locator(".template-preview-overlay").click({ position: { x: 5, y: 5 } });
+    await dialog.waitFor({ state: "hidden", timeout: 5000 });
+    record("模板预览：关闭按钮 / Esc / 点遮罩均可关闭", true);
+
+    const after = await fetchTemplateSettings(baseUrl);
+    const selectedAfter = await page
+      .locator(".template-card.is-selected .template-card-body")
+      .getAttribute("data-template-id");
+    if (after.template !== before.template) {
+      throw new Error(`点预览改动了当前模板：${before.template} → ${after.template}`);
+    }
+    if (selectedAfter !== selectedBefore) {
+      throw new Error(`点预览改动了已选模板：${selectedBefore} → ${selectedAfter}`);
+    }
+    record("模板预览不改当前模板与已选模板", true, `当前模板 ${after.template}`);
+    record("模板预览检查无页面异常", pageErrors.length === 0, pageErrors.join(" | ") || "无 pageerror");
   } finally {
     await context.close();
   }
@@ -744,6 +838,9 @@ async function main() {
 
     // 2：模板注册表与 8 个变体（证明人/收款方字段与签字栏差异）。
     await checkTemplateVariants(browser, baseUrl);
+
+    // 2b：模板设置空白模板预览（8 个预览按钮 → 弹层 → 关闭，不改当前模板）。
+    await checkTemplatePreview(browser, baseUrl);
 
     // 3-4：桌面正常流程（预览渲染 + resize + 返回重进）。
     await checkDesktopFlow(browser, baseUrl, seedSlip.id, {

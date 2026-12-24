@@ -42,6 +42,9 @@
  *   16 网络设置与端口风险提示（/api/app/info 端口字段；数据安全页 .network-settings
  *      的端口与来源显示；env 覆盖时输入/保存禁用；手机填单页 .poster-port 与
  *      「修改端口」；二维码 200；修改端口确认文案存在于构建产物）
+ *   17 模板设置空白模板预览（模板设置页 8 张模板卡都有「预览」按钮 .template-card-preview；
+ *      点开 .template-preview-dialog：模板名 +「空白模板（未填数据）」+ 大尺寸空白版式；
+ *      关闭按钮 / Esc / 点遮罩可关且不改当前模板；标签覆盖与预印色后重开按最新显示）
  *
  * 页面异常（pageerror）并入判定：主流程 / 旧 API 模拟 / /m 三处都挂
  * page.on('pageerror')，全部汇总进最后一步「全程无页面异常」——任何一个来源
@@ -2147,6 +2150,162 @@ async function main() {
         }
 
         return `app/info：配置端口 ${appInfo.configured_port}、生效端口 ${appInfo.effective_port}、来源 ${appInfo.port_source}、无冲突；数据安全页端口/来源正确且 env 下输入与保存禁用（PUT 409 env_override）；手机页 .poster-port「${posterPortText}」与「修改端口」存在（禁用）；二维码 200（X-Effective-Port=${qrPort}）；确认文案存在于 ${bundleFiles.length} 个 JS 产物之一`;
+      },
+    );
+
+    // 17 模板设置空白模板预览。
+    await runStep(
+      {
+        action: "模板设置空白模板预览",
+        expected:
+          "模板设置页 8 张模板卡片都有「预览」按钮（.template-card-preview，且都不在 .template-card-body 内）；点 simple-a4-hw-payee 的预览打开 .template-preview-dialog（role=dialog aria-modal=true）：标题「模板预览」、模板名「简明粘贴单（经办人+证明人+收款方）」、.template-preview-blank「空白模板（未填数据）」、大尺寸 .template-preview-paper svg（宽 ≥ 800px）且含「收款方：」等预印标签、无示例数据；关闭按钮 / Esc / 点遮罩均可关且不改当前模板与已选模板；改标签覆盖与预印色后重开预览按最新显示",
+        player: "main",
+        failurePage: () => page,
+      },
+      async (step) => {
+        const settingsBefore = await fetchTemplateSettings(base);
+        const templateBefore = settingsBefore.template;
+        await page.locator(".app-nav button", { hasText: "模板设置" }).click();
+        await page.locator(".template-picker").waitFor({ state: "visible", timeout: 10000 });
+
+        const selectedBefore = await page
+          .locator(".template-card.is-selected .template-card-body")
+          .getAttribute("data-template-id");
+        const previewButtons = page.locator(".template-card-preview");
+        const previewButtonCount = await previewButtons.count();
+        if (previewButtonCount !== TEMPLATE_IDS.length) {
+          throw new Error(`.template-card-preview 应恰有 ${TEMPLATE_IDS.length} 个，实际 ${previewButtonCount}`);
+        }
+        for (const templateId of TEMPLATE_IDS) {
+          if ((await page.locator(`.template-card-preview[data-template-id="${templateId}"]`).count()) !== 1) {
+            throw new Error(`模板 ${templateId} 的卡片缺少 .template-card-preview 按钮`);
+          }
+        }
+        if ((await page.locator(".template-card-body .template-card-preview").count()) !== 0) {
+          throw new Error("「预览」按钮不应嵌在 .template-card-body 按钮内部");
+        }
+        step.screenshots.push(
+          await capture(page, "模板设置页：8 张模板卡片都有「预览」按钮", { selector: ".template-picker" }),
+        );
+
+        const payeeButton = page.locator('.template-card-preview[data-template-id="simple-a4-hw-payee"]');
+        await payeeButton.click();
+        const dialog = page.locator(".template-preview-dialog");
+        await dialog.waitFor({ state: "visible", timeout: 5000 });
+        if ((await dialog.getAttribute("role")) !== "dialog" || (await dialog.getAttribute("aria-modal")) !== "true") {
+          throw new Error(".template-preview-dialog 应为 role=dialog aria-modal=true");
+        }
+        const dialogText = (await dialog.innerText()).replace(/\s+/g, " ");
+        for (const needle of ["模板预览", "简明粘贴单（经办人+证明人+收款方）", "空白模板（未填数据）", "模板 ID：simple-a4-hw-payee"]) {
+          if (!dialogText.includes(needle)) {
+            throw new Error(`模板预览弹层缺少「${needle}」`);
+          }
+        }
+        const previewTexts = (await page.locator(".template-preview-paper svg text").allTextContents()).map((text) =>
+          text.trim(),
+        );
+        for (const needle of ["收款方：", "证明人：", "经办人："]) {
+          if (!previewTexts.some((text) => text.includes(needle))) {
+            throw new Error(`模板预览空白版式缺少预印标签「${needle}」`);
+          }
+        }
+        if (previewTexts.some((text) => text.includes(DEMO.summary) || text.includes("张三"))) {
+          throw new Error("模板预览不应出现示例数据");
+        }
+        const svgBox = await page.locator(".template-preview-paper svg").boundingBox();
+        if (!svgBox || svgBox.width < 800) {
+          throw new Error(`模板预览版式图应为大尺寸（宽 ≥ 800px），实际 ${svgBox ? Math.round(svgBox.width) : "无"}`);
+        }
+        step.screenshots.push(
+          await capture(page, "模板设置空白模板预览弹层：模板名 + 空白模板（未填数据） + 大尺寸空白版式", {
+            selector: ".template-preview-dialog",
+          }),
+        );
+
+        await page.locator(".template-preview-close").click();
+        await dialog.waitFor({ state: "hidden", timeout: 5000 });
+        await payeeButton.click();
+        await dialog.waitFor({ state: "visible", timeout: 5000 });
+        await page.keyboard.press("Escape");
+        await dialog.waitFor({ state: "hidden", timeout: 5000 });
+        await payeeButton.click();
+        await dialog.waitFor({ state: "visible", timeout: 5000 });
+        await page.locator(".template-preview-overlay").click({ position: { x: 5, y: 5 } });
+        await dialog.waitFor({ state: "hidden", timeout: 5000 });
+
+        const settingsAfter = await fetchTemplateSettings(base);
+        if (settingsAfter.template !== templateBefore) {
+          throw new Error(`点预览改动了当前模板：${templateBefore} → ${settingsAfter.template}`);
+        }
+        const selectedAfter = await page
+          .locator(".template-card.is-selected .template-card-body")
+          .getAttribute("data-template-id");
+        if (selectedAfter !== selectedBefore) {
+          throw new Error(`点预览改动了已选模板：${selectedBefore} → ${selectedAfter}`);
+        }
+
+        const putLabels = async (labels) => {
+          const resp = await fetch(`${base}/api/settings/template-labels`, {
+            method: "PUT",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ template: "simple-a4-hw-payee", labels }),
+          });
+          if (!resp.ok) {
+            throw new Error(`保存标签覆盖失败：HTTP ${resp.status} ${await resp.text()}`);
+          }
+        };
+        const reopenSettingsAndPreview = async () => {
+          await page.reload({ waitUntil: "domcontentloaded" });
+          await page.locator(".app-nav button", { hasText: "模板设置" }).click();
+          await page.locator(".template-picker").waitFor({ state: "visible", timeout: 10000 });
+          await payeeButton.click();
+          await dialog.waitFor({ state: "visible", timeout: 5000 });
+        };
+
+        await putLabels({ payee: "交款单位" });
+        try {
+          await reopenSettingsAndPreview();
+          const overriddenTexts = (await page.locator(".template-preview-paper svg text").allTextContents()).map((text) =>
+            text.trim(),
+          );
+          if (!overriddenTexts.some((text) => text.includes("交款单位："))) {
+            throw new Error("标签覆盖后重开预览未按最新标签显示（缺少「交款单位：」）");
+          }
+          step.screenshots.push(
+            await capture(page, "标签覆盖「收款方」→「交款单位」后重开预览按最新显示", {
+              selector: ".template-preview-dialog",
+            }),
+          );
+          await page.locator(".template-preview-close").click();
+          await dialog.waitFor({ state: "hidden", timeout: 5000 });
+        } finally {
+          await putLabels({});
+        }
+
+        await setPrintColor(base, CUSTOM_PRINT_COLOR);
+        try {
+          await reopenSettingsAndPreview();
+          const fill = await page.evaluate(() => {
+            const el = [...document.querySelectorAll(".template-preview-paper svg text")].find((node) =>
+              (node.textContent ?? "").includes("收款方："),
+            );
+            return el ? el.getAttribute("fill") : null;
+          });
+          if ((fill ?? "").toUpperCase() !== CUSTOM_PRINT_COLOR) {
+            throw new Error(`预印色 ${CUSTOM_PRINT_COLOR} 后重开预览的标签 fill 应为新色，实际 ${fill}`);
+          }
+          step.screenshots.push(
+            await capture(page, `预印色 ${CUSTOM_PRINT_COLOR} 后重开预览按最新颜色显示`, {
+              selector: ".template-preview-dialog",
+            }),
+          );
+          await page.locator(".template-preview-close").click();
+          await dialog.waitFor({ state: "hidden", timeout: 5000 });
+        } finally {
+          await setPrintColor(base, DEFAULT_PRINT_COLOR);
+        }
+
+        return `8 张模板卡均有 .template-card-preview（${previewButtonCount} 个，非嵌套）；simple-a4-hw-payee 弹层：模板名 +「空白模板（未填数据）」+ 空白版式 svg 宽 ${Math.round(svgBox.width)}px 含「收款方：」「证明人：」「经办人：」等标签、无示例数据；关闭按钮 / Esc / 点遮罩可关且当前模板 ${templateBefore} 与已选模板 ${selectedBefore} 不变；标签覆盖「交款单位」与预印色 ${CUSTOM_PRINT_COLOR} 后重开均按最新显示并已恢复`;
       },
     );
 

@@ -1,10 +1,11 @@
 <script setup lang="ts">
 // 模板设置：切换当前模板（只影响之后新建）、编辑字段标签、设置预印颜色、查看八个模板的版式预览。
 
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { ApiError, type TemplateInfo } from "../api";
 import LabelSettings from "../components/LabelSettings.vue";
 import TemplatePicker from "../components/TemplatePicker.vue";
+import { PAGE_H, PAGE_W, renderSlipSketch } from "../sketch";
 import { DEFAULT_PRINT_COLOR, useTemplateSettings } from "../templates";
 
 const { settings, busy, color, loadError, refresh, switchTemplate, saveLabels, saveColor } =
@@ -73,9 +74,27 @@ const templates = computed<TemplateInfo[]>(() => settings.value?.templates ?? []
 const currentId = computed(() => settings.value?.template ?? "");
 const selected = computed(() => templates.value.find((item) => item.id === selectedId.value) ?? null);
 
+const previewId = ref("");
+const previewTemplate = computed(() => templates.value.find((item) => item.id === previewId.value) ?? null);
+const previewSketch = computed(() => {
+  const template = previewTemplate.value;
+  return template ? renderSlipSketch(template.id, template.fields, {}, color.value) : null;
+});
+
+function onPreviewKeydown(event: KeyboardEvent): void {
+  if (event.key === "Escape" && previewId.value !== "") {
+    previewId.value = "";
+  }
+}
+
 onMounted(async () => {
+  window.addEventListener("keydown", onPreviewKeydown);
   await refresh();
   selectedId.value = currentId.value;
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener("keydown", onPreviewKeydown);
 });
 
 // 当前模板被顶栏切换后，选中项跟到新的当前模板。
@@ -132,6 +151,7 @@ async function save(id: string, labels: Record<string, string>): Promise<void> {
           :color="color"
           @select="selectedId = $event"
           @make-current="makeCurrent"
+          @preview="previewId = $event"
         />
       </section>
 
@@ -185,6 +205,41 @@ async function save(id: string, labels: Record<string, string>): Promise<void> {
     </div>
     <div v-else-if="loadError === ''" class="state-panel">
       <p>正在读取模板设置…</p>
+    </div>
+
+    <div
+      v-if="previewTemplate && previewSketch"
+      class="template-preview-overlay"
+      @click.self="previewId = ''"
+    >
+      <section
+        class="template-preview-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label="模板预览"
+      >
+        <header class="template-preview-head">
+          <div>
+            <h3>模板预览</h3>
+            <p class="template-preview-name">{{ previewTemplate.name }}</p>
+          </div>
+          <span class="stamp is-valid template-preview-blank">空白模板（未填数据）</span>
+          <button type="button" class="btn btn-small template-preview-close" @click="previewId = ''">
+            关闭
+          </button>
+        </header>
+        <div class="template-preview-paper">
+          <svg
+            class="sketch"
+            :viewBox="`0 0 ${PAGE_W} ${PAGE_H}`"
+            aria-hidden="true"
+            v-html="previewSketch.svg"
+          ></svg>
+        </div>
+        <footer class="template-preview-foot">
+          模板 ID：{{ previewTemplate.id }} · 字段：{{ previewTemplate.fields.map((field) => field.label).join(" · ") }}
+        </footer>
+      </section>
     </div>
   </section>
 </template>
