@@ -34,10 +34,11 @@ const (
 	FieldHandler     = "handler"
 	FieldAttachments = "attachments"
 	FieldWitness     = "witness"
+	FieldPayee       = "payee"
 )
 
-// 内置模板 ID。四个模板 = 两种版式（简明 / 标准）× 两种签名人组合
-// （经办人+证明人 / 报销人）。
+// 内置模板 ID。八个模板 = 两种版式（简明 / 标准）× 两种签名人组合
+// （经办人+证明人 / 报销人）× 是否带收款方。
 const (
 	// SimpleA4HW 是简明粘贴单（经办人+证明人），也是默认模板。
 	SimpleA4HW = "simple-a4-hw"
@@ -47,6 +48,14 @@ const (
 	StandardA4HW = "standard-a4-hw"
 	// StandardA4RB 是标准粘贴单（报销人）。
 	StandardA4RB = "standard-a4-rb"
+	// SimpleA4HWPayee 是简明粘贴单（经办人+证明人+收款方）。
+	SimpleA4HWPayee = "simple-a4-hw-payee"
+	// SimpleA4RBPayee 是简明粘贴单（报销人+收款方）。
+	SimpleA4RBPayee = "simple-a4-rb-payee"
+	// StandardA4HWPayee 是标准粘贴单（经办人+证明人+收款方）。
+	StandardA4HWPayee = "standard-a4-hw-payee"
+	// StandardA4RBPayee 是标准粘贴单（报销人+收款方）。
+	StandardA4RBPayee = "standard-a4-rb-payee"
 	// DefaultID 是未配置当前模板时使用的模板。
 	DefaultID = SimpleA4HW
 )
@@ -85,7 +94,9 @@ type Template struct {
 }
 
 // registry 是内置模板表；模板不可由用户增删。顺序即 UI 顺序：
-// 简明（经办人+证明人）→ 简明（报销人）→ 标准（经办人+证明人）→ 标准（报销人）。
+// 简明（经办人+证明人）→ 简明（报销人）→ 标准（经办人+证明人）→ 标准（报销人）
+// → 简明（经办人+证明人+收款方）→ 简明（报销人+收款方）→ 标准（经办人+证明人+收款方）
+// → 标准（报销人+收款方）。
 var registry = []Template{
 	{
 		ID:   SimpleA4HW,
@@ -131,6 +142,56 @@ var registry = []Template{
 			{Key: FieldAmount, Kind: KindAmount, Label: "合计金额", Required: true, Core: true},
 			{Key: FieldHandler, Kind: KindText, Label: "报销人", Required: true, Core: true},
 			{Key: FieldAttachments, Kind: KindCount, Label: "单据及附件共", Required: true, Core: true, Unit: "页"},
+		},
+	},
+	{
+		ID:   SimpleA4HWPayee,
+		Name: "简明粘贴单（经办人+证明人+收款方）",
+		Fields: []FieldDef{
+			{Key: FieldDate, Kind: KindDate, Label: "日期", Required: true, Core: true},
+			{Key: FieldSummary, Kind: KindSummary, Label: "费用名称", Required: true, Core: true},
+			{Key: FieldAmount, Kind: KindAmount, Label: "金额", Required: true, Core: true},
+			{Key: FieldHandler, Kind: KindText, Label: "经办人", Required: true, Core: true},
+			{Key: FieldAttachments, Kind: KindCount, Label: "附单据", Required: true, Core: true, Unit: "张"},
+			{Key: FieldWitness, Kind: KindText, Label: "证明人", Required: true},
+			{Key: FieldPayee, Kind: KindText, Label: "收款方", Required: true},
+		},
+	},
+	{
+		ID:   SimpleA4RBPayee,
+		Name: "简明粘贴单（报销人+收款方）",
+		Fields: []FieldDef{
+			{Key: FieldDate, Kind: KindDate, Label: "日期", Required: true, Core: true},
+			{Key: FieldSummary, Kind: KindSummary, Label: "费用名称", Required: true, Core: true},
+			{Key: FieldAmount, Kind: KindAmount, Label: "金额", Required: true, Core: true},
+			{Key: FieldHandler, Kind: KindText, Label: "报销人", Required: true, Core: true},
+			{Key: FieldAttachments, Kind: KindCount, Label: "附单据", Required: true, Core: true, Unit: "张"},
+			{Key: FieldPayee, Kind: KindText, Label: "收款方", Required: true},
+		},
+	},
+	{
+		ID:   StandardA4HWPayee,
+		Name: "标准粘贴单（经办人+证明人+收款方）",
+		Fields: []FieldDef{
+			{Key: FieldDate, Kind: KindDate, Label: "日期", Required: true, Core: true},
+			{Key: FieldSummary, Kind: KindSummary, Label: "事由", Required: true, Core: true},
+			{Key: FieldAmount, Kind: KindAmount, Label: "合计金额", Required: true, Core: true},
+			{Key: FieldHandler, Kind: KindText, Label: "经办人", Required: true, Core: true},
+			{Key: FieldAttachments, Kind: KindCount, Label: "单据及附件共", Required: true, Core: true, Unit: "页"},
+			{Key: FieldWitness, Kind: KindText, Label: "证明人", Required: true},
+			{Key: FieldPayee, Kind: KindText, Label: "收款方", Required: true},
+		},
+	},
+	{
+		ID:   StandardA4RBPayee,
+		Name: "标准粘贴单（报销人+收款方）",
+		Fields: []FieldDef{
+			{Key: FieldDate, Kind: KindDate, Label: "日期", Required: true, Core: true},
+			{Key: FieldSummary, Kind: KindSummary, Label: "事由", Required: true, Core: true},
+			{Key: FieldAmount, Kind: KindAmount, Label: "合计金额", Required: true, Core: true},
+			{Key: FieldHandler, Kind: KindText, Label: "报销人", Required: true, Core: true},
+			{Key: FieldAttachments, Kind: KindCount, Label: "单据及附件共", Required: true, Core: true, Unit: "页"},
+			{Key: FieldPayee, Kind: KindText, Label: "收款方", Required: true},
 		},
 	},
 }

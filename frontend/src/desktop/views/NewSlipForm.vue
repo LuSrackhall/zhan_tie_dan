@@ -87,6 +87,7 @@ const sketch = computed(() =>
       summary: values.summary,
       handler: values.handler,
       witness: extra.witness ?? "",
+      payee: extra.payee ?? "",
       amountCents: amountCents.value,
       date: values.slipDate,
       attachments: attachmentsCount.value,
@@ -299,7 +300,7 @@ async function submit(): Promise<void> {
               :disabled="submitting"
             />
             <span v-if="fieldErrors[field.key]" class="field-error">{{ fieldErrors[field.key] }}</span>
-            <span v-else class="field-tip">本模板专有字段，印在签字栏。</span>
+            <span v-else class="field-tip">{{ field.key === "payee" ? "印在纸面日期行。" : "本模板专有字段，印在签字栏。" }}</span>
           </label>
 
           <p v-if="submitError !== ''" class="form-error">{{ submitError }}</p>

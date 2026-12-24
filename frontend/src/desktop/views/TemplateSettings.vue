@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 模板设置：切换当前模板（只影响之后新建）、编辑字段标签、设置预印颜色、查看四个模板的版式预览。
+// 模板设置：切换当前模板（只影响之后新建）、编辑字段标签、设置预印颜色、查看八个模板的版式预览。
 
 import { computed, onMounted, ref, watch } from "vue";
 import { ApiError, type TemplateInfo } from "../api";

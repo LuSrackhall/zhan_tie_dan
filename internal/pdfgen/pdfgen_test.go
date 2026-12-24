@@ -42,9 +42,12 @@ func TestNewRejectsInvalidInk(t *testing.T) {
 	}
 }
 
-// TestFourTemplatesRegistered 四个内置模板都注册了绘制器，旧模板 ID 不再注册。
-func TestFourTemplatesRegistered(t *testing.T) {
-	want := []string{"simple-a4-hw", "simple-a4-rb", "standard-a4-hw", "standard-a4-rb"}
+// TestTemplatesRegistered 八个内置模板都注册了绘制器，旧模板 ID 不再注册。
+func TestTemplatesRegistered(t *testing.T) {
+	want := []string{
+		"simple-a4-hw", "simple-a4-rb", "standard-a4-hw", "standard-a4-rb",
+		"simple-a4-hw-payee", "simple-a4-rb-payee", "standard-a4-hw-payee", "standard-a4-rb-payee",
+	}
 	for _, id := range want {
 		if _, ok := drawers[id]; !ok {
 			t.Errorf("模板 %q 未注册绘制器", id)
@@ -271,7 +274,7 @@ func TestNewWithBadFontPathFails(t *testing.T) {
 	}
 }
 
-// TestSamplePDF 在设置 SAMPLE_PDF_OUT 时写出四个模板的样张，供人工与参考图比对
+// TestSamplePDF 在设置 SAMPLE_PDF_OUT 时写出八个模板的样张，供人工与参考图比对
 // （go test 默认跳过）。输出路径为 SAMPLE_PDF_OUT-<模板 ID>.pdf。
 func TestSamplePDF(t *testing.T) {
 	out := os.Getenv("SAMPLE_PDF_OUT")
@@ -282,7 +285,7 @@ func TestSamplePDF(t *testing.T) {
 	amount := int64(123456) // 1234.56 元
 	attachments := 3
 	date := time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC)
-	for _, id := range []string{"simple-a4-hw", "simple-a4-rb", "standard-a4-hw", "standard-a4-rb"} {
+	for _, id := range []string{"simple-a4-hw", "simple-a4-rb", "standard-a4-hw", "standard-a4-rb", "simple-a4-hw-payee", "simple-a4-rb-payee", "standard-a4-hw-payee", "standard-a4-rb-payee"} {
 		raw, err := g.RenderPDF(Slip{
 			TemplateID:  id,
 			Summary:     "购买办公用品（A4 打印纸、打印机硒鼓）",
@@ -290,7 +293,7 @@ func TestSamplePDF(t *testing.T) {
 			AmountCents: &amount,
 			Date:        &date,
 			Attachments: &attachments,
-			Extra:       map[string]string{"witness": "李四"},
+			Extra:       map[string]string{"witness": "李四", "payee": "赵六"},
 		})
 		if err != nil {
 			t.Fatalf("render sample %s: %v", id, err)

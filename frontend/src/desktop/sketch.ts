@@ -69,6 +69,7 @@ export interface SketchValues {
   summary?: string;
   handler?: string;
   witness?: string;
+  payee?: string;
   amountCents?: number | null;
   date?: string;
   attachments?: number | null;
@@ -81,6 +82,7 @@ export interface SketchLabels {
   handler: string;
   attachments: string;
   witness: string;
+  payee: string;
 }
 
 interface Rect {
@@ -387,6 +389,24 @@ function drawDateLabel(svg: Svg, label: string, x: number, baseline: number, max
   svg.pre(fitLine(`${label}：`, maxW, LABEL_MM), x, baseline, end ? { end: true } : {});
 }
 
+/**
+ * 日期行上的「<收款方标签>：<值>」：预印色标签 + 墨色值，同一基线左对齐；
+ * 值空只印标签，超宽用 fitLine 截断（对应 pdfgen.drawPayeeLine）。
+ */
+function drawPayeeLine(svg: Svg, x: number, baseline: number, maxW: number, label: string, value: string): void {
+  const labelText = fitLine(`${label}：`, maxW, LABEL_MM);
+  svg.pre(labelText, x, baseline);
+  const w = textWidth(labelText, LABEL_MM);
+  if (w >= maxW) {
+    return;
+  }
+  const text = value.trim();
+  if (text === "") {
+    return;
+  }
+  svg.typed(fitLine(text, maxW - w, TYPED_MM), x + w, baseline);
+}
+
 function dateSlotsWidth(): number {
   return DATE_SLOTS.reduce((sum, s) => sum + s.slot + textWidth(s.unit, LABEL_MM), 0);
 }
@@ -449,6 +469,7 @@ function drawSimple(
   v: SketchValues,
   unit: string,
   hasWitness: boolean,
+  hasPayee: boolean,
 ): boolean {
   const c = SIMPLE;
   const form = rect(c.marginX, c.formY, PAGE_W - 2 * c.marginX, c.formH);
@@ -480,6 +501,10 @@ function drawSimple(
   const slotsX = right(form) - dateSlotsWidth();
   drawDateLabel(svg, labels.date, slotsX - SIG_GAP, dateBaseline, DATE_LABEL_MAX_W, true);
   drawDateSlots(svg, slotsX, dateBaseline, v.date);
+  if (hasPayee) {
+    const titleW = textWidth("原始凭证粘贴单", 20 * MM_PER_PT, 3);
+    drawPayeeLine(svg, form.x, dateBaseline, PAGE_W / 2 - titleW / 2 - SIG_GAP - form.x, labels.payee, v.payee ?? "");
+  }
 
   // 粘贴区提示：两行整体在粘贴区居中（对应 stackBaselines）。
   const [hintBaseline = centerY(paste), subBaseline = centerY(paste)] = stackBaselines(
@@ -599,6 +624,7 @@ function drawStandard(
   v: SketchValues,
   unit: string,
   hasWitness: boolean,
+  hasPayee: boolean,
 ): boolean {
   const c = STANDARD;
   const form = rect(c.marginX, c.formY, PAGE_W - 2 * c.marginX, c.formH);
@@ -634,8 +660,16 @@ function drawStandard(
   });
   const dateLabel = fitLine(`${labels.date}：`, DATE_LABEL_MAX_W, LABEL_MM);
   svg.pre(dateLabel, form.x, dateBaseline);
-  drawDateSlots(svg, form.x + textWidth(dateLabel, LABEL_MM) + SIG_GAP, dateBaseline, v.date);
+  const dateSlotsX = form.x + textWidth(dateLabel, LABEL_MM) + SIG_GAP;
+  drawDateSlots(svg, dateSlotsX, dateBaseline, v.date);
   drawAttachmentCount(svg, right(form), dateBaseline, labels.attachments, unit, v.attachments);
+  if (hasPayee) {
+    const attText = v.attachments === null || v.attachments === undefined ? "" : String(v.attachments);
+    const attSlot = Math.max(COUNT_SLOT, textWidth(attText, LABEL_MM));
+    const attW = textWidth(labels.attachments, LABEL_MM) + SIG_GAP + attSlot + SIG_GAP + textWidth(unit, LABEL_MM);
+    const payeeX = dateSlotsX + dateSlotsWidth() + SIG_GAP;
+    drawPayeeLine(svg, payeeX, dateBaseline, right(form) - attW - SIG_GAP - payeeX, labels.payee, v.payee ?? "");
+  }
 
   drawCellLabel(svg, labels.summary, reasonLabel, 1.0);
   const truncated = drawTypedBlock(svg, v.summary ?? "", reasonText);
@@ -729,14 +763,16 @@ export function renderSlipSketch(
     handler: labelOf("handler", "经办人"),
     attachments: labelOf("attachments", "附件"),
     witness: labelOf("witness", "证明人"),
+    payee: labelOf("payee", "收款方"),
   };
   const unit = fields.find((f) => f.key === "attachments")?.unit ?? "张";
   // hw / rb 变体由模板字段决定：有 witness 字段即「经办人+证明人」。
   const hasWitness = fields.some((f) => f.key === "witness");
+  const hasPayee = fields.some((f) => f.key === "payee");
 
   const svg = new Svg(color);
   const truncated = templateId.startsWith("standard-a4-")
-    ? drawStandard(svg, labels, values, unit, hasWitness)
-    : drawSimple(svg, labels, values, unit, hasWitness);
+    ? drawStandard(svg, labels, values, unit, hasWitness, hasPayee)
+    : drawSimple(svg, labels, values, unit, hasWitness, hasPayee);
   return { svg: svg.toString(), truncated };
 }

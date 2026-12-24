@@ -36,6 +36,40 @@ export const DEFAULT_LABELS: Record<string, Record<string, string>> = {
     handler: "报销人",
     attachments: "单据及附件共",
   },
+  "simple-a4-hw-payee": {
+    date: "日期",
+    summary: "费用名称",
+    amount: "金额",
+    handler: "经办人",
+    attachments: "附单据",
+    witness: "证明人",
+    payee: "收款方",
+  },
+  "simple-a4-rb-payee": {
+    date: "日期",
+    summary: "费用名称",
+    amount: "金额",
+    handler: "报销人",
+    attachments: "附单据",
+    payee: "收款方",
+  },
+  "standard-a4-hw-payee": {
+    date: "日期",
+    summary: "事由",
+    amount: "合计金额",
+    handler: "经办人",
+    attachments: "单据及附件共",
+    witness: "证明人",
+    payee: "收款方",
+  },
+  "standard-a4-rb-payee": {
+    date: "日期",
+    summary: "事由",
+    amount: "合计金额",
+    handler: "报销人",
+    attachments: "单据及附件共",
+    payee: "收款方",
+  },
 };
 
 /** 模板字段的默认标签；模板或字段未登记时返回空串。 */

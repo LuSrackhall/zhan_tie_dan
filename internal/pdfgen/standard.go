@@ -104,6 +104,8 @@ func newStandardLayout(sigCount int) standardLayout {
 func init() {
 	drawers[template.StandardA4HW] = drawStandard
 	drawers[template.StandardA4RB] = drawStandard
+	drawers[template.StandardA4HWPayee] = drawStandard
+	drawers[template.StandardA4RBPayee] = drawStandard
 }
 
 // drawStandard 绘制标准版整页。两个模板 ID 共用绘制器：witness 字段是否
@@ -120,7 +122,7 @@ func drawStandard(g *Generator, slip Slip) *canvas.Canvas {
 	labels := resolvedLabels(slip.TemplateID, slip.Labels)
 
 	g.standardFrame(ctx, lay)
-	g.standardHeader(ctx, lay, labels, slip)
+	g.standardHeader(ctx, lay, tmpl, labels, slip)
 	g.standardReason(ctx, lay, labels, slip)
 	g.standardAmount(ctx, lay, labels, slip)
 	g.standardSignatures(ctx, lay, tmpl, labels, slip)
@@ -144,8 +146,9 @@ func (g *Generator) standardFrame(ctx *canvas.Context, lay standardLayout) {
 
 // standardHeader 画居中标题、英文副标题，以及日期行（左「<日期标签>： 年 月 日」、
 // 右「单据及附件共 N 页」）。日期标签取 labels（覆盖优先，否则模板默认），
-// 与其它栏名同一条解析路径；标签过长时截断为省略号且不越出标签位。
-func (g *Generator) standardHeader(ctx *canvas.Context, lay standardLayout, labels map[string]string, slip Slip) {
+// 与其它栏名同一条解析路径；标签过长时截断为省略号且不越出标签位。带收款方
+// 字段的模板在日期空位之后（日期 slots 结束 + gap）印「<收款方标签>：<值>」。
+func (g *Generator) standardHeader(ctx *canvas.Context, lay standardLayout, tmpl template.Template, labels map[string]string, slip Slip) {
 	g.drawTitle(ctx, "原始凭证粘贴单", PageW/2, standardTitleBaseline, standardTitlePt, standardTitleLS)
 	drawPreText(ctx, g.preLatin(standardSubPt), "PASTE THE ORIGINAL RECEIPT", PageW/2, standardSubBaseline, standardSubLS, canvas.Center)
 
@@ -153,6 +156,12 @@ func (g *Generator) standardHeader(ctx *canvas.Context, lay standardLayout, labe
 	x := lay.Form.X + drawDateLabel(ctx, label, labels[template.FieldDate], lay.Form.X, lay.DateBaseline, standardDateLabelMaxW, canvas.Left) + sigGap
 	g.drawDateSlots(ctx, x, lay.DateBaseline, slip.Date)
 	g.drawAttachmentCount(ctx, lay.Form.Right(), lay.DateBaseline, labels[template.FieldAttachments], attachmentUnit(slip.TemplateID), slip.Attachments)
+	if _, ok := template.Field(tmpl, template.FieldPayee); ok {
+		payeeX := x + dateSlotsWidth(label) + sigGap
+		attW := attachmentCountWidth(label.FontFace, labels[template.FieldAttachments], attachmentUnit(slip.TemplateID), slip.Attachments)
+		maxW := lay.Form.Right() - attW - sigGap - payeeX
+		g.drawPayeeLine(ctx, payeeX, lay.DateBaseline, maxW, labels[template.FieldPayee], slip.Extra[template.FieldPayee])
+	}
 }
 
 // standardReason 画「事由」行：预印栏名 + 黑色摘要（按字折行，不越格）。

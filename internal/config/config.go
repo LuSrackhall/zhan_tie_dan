@@ -156,8 +156,9 @@ type HTTP struct {
 
 // Print 描述打印相关设置。
 type Print struct {
-	// Template 是当前模板：simple-a4-hw、simple-a4-rb、standard-a4-hw 或
-	// standard-a4-rb。新建粘贴单默认用它。
+	// Template 是当前模板：simple-a4-hw、simple-a4-rb、standard-a4-hw、
+	// standard-a4-rb、simple-a4-hw-payee、simple-a4-rb-payee、standard-a4-hw-payee
+	// 或 standard-a4-rb-payee。新建粘贴单默认用它。
 	Template string
 	// Color 是预印墨色（#RRGGBB，大写）。
 	Color string
@@ -180,7 +181,7 @@ type fileConfig struct {
 
 // defaultFile 是首次运行时写入的默认配置。
 const defaultFile = `{
-  "//": "http.port：本机 HTTP 服务端口（桌面界面、API 与手机入口共用），修改后重启应用生效；print.template：当前模板（simple-a4-hw 简明粘贴单（经办人+证明人） | simple-a4-rb 简明粘贴单（报销人） | standard-a4-hw 标准粘贴单（经办人+证明人） | standard-a4-rb 标准粘贴单（报销人）），桌面端切换后自动写回；print.color：预印墨色（#RRGGBB，默认 #3F7F6E）；print.labels：按模板保存的字段标签覆盖。",
+  "//": "http.port：本机 HTTP 服务端口（桌面界面、API 与手机入口共用），修改后重启应用生效；print.template：当前模板（simple-a4-hw 简明粘贴单（经办人+证明人） | simple-a4-rb 简明粘贴单（报销人） | standard-a4-hw 标准粘贴单（经办人+证明人） | standard-a4-rb 标准粘贴单（报销人） | simple-a4-hw-payee 简明粘贴单（经办人+证明人+收款方） | simple-a4-rb-payee 简明粘贴单（报销人+收款方） | standard-a4-hw-payee 标准粘贴单（经办人+证明人+收款方） | standard-a4-rb-payee 标准粘贴单（报销人+收款方）），桌面端切换后自动写回；print.color：预印墨色（#RRGGBB，默认 #3F7F6E）；print.labels：按模板保存的字段标签覆盖。",
   "http": {
     "port": 6680
   },
