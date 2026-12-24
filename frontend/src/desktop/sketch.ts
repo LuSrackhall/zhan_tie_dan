@@ -566,6 +566,8 @@ const STANDARD = {
   subPt: 8,
   dateGap: 6.5,
   signGapY: 9,
+  // 与 Go standardPayeeGapFromDate 同为 16mm：标准版收款方离开日期、位于日期行中部。
+  payeeGapFromDate: 16,
 };
 
 const CELL_UNITS = ["亿", "仟", "佰", "拾", "万", "仟", "佰", "拾", "元", "角", "分"];
@@ -647,10 +649,6 @@ function drawStandard(
   svg.line(right(reasonLabel), reasonLabel.y, right(reasonLabel), paste.y, LIGHT);
   svg.line(right(amountLabel), form.y, right(amountLabel), reasonLabel.y, LIGHT);
   svg.line(total.x, form.y, total.x, reasonLabel.y, LIGHT);
-  for (let i = 0; i < CELL_UNITS.length - 1; i += 1) {
-    const x = cellsX + (i + 1) * cellW;
-    svg.line(x, form.y, x, reasonLabel.y, LIGHT);
-  }
 
   drawTitle(svg, c.titleBaseline);
   svg.pre("PASTE THE ORIGINAL RECEIPT", PAGE_W / 2, c.subBaseline, {
@@ -667,7 +665,7 @@ function drawStandard(
     const attText = v.attachments === null || v.attachments === undefined ? "" : String(v.attachments);
     const attSlot = Math.max(COUNT_SLOT, textWidth(attText, LABEL_MM));
     const attW = textWidth(labels.attachments, LABEL_MM) + SIG_GAP + attSlot + SIG_GAP + textWidth(unit, LABEL_MM);
-    const payeeX = dateSlotsX + dateSlotsWidth() + SIG_GAP;
+    const payeeX = dateSlotsX + dateSlotsWidth() + SIG_GAP + c.payeeGapFromDate;
     drawPayeeLine(svg, payeeX, dateBaseline, right(form) - attW - SIG_GAP - payeeX, labels.payee, v.payee ?? "");
   }
 

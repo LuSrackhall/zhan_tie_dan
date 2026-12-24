@@ -43,8 +43,16 @@ func TestPayeeOnDateLine(t *testing.T) {
 			}
 		} else {
 			day := r.mustText(t, "日")
-			if label.Box.X0 < day.Box.X1 {
-				t.Errorf("%s：标准版收款方应在日期空位之后：%.3f < %.3f", c.id, label.Box.X0, day.Box.X1)
+			if gap := label.Box.X0 - day.Box.X1; gap < 10.0 {
+				t.Errorf("%s：标准版收款方应离开日期至少 10mm：%.3fmm", c.id, gap)
+			}
+			att := r.mustText(t, "单据及附件共")
+			if label.Box.X1 > att.Box.X0-sigGap {
+				t.Errorf("%s：标准版收款方标签与右侧附件数重叠：%.3f >= %.3f", c.id, label.Box.X1, att.Box.X0-sigGap)
+			}
+			val := r.mustText(t, "赵六")
+			if val.Box.X1 > att.Box.X0-sigGap {
+				t.Errorf("%s：标准版收款方值与右侧附件数重叠：%.3f >= %.3f", c.id, val.Box.X1, att.Box.X0-sigGap)
 			}
 		}
 		if got := len(r.signatureLines()); got != c.sigRows {

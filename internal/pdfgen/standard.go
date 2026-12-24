@@ -11,9 +11,9 @@ import (
 
 // 标准版（standard-a4-hw / standard-a4-rb）的版式常量（mm / pt）。版式按
 // 1601 版扫描件重做：大幅粘贴区之下是「事由」行，再之下是金额行——左侧
-// 「金额（大写）」标签格、中间 11 个单位小格（单位字预印在格内固定锚点，黑色
-// 大写字符右对齐紧邻其左、同一基线横向排列）、右侧「合计金额 ￥ 小写 元」；
-// 表格外下方是签字区（rb 三栏 / hw 四栏）。
+// 「金额（大写）」标签格、中间 11 个单位格（单位字预印在固定锚点，黑色大写
+// 字符右对齐紧邻其左、同一基线横向排列，仅「亿」左与「分」右画竖线）、右侧
+// 「合计金额 ￥ 小写 元」；表格外下方是签字区（rb 三栏 / hw 四栏）。
 const (
 	standardMarginX = 12.0
 	standardFormY   = 26.0
@@ -46,6 +46,11 @@ const (
 	// 省略号。labelPt 的全角字宽实测 3.88mm，最长合法覆盖（template.MaxLabelRunes
 	// = 8 个字 + 全角冒号）宽 34.93mm，标签位取 36mm 留有余量——合法标签不会被截断。
 	standardDateLabelMaxW = 36.0
+
+	// standardPayeeGapFromDate 是标准版收款方距日期空位结束的额外留白（mm），
+	// 与 sigGap 相加后让收款方离开日期、位于日期行中部（须与 sketch.ts 的
+	// STANDARD.payeeGapFromDate 保持一致）。
+	standardPayeeGapFromDate = 16.0
 )
 
 // standardLayout 是标准版的全部版式几何（mm）。
@@ -138,16 +143,13 @@ func (g *Generator) standardFrame(ctx *canvas.Context, lay standardLayout) {
 	g.preRule(ctx, StrokeLight, lay.ReasonLabel.Right(), lay.Reason.Y, lay.ReasonLabel.Right(), lay.Paste.Y)
 	g.preRule(ctx, StrokeLight, lay.AmountLabel.Right(), lay.Form.Y, lay.AmountLabel.Right(), lay.Reason.Y)
 	g.preRule(ctx, StrokeLight, lay.Total.X, lay.Form.Y, lay.Total.X, lay.Reason.Y)
-	for i := 0; i < len(lay.Cells)-1; i++ {
-		x := lay.Cells[i].Right()
-		g.preRule(ctx, StrokeLight, x, lay.Form.Y, x, lay.Reason.Y)
-	}
 }
 
 // standardHeader 画居中标题、英文副标题，以及日期行（左「<日期标签>： 年 月 日」、
 // 右「单据及附件共 N 页」）。日期标签取 labels（覆盖优先，否则模板默认），
 // 与其它栏名同一条解析路径；标签过长时截断为省略号且不越出标签位。带收款方
-// 字段的模板在日期空位之后（日期 slots 结束 + gap）印「<收款方标签>：<值>」。
+// 字段的模板在日期行中部（日期空位结束 + sigGap + standardPayeeGapFromDate）
+// 印「<收款方标签>：<值>」，不紧贴日期、不与右侧附件数重叠。
 func (g *Generator) standardHeader(ctx *canvas.Context, lay standardLayout, tmpl template.Template, labels map[string]string, slip Slip) {
 	g.drawTitle(ctx, "原始凭证粘贴单", PageW/2, standardTitleBaseline, standardTitlePt, standardTitleLS)
 	drawPreText(ctx, g.preLatin(standardSubPt), "PASTE THE ORIGINAL RECEIPT", PageW/2, standardSubBaseline, standardSubLS, canvas.Center)
@@ -157,7 +159,7 @@ func (g *Generator) standardHeader(ctx *canvas.Context, lay standardLayout, tmpl
 	g.drawDateSlots(ctx, x, lay.DateBaseline, slip.Date)
 	g.drawAttachmentCount(ctx, lay.Form.Right(), lay.DateBaseline, labels[template.FieldAttachments], attachmentUnit(slip.TemplateID), slip.Attachments)
 	if _, ok := template.Field(tmpl, template.FieldPayee); ok {
-		payeeX := x + dateSlotsWidth(label) + sigGap
+		payeeX := x + dateSlotsWidth(label) + sigGap + standardPayeeGapFromDate
 		attW := attachmentCountWidth(label.FontFace, labels[template.FieldAttachments], attachmentUnit(slip.TemplateID), slip.Attachments)
 		maxW := lay.Form.Right() - attW - sigGap - payeeX
 		g.drawPayeeLine(ctx, payeeX, lay.DateBaseline, maxW, labels[template.FieldPayee], slip.Extra[template.FieldPayee])
