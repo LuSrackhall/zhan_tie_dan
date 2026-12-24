@@ -1435,7 +1435,84 @@ body,
   padding: 0 12px 8px;
   display: flex;
   align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   min-height: 28px;
+}
+
+/* 模板设置：空白模板预览弹层（大尺寸整页示意）。 */
+
+.template-preview-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgb(17 24 22 / 55%);
+  overflow: auto;
+}
+
+.template-preview-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(1120px, 94vw);
+  max-height: 94vh;
+  overflow: auto;
+  padding: 18px 22px 14px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  box-shadow: 0 24px 64px rgb(28 36 32 / 30%);
+}
+
+.template-preview-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.template-preview-head h3 {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-weight: 700;
+  font-size: 1.05rem;
+  letter-spacing: 0.04em;
+  color: var(--ink);
+}
+
+.template-preview-name {
+  margin: 2px 0 0;
+  color: var(--ink-muted);
+  font-size: 0.84rem;
+}
+
+.template-preview-blank {
+  margin-left: auto;
+}
+
+.template-preview-close {
+  flex: none;
+}
+
+.template-preview-paper {
+  display: flex;
+  justify-content: center;
+  min-height: 0;
+  overflow: auto;
+}
+
+.template-preview-paper .sketch {
+  width: min(100%, 1040px);
+  height: auto;
+}
+
+.template-preview-foot {
+  color: var(--ink-muted);
+  font-size: 0.78rem;
+  line-height: 1.4;
 }
 
 .label-settings-head {

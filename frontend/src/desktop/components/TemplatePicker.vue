@@ -13,6 +13,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: "select", id: string): void;
   (e: "make-current", id: string): void;
+  (e: "preview", id: string): void;
 }>();
 
 // 版式预览：空白单（只有预印层），用与 PDF 绘制器相同的几何画出。
@@ -68,6 +69,15 @@ const cards = computed(() =>
           @click="emit('make-current', card.template.id)"
         >
           设为当前模板
+        </button>
+        <button
+          type="button"
+          class="btn btn-small template-card-preview"
+          :data-template-id="card.template.id"
+          :disabled="busy"
+          @click="emit('preview', card.template.id)"
+        >
+          预览
         </button>
       </div>
     </article>
