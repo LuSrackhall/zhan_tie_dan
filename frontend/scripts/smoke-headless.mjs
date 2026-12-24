@@ -37,6 +37,8 @@
  * 12. 模板设置空白模板预览：每张模板卡片有「预览」按钮（8 个），点开弹层显示
  *     模板名、「空白模板（未填数据）」与大尺寸空白版式；关闭按钮 / Esc / 点遮罩
  *     均可关，且不改当前模板。
+ * 13. 标准粘贴单版式微调：4 个标准版模板金额行仅「亿」左与「分」右两条竖线
+ *     （中间 10 条单位竖线消失），带收款方模板的收款方距日期 ≥10mm。
  *
  * 播种的粘贴单与手机表单都按「当前模板」（默认 simple-a4-hw）填齐必填项：金额、
  * 附件数与模板专有字段「证明人」缺一不可，摘要至少 6 个有效字。
@@ -274,6 +276,76 @@ async function checkTemplateVariants(browser, baseUrl) {
     await setCurrentTemplate(baseUrl, "simple-a4-hw");
     record("模板变体检查后恢复默认 simple-a4-hw", true);
     record("模板变体检查无页面异常", pageErrors.length === 0, pageErrors.join(" | ") || "无 pageerror");
+  } finally {
+    await context.close();
+  }
+}
+
+/**
+ * 标准粘贴单版式微调：金额行只保留「亿」左与「分」右两条竖线，中间 10 条
+ * 单位竖线消失；收款方离开日期 ≥10mm。
+ */
+async function checkStandardLayoutTweaks(browser, baseUrl) {
+  const context = await browser.newContext({ viewport: { width: 1000, height: 700 } });
+  const page = await context.newPage();
+  const pageErrors = [];
+  page.on("pageerror", (err) => pageErrors.push(String(err)));
+  try {
+    await page.goto(`${baseUrl}/app/`, { waitUntil: "domcontentloaded" });
+    const select = page.locator(".template-switch");
+    await select.waitFor({ state: "visible", timeout: 20000 });
+    for (const templateId of ["standard-a4-rb", "standard-a4-hw", "standard-a4-hw-payee", "standard-a4-rb-payee"]) {
+      await select.selectOption(templateId);
+      await waitForTemplate(baseUrl, templateId);
+      await page.locator(".app-nav button", { hasText: "粘贴单列表" }).click();
+      await page.locator(".list-panel").waitFor({ state: "visible", timeout: 10000 });
+      await page.locator(".list-toolbar").getByRole("button", { name: "新建粘贴单" }).click();
+      await page.locator(".slip-form").waitFor({ state: "visible", timeout: 10000 });
+      const c = { amountH: 20, labelW: 30, totalW: 62 };
+      const layout = await page.evaluate((c) => {
+        const svg = document.querySelector(".form-preview .sketch");
+        if (!svg) return null;
+        const num = (el, name) => Number(el.getAttribute(name));
+        const texts = [...svg.querySelectorAll("text")];
+        const find = (t) => texts.find((el) => (el.textContent ?? "").trim() === t);
+        const form = svg.querySelector("rect");
+        const formX = num(form, "x");
+        const formW = num(form, "width");
+        const formBottom = num(form, "y") + num(form, "height");
+        const amountTop = formBottom - c.amountH;
+        const amountVerticals = [...svg.querySelectorAll("line")]
+          .filter((el) => num(el, "x1") === num(el, "x2"))
+          .map((el) => ({ x1: num(el, "x1"), y1: Math.min(num(el, "y1"), num(el, "y2")), y2: Math.max(num(el, "y1"), num(el, "y2")) }))
+          .filter((ln) => ln.y1 >= amountTop - 0.001 && ln.y2 <= formBottom + 0.001 && ln.x1 >= formX && ln.x1 <= formX + formW);
+        const dateEnd = find("日");
+        const payee = texts.find((el) => (el.textContent ?? "").trim() === "收款方：");
+        return {
+          formX,
+          formW,
+          amountVerticals: amountVerticals.map((ln) => ln.x1),
+          dateEndX: dateEnd ? num(dateEnd, "x") : null,
+          payeeX: payee ? num(payee, "x") : null,
+        };
+      }, c);
+      if (!layout) {
+        throw new Error(`模板 ${templateId} 未找到 sketch 版式图`);
+      }
+      const wantXs = [layout.formX + c.labelW, layout.formX + layout.formW - c.totalW];
+      if (layout.amountVerticals.join(",") !== wantXs.join(",")) {
+        throw new Error(`模板 ${templateId} 金额行竖线应仅为「亿」左与「分」右两条，实际 ${layout.amountVerticals.join(",")}（期望 ${wantXs.join(",")}）`);
+      }
+      if (templateId.endsWith("-payee")) {
+        if (layout.payeeX === null || layout.dateEndX === null || layout.payeeX - layout.dateEndX < 10) {
+          throw new Error(`模板 ${templateId} 收款方应距日期 ≥10mm：payeeX=${layout.payeeX} dateEndX=${layout.dateEndX}`);
+        }
+      }
+      record(
+        `模板 ${templateId}：金额行仅「亿」左与「分」右两条竖线${templateId.endsWith("-payee") ? `、收款方距日期 ${(layout.payeeX - layout.dateEndX).toFixed(1)}mm` : ""}`,
+        true,
+      );
+    }
+    await setCurrentTemplate(baseUrl, "simple-a4-hw");
+    record("标准版版式微调检查无页面异常", pageErrors.length === 0, pageErrors.join(" | ") || "无 pageerror");
   } finally {
     await context.close();
   }
@@ -838,6 +910,9 @@ async function main() {
 
     // 2：模板注册表与 8 个变体（证明人/收款方字段与签字栏差异）。
     await checkTemplateVariants(browser, baseUrl);
+
+    // 2a：标准粘贴单版式微调（金额行仅两端竖线 + 收款方离开日期）。
+    await checkStandardLayoutTweaks(browser, baseUrl);
 
     // 2b：模板设置空白模板预览（8 个预览按钮 → 弹层 → 关闭，不改当前模板）。
     await checkTemplatePreview(browser, baseUrl);

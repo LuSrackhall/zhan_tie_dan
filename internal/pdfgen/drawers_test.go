@@ -817,7 +817,7 @@ func TestStandardLayoutGeometry(t *testing.T) {
 }
 
 // TestStandardFrameLines 标准版画出的框线就是版式几何本身：外框、粘贴区下沿、
-// 事由行下沿、事由标签竖线、金额行三条竖线、10 条单位小格分隔线。
+// 事由行下沿、事由标签竖线、金额行三条竖线；金额行中间 10 条单位竖线不画。
 func TestStandardFrameLines(t *testing.T) {
 	g := testGenerator(t)
 	lay := newStandardLayout(3)
@@ -867,8 +867,8 @@ func TestStandardFrameLines(t *testing.T) {
 		t.Error("缺少金额行标签格/合计金额格竖线")
 	}
 	for i := 0; i+1 < len(lay.Cells); i++ {
-		if !hasV(lay.Cells[i].Right(), lay.Form.Y, lay.Reason.Y) {
-			t.Errorf("缺少第 %d 条单位小格分隔线", i)
+		if hasV(lay.Cells[i].Right(), lay.Form.Y, lay.Reason.Y) {
+			t.Errorf("不应画第 %d 条中间单位竖线（只保留「亿」左与「分」右）", i)
 		}
 	}
 }
