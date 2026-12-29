@@ -68,6 +68,56 @@ func TestQRCodeNoLAN(t *testing.T) {
 	wantError(t, rec, http.StatusServiceUnavailable, "lan_unavailable")
 }
 
+func TestQRCodeMDNSEnabled(t *testing.T) {
+	env := newTestEnv(t)
+	if err := env.srv.settings.SetMDNS(true); err != nil {
+		t.Fatal(err)
+	}
+	rec := env.do(newRequest(http.MethodGet, "/api/qrcode.png", "", loopbackAddr))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if got, want := rec.Header().Get("X-Mobile-URL"), "http://zhan-tie-dan.local:6680/m"; got != want {
+		t.Fatalf("X-Mobile-URL = %q, want %q", got, want)
+	}
+	if got, want := rec.Header().Get("X-Mobile-URLs"), "http://zhan-tie-dan.local:6680/m,http://192.168.1.5:6680/m"; got != want {
+		t.Fatalf("X-Mobile-URLs = %q, want %q", got, want)
+	}
+}
+
+func TestQRCodeMDNSMultiNIC(t *testing.T) {
+	env := newTestEnv(t, func(o *Options) {
+		o.LANIPs = func() ([]net.IP, error) {
+			return []net.IP{net.ParseIP("192.168.1.5"), net.ParseIP("10.8.0.2")}, nil
+		}
+	})
+	if err := env.srv.settings.SetMDNS(true); err != nil {
+		t.Fatal(err)
+	}
+	rec := env.do(newRequest(http.MethodGet, "/api/qrcode.png", "", loopbackAddr))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if got, want := rec.Header().Get("X-Mobile-URL"), "http://zhan-tie-dan.local:6680/m"; got != want {
+		t.Fatalf("X-Mobile-URL = %q, want %q", got, want)
+	}
+	want := "http://zhan-tie-dan.local:6680/m,http://192.168.1.5:6680/m,http://10.8.0.2:6680/m"
+	if got := rec.Header().Get("X-Mobile-URLs"); got != want {
+		t.Fatalf("X-Mobile-URLs = %q, want %q", got, want)
+	}
+}
+
+func TestQRCodeMDNSNoLAN(t *testing.T) {
+	env := newTestEnv(t, func(o *Options) {
+		o.LANIPs = func() ([]net.IP, error) { return nil, netinfo.ErrNoLAN }
+	})
+	if err := env.srv.settings.SetMDNS(true); err != nil {
+		t.Fatal(err)
+	}
+	rec := env.do(newRequest(http.MethodGet, "/api/qrcode.png", "", loopbackAddr))
+	wantError(t, rec, http.StatusServiceUnavailable, "lan_unavailable")
+}
+
 func TestQRCodeLoopbackOnly(t *testing.T) {
 	env := newTestEnv(t)
 	rec := env.do(newRequest(http.MethodGet, "/api/qrcode.png", "", lanAddr))

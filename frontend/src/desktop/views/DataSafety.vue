@@ -54,11 +54,13 @@ const {
   network,
   loadError: networkLoadError,
   saving: savingPort,
+  mdnsSaving,
   notice: networkNotice,
   error: networkError,
   envLocked,
   refresh: refreshNetwork,
   save: saveNetworkPort,
+  saveMdns,
 } = useNetworkSettings();
 const portInput = ref("");
 
@@ -296,6 +298,14 @@ async function renameDataDirItem(item: DataDirBinding): Promise<void> {
 
 async function savePort(): Promise<void> {
   await saveNetworkPort(portInput.value);
+}
+
+async function toggleMdns(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement;
+  const saved = await saveMdns(input.checked);
+  if (!saved) {
+    input.checked = network.value?.mdns ?? false;
+  }
 }
 
 async function copyDataDir(): Promise<void> {
@@ -647,6 +657,22 @@ onBeforeUnmount(() => {
             </div>
             <p v-if="networkNotice !== ''" class="network-restart-hint">{{ networkNotice }}</p>
             <p v-if="networkError !== ''" class="form-error network-port-error">{{ networkError }}</p>
+            <div class="mdns-toggle">
+              <label class="mdns-toggle-label">
+                <input
+                  type="checkbox"
+                  class="mdns-toggle-input"
+                  :checked="network?.mdns ?? false"
+                  :disabled="network === null || mdnsSaving"
+                  @change="toggleMdns"
+                />
+                <span>使用 mDNS 主机名（.local）</span>
+              </label>
+              <p class="field-tip">
+                开启后二维码地址为 http://zhan-tie-dan.local:<端口>/m；手机需与电脑同一 Wi-Fi 且支持 mDNS（Android 12+ / iOS）。
+              </p>
+              <p class="field-tip">切换后请重新打印二维码海报。</p>
+            </div>
           </template>
         </section>
 

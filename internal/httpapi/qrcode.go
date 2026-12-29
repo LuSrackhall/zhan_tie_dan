@@ -31,9 +31,10 @@ func qrBlockedDetail(st workstate.ServiceState) string {
 }
 
 // handleQRCode 生成指向手机入口 http://<lan-ip>:<port>/m 的二维码 PNG。
-// 响应头 X-Mobile-URL 携带二维码内容，便于桌面页展示地址文本；
-// 多网卡机器上 X-Mobile-URLs 额外携带全部候选入口地址（首选在前，逗号
-// 分隔），供桌面页在扫码不通时提示用户核对网段。
+// 开启 http.mdns 时首选 http://zhan-tie-dan.local:<port>/m（仍需有 LAN IP 可
+// 广播，无候选时同 lan_unavailable）。响应头 X-Mobile-URL 携带二维码内容，
+// 便于桌面页展示地址文本；多网卡机器上 X-Mobile-URLs 额外携带全部候选入口
+// 地址（首选在前，逗号分隔），供桌面页在扫码不通时提示用户核对网段。
 // 仅当该工作目录业务服务 state==running 且 effective==configured 时 200；
 // 否则 503 port_conflict 并带 service_state/detail。
 // 管理类接口：仅本机可访问（管理守卫在路由层）。
@@ -59,12 +60,25 @@ func (s *Server) handleQRCode(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "port_conflict", detail)
 		return
 	}
-	ip, err := s.lanIP()
-	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "lan_unavailable", err.Error())
-		return
+	var url string
+	if s.settings != nil && s.settings.MDNS() {
+		ips, err := s.lanIPs()
+		if err == nil && len(ips) == 0 {
+			err = netinfo.ErrNoLAN
+		}
+		if err != nil {
+			writeError(w, http.StatusServiceUnavailable, "lan_unavailable", err.Error())
+			return
+		}
+		url = netinfo.URLForHost(netinfo.MDNSHostname, s.effectivePort)
+	} else {
+		ip, err := s.lanIP()
+		if err != nil {
+			writeError(w, http.StatusServiceUnavailable, "lan_unavailable", err.Error())
+			return
+		}
+		url = netinfo.URLFor(ip, s.effectivePort)
 	}
-	url := netinfo.URLFor(ip, s.effectivePort)
 
 	png, err := qrcode.Encode(url, qrcode.Medium, 512)
 	if err != nil {

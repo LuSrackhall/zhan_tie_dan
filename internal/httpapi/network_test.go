@@ -25,7 +25,7 @@ func TestNetworkSettingGet(t *testing.T) {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
 	got := decodeNetworkSetting(t, rec.Body.Bytes())
-	want := networkSettingJSON{Port: 6680, EffectivePort: 6680, PortSource: "config", RestartRequired: false}
+	want := networkSettingJSON{Port: 6680, EffectivePort: 6680, PortSource: "config", RestartRequired: false, MDNS: false}
 	if got != want {
 		t.Fatalf("body = %+v, want %+v", got, want)
 	}
@@ -80,12 +80,92 @@ func TestNetworkSettingPutSamePort(t *testing.T) {
 // TestNetworkSettingPutInvalidPort 覆盖非法端口：400 invalid_port 且不写文件。
 func TestNetworkSettingPutInvalidPort(t *testing.T) {
 	env := newTestEnv(t)
-	for _, body := range []string{`{"port":1023}`, `{"port":65536}`, `{"port":0}`, `{}`} {
+	for _, body := range []string{`{"port":1023}`, `{"port":65536}`, `{"port":0}`} {
 		rec := env.do(newJSONPut("/api/settings/network", body, loopbackAddr))
 		wantError(t, rec, http.StatusBadRequest, "invalid_port")
 	}
 	if _, err := os.Stat(env.configPath); !os.IsNotExist(err) {
 		t.Fatalf("非法端口不应写配置文件，stat err = %v", err)
+	}
+}
+
+// TestNetworkSettingPutEmptyRequest 覆盖 port 与 mdns 都缺省的请求：400 invalid_request。
+func TestNetworkSettingPutEmptyRequest(t *testing.T) {
+	env := newTestEnv(t)
+	rec := env.do(newJSONPut("/api/settings/network", `{}`, loopbackAddr))
+	wantError(t, rec, http.StatusBadRequest, "invalid_request")
+}
+
+// TestNetworkSettingPutMDNS 覆盖 mDNS 开关：GET 默认 false，PUT {"mdns":true}
+// → 200 且 mdns=true 并写入 config.json，再 PUT {"mdns":false} 回 false。
+func TestNetworkSettingPutMDNS(t *testing.T) {
+	env := newTestEnv(t)
+	rec := env.do(newRequest(http.MethodGet, "/api/settings/network", "", loopbackAddr))
+	if got := decodeNetworkSetting(t, rec.Body.Bytes()); got.MDNS {
+		t.Fatal("GET 默认 mdns 应为 false")
+	}
+
+	rec = env.do(newJSONPut("/api/settings/network", `{"mdns":true}`, loopbackAddr))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if got := decodeNetworkSetting(t, rec.Body.Bytes()); !got.MDNS {
+		t.Fatalf("PUT mdns:true 后响应 mdns = false: %+v", got)
+	}
+	if !env.srv.settings.MDNS() {
+		t.Fatal("settings.MDNS() 应为 true")
+	}
+	data, err := os.ReadFile(env.configPath)
+	if err != nil {
+		t.Fatalf("config file not written: %v", err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	httpDoc, _ := doc["http"].(map[string]any)
+	if httpDoc == nil || httpDoc["mdns"] != true {
+		t.Fatalf("config http.mdns = %v, want true", doc["http"])
+	}
+
+	rec = env.do(newJSONPut("/api/settings/network", `{"mdns":false}`, loopbackAddr))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if got := decodeNetworkSetting(t, rec.Body.Bytes()); got.MDNS {
+		t.Fatalf("PUT mdns:false 后响应 mdns = true: %+v", got)
+	}
+	if env.srv.settings.MDNS() {
+		t.Fatal("settings.MDNS() 应为 false")
+	}
+}
+
+// TestNetworkSettingPutMDNSOnlyEnvOverrideAllowed 覆盖 env 只锁端口：只改
+// mdns 的请求在 ZTD_HTTP_PORT 覆盖下仍成功；带 port 的仍 409 env_override。
+func TestNetworkSettingPutMDNSOnlyEnvOverrideAllowed(t *testing.T) {
+	env := newTestEnv(t, func(o *Options) { o.PortSource = "env" })
+	rec := env.do(newJSONPut("/api/settings/network", `{"mdns":true}`, loopbackAddr))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("只改 mdns 应 200，实际 %d %s", rec.Code, rec.Body.String())
+	}
+	if got := decodeNetworkSetting(t, rec.Body.Bytes()); !got.MDNS {
+		t.Fatal("mdns 应为 true")
+	}
+	rec = env.do(newJSONPut("/api/settings/network", `{"port":6700,"mdns":true}`, loopbackAddr))
+	wantError(t, rec, http.StatusConflict, "env_override")
+}
+
+// TestNetworkSettingPutCallsOnNetworkSettingChanged 覆盖保存成功后的回调。
+func TestNetworkSettingPutCallsOnNetworkSettingChanged(t *testing.T) {
+	calls := 0
+	env := newTestEnv(t, func(o *Options) { o.OnNetworkSettingChanged = func() { calls++ } })
+	rec := env.do(newJSONPut("/api/settings/network", `{"mdns":true}`, loopbackAddr))
+	if rec.Code != http.StatusOK || calls != 1 {
+		t.Fatalf("mdns 保存后回调 calls=%d, status=%d", calls, rec.Code)
+	}
+	rec = env.do(newJSONPut("/api/settings/network", `{"port":6700}`, loopbackAddr))
+	if rec.Code != http.StatusOK || calls != 2 {
+		t.Fatalf("port 保存后回调 calls=%d, status=%d", calls, rec.Code)
 	}
 }
 

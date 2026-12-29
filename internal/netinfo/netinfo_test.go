@@ -30,7 +30,7 @@ func firstIP(t *testing.T, addrs []net.IP) net.IP {
 
 func TestSelectPrefersPrivate(t *testing.T) {
 	got := selectLANIPv4s([]ifaceIPv4{
-		testAddr("en0", "100.64.3.4/24"), // CGNAT，非私网
+		testAddr("en0", "100.64.3.4/24"),  // CGNAT，非私网
 		testAddr("en1", "192.168.1.5/24"), // 私网
 	}, nil)
 	if first := firstIP(t, got); !first.Equal(net.ParseIP("192.168.1.5")) {
@@ -152,10 +152,10 @@ func TestSelectDefaultRouteFirst(t *testing.T) {
 // TestSelectExcludesNetworkAndBroadcast 剔除接口掩码下的网络地址/广播地址。
 func TestSelectExcludesNetworkAndBroadcast(t *testing.T) {
 	got := selectLANIPv4s([]ifaceIPv4{
-		testAddr("en0", "192.168.107.0/24"),  // 网络地址（真机 bridge101 同款）
-		testAddr("en1", "192.168.1.255/24"),  // 广播地址
-		testAddr("en2", "172.16.5.10/24"),    // 正常主机地址
-		testAddr("en3", "10.0.0.1/31"),       // 点对点 /31：无网络/广播语义，保留
+		testAddr("en0", "192.168.107.0/24"),    // 网络地址（真机 bridge101 同款）
+		testAddr("en1", "192.168.1.255/24"),    // 广播地址
+		testAddr("en2", "172.16.5.10/24"),      // 正常主机地址
+		testAddr("en3", "10.0.0.1/31"),         // 点对点 /31：无网络/广播语义，保留
 		testAddrNoMask("en4", "192.168.200.0"), // 掩码未知：跳过网络/广播校验，保留
 	}, nil)
 	want := []string{"192.168.200.0", "172.16.5.10", "10.0.0.1"}
@@ -282,5 +282,17 @@ func TestURLFor(t *testing.T) {
 	}
 	if got, want := URLFor(net.ParseIP("::1"), 6680), "http://[::1]:6680/m"; got != want {
 		t.Fatalf("URLFor v6 = %q, want %q", got, want)
+	}
+}
+
+func TestURLForHost(t *testing.T) {
+	if MDNSHostname != "zhan-tie-dan.local" {
+		t.Fatalf("MDNSHostname = %q, want zhan-tie-dan.local", MDNSHostname)
+	}
+	if got, want := URLForHost(MDNSHostname, 6680), "http://zhan-tie-dan.local:6680/m"; got != want {
+		t.Fatalf("URLForHost = %q, want %q", got, want)
+	}
+	if got, want := URLForHost("::1", 6680), "http://[::1]:6680/m"; got != want {
+		t.Fatalf("URLForHost v6 = %q, want %q", got, want)
 	}
 }

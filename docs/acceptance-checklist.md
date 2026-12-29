@@ -363,6 +363,19 @@ python3 -I scripts/package-acceptance.py --tag v0.0.0 \
 | T-2 | 预览 `standard-a4-hw-payee` / `standard-a4-rb-payee`，填收款方值并改标签覆盖 | 收款方在日期行中部、明显离开日期（距日期结束 ≥10mm，实取 16mm + sigGap）、与右侧「单据及附件共」不重叠；标签覆盖与值显示正常；简明版收款方位置不变 | |
 | T-3 | 回归简明版 4 模板与模板设置预览/新建页 sketch | 简明版 4 模板零回归；标准版 sketch 新建页实时预览、模板设置预览/卡片缩略图与 PDF 一致 | |
 
+## U. mDNS 手机入口（v0.7.12）
+
+> 目标：确认每工作目录独立的「使用 mDNS 主机名」开关（默认关）：开 = `http://zhan-tie-dan.local:<port>/m`，关 = 原 IP:端口。
+
+| 编号 | 步骤 | 预期结果 | 实测结果 |
+| --- | --- | --- | --- |
+| U-1 | 默认（`http.mdns` 未配置或 false）打开手机扫码页 / 请求 GET /api/qrcode.png | X-Mobile-URL 与现状完全一致（`http://<lan-ip>:<port>/m`），既有测试全过 | |
+| U-2 | 打开「使用 mDNS 主机名（.local）」开关并保存 | 二维码/海报 URL 变为 `http://zhan-tie-dan.local:<port>/m`；X-Mobile-URLs 首选该 hostname URL 且其后仍有 IP 候选；二维码内容即该 URL | |
+| U-3 | 关闭开关并保存 | 二维码立即回到 `http://<lan-ip>:<port>/m`，原样 | |
+| U-4 | 两个工作目录，一个开一个不开 | 两目录 `http.mdns` 各自独立生效，一开一关互不影响；同机多目录都开只广播一份 | |
+| U-5 | 手机（iOS / Android 12+）与电脑同一 Wi-Fi 扫码 | 能解析 `zhan-tie-dan.local` 并打开 `/m` | |
+| U-6 | 重启应用 / IP 变化后，用已打印的旧海报扫码 | 仍可打开（mDNS 现场解析到新 IP） | |
+
 ## 结果汇总
 
 | 分区 | 通过 | 失败 | 备注 |
@@ -387,6 +400,7 @@ python3 -I scripts/package-acceptance.py --tag v0.0.0 \
 | R 模板新增「收款方」字段 | | | |
 | S 模板设置空白模板预览 | | | |
 | T 标准粘贴单版式微调 | | | |
+| U mDNS 手机入口 | | | |
 
 验收结论：☐ 通过　☐ 有条件通过（附问题清单）　☐ 不通过
 

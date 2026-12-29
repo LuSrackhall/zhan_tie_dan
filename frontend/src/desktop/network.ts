@@ -5,6 +5,7 @@ import { computed, ref } from "vue";
 import {
   ApiError,
   getNetworkSettings,
+  setNetworkMdns,
   setNetworkPort,
   type NetworkSettings,
 } from "./api";
@@ -36,6 +37,7 @@ function networkErrorMessage(err: unknown, fallback: string): string {
 const network = ref<NetworkSettings | null>(null);
 const loadError = ref("");
 const saving = ref(false);
+const mdnsSaving = ref(false);
 const notice = ref("");
 const error = ref("");
 
@@ -82,15 +84,43 @@ async function save(portInput: string): Promise<boolean> {
   }
 }
 
+/**
+ * 保存「使用 mDNS 主机名」开关；保存即生效（无需重启）。
+ * 返回 true 表示保存成功；请求失败时返回 false。
+ */
+async function saveMdns(enabled: boolean): Promise<boolean> {
+  if (network.value === null || mdnsSaving.value) {
+    return false;
+  }
+  error.value = "";
+  notice.value = "";
+  mdnsSaving.value = true;
+  try {
+    const updated = await setNetworkMdns(enabled);
+    network.value = updated;
+    notice.value = enabled
+      ? "已开启 mDNS 主机名：二维码地址为 http://zhan-tie-dan.local:<端口>/m，请重新打印二维码海报。"
+      : "已关闭 mDNS 主机名：二维码地址恢复为 IP:端口。";
+    return true;
+  } catch (err) {
+    error.value = networkErrorMessage(err, "保存 mDNS 设置失败，请稍后重试");
+    return false;
+  } finally {
+    mdnsSaving.value = false;
+  }
+}
+
 export function useNetworkSettings() {
   return {
     network,
     loadError,
     saving,
+    mdnsSaving,
     notice,
     error,
     envLocked,
     refresh,
     save,
+    saveMdns,
   };
 }

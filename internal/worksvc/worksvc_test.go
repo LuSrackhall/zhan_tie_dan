@@ -3,6 +3,8 @@ package worksvc
 import (
 	"fmt"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -444,5 +446,137 @@ func TestPickFreePortLockedNoFreePort(t *testing.T) {
 	}
 	if _, err := (&Manager{}).pickFreePortLocked(used); err == nil {
 		t.Fatal("pickFreePortLocked should error when every port is used")
+	}
+}
+
+// fakeMDNSAdvertiser 是 mdnsAdvertiser 的测试替身。
+type fakeMDNSAdvertiser struct {
+	mu       sync.Mutex
+	running  bool
+	starts   int
+	stops    int
+	startErr error
+}
+
+func (f *fakeMDNSAdvertiser) Start() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.startErr != nil {
+		return f.startErr
+	}
+	f.starts++
+	f.running = true
+	return nil
+}
+
+func (f *fakeMDNSAdvertiser) Stop() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.stops++
+	f.running = false
+}
+
+func (f *fakeMDNSAdvertiser) Running() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.running
+}
+
+func writeDirConfigMDNS(t *testing.T, dir string, port int, mdns bool) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	content := fmt.Sprintf(`{"http":{"port":%d,"mdns":%t}}`, port, mdns)
+	if err := os.WriteFile(filepath.Join(dir, config.FileName), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestManagerSyncMDNS 覆盖 syncMDNSLocked：任一 running 目录 mdns=true →
+// Start；全关 → Stop；启动时已开也会同步。
+func TestManagerSyncMDNS(t *testing.T) {
+	withWorksvcUserConfig(t)
+	dir := t.TempDir()
+	port := freePort(t)
+	writeDirConfig(t, dir, port)
+	_ = config.AddDataDirBinding(dir, "甲")
+	m := NewManager()
+	fake := &fakeMDNSAdvertiser{}
+	m.mdns = fake
+	defer m.StopAll()
+	if err := m.StartAll(); err != nil {
+		t.Fatal(err)
+	}
+	if fake.Running() {
+		t.Fatal("默认 mdns=false 不应启动广播")
+	}
+	e := m.entries[key(dir)]
+	if e == nil || e.app == nil || e.app.Settings == nil {
+		t.Fatal("entry/settings 缺失")
+	}
+	if err := e.app.Settings.SetMDNS(true); err != nil {
+		t.Fatal(err)
+	}
+	m.SyncMDNS()
+	if !fake.Running() || fake.starts != 1 {
+		t.Fatalf("开启后应 Start：running=%v starts=%d", fake.Running(), fake.starts)
+	}
+	if err := e.app.Settings.SetMDNS(false); err != nil {
+		t.Fatal(err)
+	}
+	m.SyncMDNS()
+	if fake.Running() || fake.stops != 1 {
+		t.Fatalf("全关后应 Stop：running=%v stops=%d", fake.Running(), fake.stops)
+	}
+}
+
+// TestManagerSyncMDNSOnStartup 覆盖启动时配置已开 mdns：startEntryLocked 后
+// 立即同步启动广播。
+func TestManagerSyncMDNSOnStartup(t *testing.T) {
+	withWorksvcUserConfig(t)
+	dir := t.TempDir()
+	port := freePort(t)
+	writeDirConfigMDNS(t, dir, port, true)
+	_ = config.AddDataDirBinding(dir, "甲")
+	m := NewManager()
+	fake := &fakeMDNSAdvertiser{}
+	m.mdns = fake
+	defer m.StopAll()
+	if err := m.StartAll(); err != nil {
+		t.Fatal(err)
+	}
+	if !fake.Running() || fake.starts != 1 {
+		t.Fatalf("启动时 mdns=true 应启动广播：running=%v starts=%d", fake.Running(), fake.starts)
+	}
+}
+
+// TestManagerNetworkSettingCallbackSyncsMDNS 覆盖 HTTP 保存 mdns 后的回调
+// 立即生效（无需重启服务）。
+func TestManagerNetworkSettingCallbackSyncsMDNS(t *testing.T) {
+	withWorksvcUserConfig(t)
+	dir := t.TempDir()
+	port := freePort(t)
+	writeDirConfig(t, dir, port)
+	_ = config.AddDataDirBinding(dir, "甲")
+	m := NewManager()
+	fake := &fakeMDNSAdvertiser{}
+	m.mdns = fake
+	defer m.StopAll()
+	if err := m.StartAll(); err != nil {
+		t.Fatal(err)
+	}
+	e := m.entries[key(dir)]
+	req := httptest.NewRequest(http.MethodPut, "/api/settings/network", strings.NewReader(`{"mdns":true}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.RemoteAddr = "127.0.0.1:5000"
+	req.Host = "127.0.0.1:6680"
+	rec := httptest.NewRecorder()
+	e.server.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT mdns status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if !fake.Running() {
+		t.Fatal("PUT mdns:true 后回调应立即启动广播")
 	}
 }

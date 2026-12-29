@@ -45,6 +45,9 @@
  *   17 模板设置空白模板预览（模板设置页 8 张模板卡都有「预览」按钮 .template-card-preview；
  *      点开 .template-preview-dialog：模板名 +「空白模板（未填数据）」+ 大尺寸空白版式；
  *      关闭按钮 / Esc / 点遮罩可关且不改当前模板；标签覆盖与预印色后重开按最新显示）
+ *   18 mDNS 手机入口（GET /api/settings/network 的 mdns 默认 false；PUT mdns true →
+ *      X-Mobile-URL = http://zhan-tie-dan.local:<port>/m、X-Mobile-URLs 含 IP 候选；
+ *      手机填单页与数据安全页有 .mdns-toggle 开关；关 → X-Mobile-URL 回到原样）
  *
  * 页面异常（pageerror）并入判定：主流程 / 旧 API 模拟 / /m 三处都挂
  * page.on('pageerror')，全部汇总进最后一步「全程无页面异常」——任何一个来源
@@ -2306,6 +2309,105 @@ async function main() {
         }
 
         return `8 张模板卡均有 .template-card-preview（${previewButtonCount} 个，非嵌套）；simple-a4-hw-payee 弹层：模板名 +「空白模板（未填数据）」+ 空白版式 svg 宽 ${Math.round(svgBox.width)}px 含「收款方：」「证明人：」「经办人：」等标签、无示例数据；关闭按钮 / Esc / 点遮罩可关且当前模板 ${templateBefore} 与已选模板 ${selectedBefore} 不变；标签覆盖「交款单位」与预印色 ${CUSTOM_PRINT_COLOR} 后重开均按最新显示并已恢复`;
+      },
+    );
+
+    // 18 mDNS 手机入口（v0.7.12）。
+    await runStep(
+      {
+        action: "mDNS 手机入口",
+        expected:
+          "GET /api/settings/network 的 mdns 默认 false；默认 GET /api/qrcode.png 的 X-Mobile-URL 仍为 http://<lan-ip>:<port>/m；PUT /api/settings/network {\"mdns\":true} → 200 mdns=true，X-Mobile-URL = http://zhan-tie-dan.local:<port>/m 且 X-Mobile-URLs 首位为该 URL 并含 IP 候选；手机填单页与数据安全页有 .mdns-toggle 开关；PUT {\"mdns\":false} → X-Mobile-URL 回到原样",
+        player: "main",
+        failurePage: () => page,
+      },
+      async (step) => {
+        const networkResp = await fetch(`${base}/api/settings/network`);
+        if (!networkResp.ok) {
+          throw new Error(`GET /api/settings/network 失败：HTTP ${networkResp.status} ${await networkResp.text()}`);
+        }
+        const network = await networkResp.json();
+        if (network.mdns !== false) {
+          throw new Error(`GET /api/settings/network 的 mdns 默认应为 false，实际 ${JSON.stringify(network.mdns)}`);
+        }
+        const effectivePort = network.effective_port;
+        const wantOn = `http://zhan-tie-dan.local:${effectivePort}/m`;
+
+        const qrBefore = await fetch(`${base}/api/qrcode.png`);
+        if (qrBefore.status !== 200) {
+          throw new Error(`默认 GET /api/qrcode.png 应 200，实际 ${qrBefore.status}`);
+        }
+        const beforeUrl = qrBefore.headers.get("x-mobile-url") ?? "";
+        if (beforeUrl === "" || beforeUrl === wantOn || !beforeUrl.endsWith(`:${effectivePort}/m`)) {
+          throw new Error(`默认 X-Mobile-URL 应为 http://<lan-ip>:${effectivePort}/m，实际 ${beforeUrl}`);
+        }
+
+        const onResp = await fetch(`${base}/api/settings/network`, {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ mdns: true }),
+        });
+        const onBody = await onResp.json().catch(() => ({}));
+        if (onResp.status !== 200 || onBody.mdns !== true) {
+          throw new Error(`PUT mdns:true 应 200 mdns=true，实际 HTTP ${onResp.status} ${JSON.stringify(onBody)}`);
+        }
+        const qrOn = await fetch(`${base}/api/qrcode.png`);
+        if (qrOn.status !== 200) {
+          throw new Error(`mdns 开启后 GET /api/qrcode.png 应 200，实际 ${qrOn.status}`);
+        }
+        const onUrl = qrOn.headers.get("x-mobile-url") ?? "";
+        if (onUrl !== wantOn) {
+          throw new Error(`mdns 开启后 X-Mobile-URL = ${onUrl}，want ${wantOn}`);
+        }
+        const urls = (qrOn.headers.get("x-mobile-urls") ?? "")
+          .split(",")
+          .map((item) => item.trim())
+          .filter(Boolean);
+        if (urls[0] !== wantOn || urls.length < 2 || !urls.slice(1).some((u) => u.endsWith(`:${effectivePort}/m`))) {
+          throw new Error(`mdns 开启后 X-Mobile-URLs 应以 hostname URL 为首并含 IP 候选：${JSON.stringify(urls)}`);
+        }
+
+        await page.locator(".app-nav button", { hasText: "数据安全" }).click();
+        await page.locator(".data-safety .network-settings").waitFor({ state: "visible", timeout: 10000 });
+        const dataSafetyToggle = page.locator(".data-safety .mdns-toggle-input");
+        if ((await dataSafetyToggle.count()) !== 1) {
+          throw new Error("数据安全页缺少 .mdns-toggle-input 开关");
+        }
+        step.screenshots.push(
+          await capture(page, "数据安全页网络设置：mDNS 主机名开关（已开启）", {
+            selector: ".data-safety .network-settings",
+          }),
+        );
+
+        await page.locator(".app-nav button", { hasText: "粘贴单列表" }).click();
+        await page.locator(".list-panel").waitFor({ state: "visible", timeout: 10000 });
+        await page.locator(".list-toolbar").getByRole("button", { name: "手机填单" }).click();
+        await page.locator(".mobile-entry").waitFor({ state: "visible", timeout: 10000 });
+        const mobileToggle = page.locator(".mobile-entry .mdns-toggle-input");
+        if ((await mobileToggle.count()) !== 1) {
+          throw new Error("手机填单页缺少 .mdns-toggle-input 开关");
+        }
+        step.screenshots.push(
+          await capture(page, "手机填单页海报区：mDNS 主机名开关", {
+            selector: ".mobile-entry .poster-port-block",
+          }),
+        );
+
+        const offResp = await fetch(`${base}/api/settings/network`, {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ mdns: false }),
+        });
+        const offBody = await offResp.json().catch(() => ({}));
+        if (offResp.status !== 200 || offBody.mdns !== false) {
+          throw new Error(`PUT mdns:false 应 200 mdns=false，实际 HTTP ${offResp.status} ${JSON.stringify(offBody)}`);
+        }
+        const qrOff = await fetch(`${base}/api/qrcode.png`);
+        if ((qrOff.headers.get("x-mobile-url") ?? "") !== beforeUrl) {
+          throw new Error(`mdns 关闭后 X-Mobile-URL 应回到 ${beforeUrl}，实际 ${qrOff.headers.get("x-mobile-url")}`);
+        }
+
+        return `mdns 默认 false；默认 X-Mobile-URL=${beforeUrl}；开 → X-Mobile-URL=${onUrl}，X-Mobile-URLs 含 ${urls.length - 1} 个 IP 候选；数据安全页与手机填单页均有 .mdns-toggle 开关；关 → 回原样`;
       },
     );
 

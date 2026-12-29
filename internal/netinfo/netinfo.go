@@ -66,9 +66,17 @@ func MobileURL(port int) (string, error) {
 	return URLFor(ip, port), nil
 }
 
+// MDNSHostname 是 mDNS 手机入口的固定主机名。
+const MDNSHostname = "zhan-tie-dan.local"
+
 // URLFor 按给定 IP 与端口组装手机入口地址。
 func URLFor(ip net.IP, port int) string {
 	return "http://" + net.JoinHostPort(ip.String(), strconv.Itoa(port)) + "/m"
+}
+
+// URLForHost 按给定主机名与端口组装手机入口地址（mDNS 模式用）。
+func URLForHost(host string, port int) string {
+	return "http://" + net.JoinHostPort(host, strconv.Itoa(port)) + "/m"
 }
 
 // collectInterfaceIPv4s 是 OS 采集薄层：返回所有已启用接口上的 IPv4 地址。

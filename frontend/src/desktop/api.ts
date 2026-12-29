@@ -221,6 +221,8 @@ export interface NetworkSettings {
   port_source: PortSource;
   /** 配置端口与生效端口不一致时为 true，需「重启此工作目录业务服务」生效。 */
   restart_required: boolean;
+  /** 「使用 mDNS 主机名」开关（每工作目录独立，保存即生效）。 */
+  mdns: boolean;
 }
 
 /** 读取端口设置（GET /api/settings/network，管理类接口，仅本机可用）。 */
@@ -234,6 +236,15 @@ export function setNetworkPort(port: number): Promise<NetworkSettings> {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ port }),
+  });
+}
+
+/** 保存「使用 mDNS 主机名」开关（PUT /api/settings/network，body {mdns}）；保存即生效。 */
+export function setNetworkMdns(enabled: boolean): Promise<NetworkSettings> {
+  return requestJSON("/api/settings/network", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ mdns: enabled }),
   });
 }
 
