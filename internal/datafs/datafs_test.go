@@ -371,6 +371,28 @@ func TestStageImportSuccessAndPending(t *testing.T) {
 	}
 }
 
+// TestStageImportAcceptsLegacyV0712MDNSConfig 锁定向后兼容：v0.7.12 导出的
+// 备份包（config.json 含 http.mdns: true）在 v0.7.14 移除 mDNS 后仍可导入。
+func TestStageImportAcceptsLegacyV0712MDNSConfig(t *testing.T) {
+	dataDir := t.TempDir()
+	zipPath := filepath.Join(t.TempDir(), "legacy-mdns-backup.zip")
+	writeTestZip(t, zipPath, []zipEntry{
+		{name: ManifestFileName, data: manifestBytes(t, BackupFormat, store.SchemaVersion())},
+		{name: store.DBFileName, data: testDBBytes(t, "v0.7.12 旧配置备份数据单")},
+		{name: config.FileName, data: []byte(`{
+  "//": "http.port：本机 HTTP 服务端口（桌面界面、API 与手机入口共用），修改后重启应用生效；http.mdns：是否用 mDNS 主机名（zhan-tie-dan.local）生成手机入口地址，默认 false，每个工作目录独立；print.template：当前模板；print.color：预印墨色（#RRGGBB，默认 #3F7F6E）。",
+  "http": {"port": 6680, "mdns": true},
+  "print": {"template": "simple-a4-hw", "color": "#3F7F6E"}
+}`)},
+	})
+	if err := StageImport(dataDir, zipPath); err != nil {
+		t.Fatalf("含 http.mdns:true 的 v0.7.12 备份应可导入：%v", err)
+	}
+	if !PendingImport(dataDir) {
+		t.Fatal("PendingImport = false, want true")
+	}
+}
+
 func TestApplyPendingImportReplacesAndBacksUp(t *testing.T) {
 	// 当前数据：旧单。
 	dataDir := t.TempDir()

@@ -81,13 +81,6 @@ type Options struct {
 	// SSEHeartbeat 是粘贴单事件流的心跳间隔；<=0 时使用默认 25s。
 	// 测试可缩短以快速断言心跳行为。
 	SSEHeartbeat time.Duration
-	// OnNetworkSettingChanged 是网络设置保存成功后的回调（worksvc 用它立即
-	// 同步 mDNS 广播的启停）；nil 时无操作。
-	OnNetworkSettingChanged func()
-	// MDNSStatus 返回进程级 mDNS 广播是否正在运行及最近一次启动失败原因；
-	// 仅 headless 等没有 Workdirs 的装配需要显式提供，nil 且 Workdirs 非 nil
-	// 时使用 Workdirs.MDNSStatus，两者都没有时视为未运行。
-	MDNSStatus func() (active bool, errMsg string)
 }
 
 // Server 包装 http.Server 与监听生命周期。
@@ -120,10 +113,6 @@ type Server struct {
 	http                 *http.Server
 	// slipEvents 是粘贴单变更事件的进程内广播中心，供桌面列表 SSE 订阅。
 	slipEvents *slipEventHub
-	// onNetworkSettingChanged 是网络设置保存成功后的回调。
-	onNetworkSettingChanged func()
-	// mdnsStatus 返回进程级 mDNS 广播运行状态与最近一次启动失败原因。
-	mdnsStatus func() (active bool, errMsg string)
 	// mobileAccess 是最近一次非回环来源访问手机端路径的快照，
 	// 供 GET /api/mobile-status 展示（内存值，无需持久化）。
 	mobileAccess atomic.Pointer[mobileAccessRecord]
@@ -193,37 +182,28 @@ func New(opts Options) *Server {
 	if dataDirID == "" {
 		dataDirID = config.DataDirFingerprint(opts.Config.DataDir)
 	}
-	mdnsStatus := opts.MDNSStatus
-	if mdnsStatus == nil && opts.Workdirs != nil {
-		mdnsStatus = opts.Workdirs.MDNSStatus
-	}
-	if mdnsStatus == nil {
-		mdnsStatus = func() (bool, string) { return false, "" }
-	}
 	s := &Server{
-		logger:                  logger,
-		cfg:                     opts.Config,
-		store:                   opts.Store,
-		pdf:                     opts.PDF,
-		settings:                settings,
-		desktop:                 opts.Desktop,
-		writeDataDirPointer:     writePointer,
-		listDataDirBindings:     listBindings,
-		addDataDirBinding:       addBinding,
-		renameDataDirBinding:    renameBinding,
-		removeDataDirBinding:    removeBinding,
-		setDefaultDataDir:       setDefault,
-		lanIP:                   lanIP,
-		lanIPs:                  lanIPs,
-		configuredPort:          configuredPort,
-		effectivePort:           effectivePort,
-		portSource:              portSource,
-		portConflict:            opts.PortConflict,
-		dataDirID:               dataDirID,
-		workdirs:                opts.Workdirs,
-		slipEvents:              newSlipEventHub(opts.SSEHeartbeat),
-		onNetworkSettingChanged: opts.OnNetworkSettingChanged,
-		mdnsStatus:              mdnsStatus,
+		logger:               logger,
+		cfg:                  opts.Config,
+		store:                opts.Store,
+		pdf:                  opts.PDF,
+		settings:             settings,
+		desktop:              opts.Desktop,
+		writeDataDirPointer:  writePointer,
+		listDataDirBindings:  listBindings,
+		addDataDirBinding:    addBinding,
+		renameDataDirBinding: renameBinding,
+		removeDataDirBinding: removeBinding,
+		setDefaultDataDir:    setDefault,
+		lanIP:                lanIP,
+		lanIPs:               lanIPs,
+		configuredPort:       configuredPort,
+		effectivePort:        effectivePort,
+		portSource:           portSource,
+		portConflict:         opts.PortConflict,
+		dataDirID:            dataDirID,
+		workdirs:             opts.Workdirs,
+		slipEvents:           newSlipEventHub(opts.SSEHeartbeat),
 	}
 
 	mux := http.NewServeMux()

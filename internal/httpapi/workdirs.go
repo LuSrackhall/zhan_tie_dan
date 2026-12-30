@@ -20,8 +20,6 @@ type Workdirs interface {
 	Start(path string) error
 	Stop(path string) error
 	ChooserURL() string
-	// MDNSStatus 返回进程级 mDNS 广播是否正在运行及最近一次启动失败原因。
-	MDNSStatus() (active bool, errMsg string)
 }
 
 // workdirItemJSON 是 GET /api/workdirs 的 workdirs 数组元素。
