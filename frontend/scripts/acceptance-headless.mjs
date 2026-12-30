@@ -45,9 +45,11 @@
  *   17 模板设置空白模板预览（模板设置页 8 张模板卡都有「预览」按钮 .template-card-preview；
  *      点开 .template-preview-dialog：模板名 +「空白模板（未填数据）」+ 大尺寸空白版式；
  *      关闭按钮 / Esc / 点遮罩可关且不改当前模板；标签覆盖与预印色后重开按最新显示）
- *   18 mDNS 手机入口（GET /api/settings/network 的 mdns 默认 false；PUT mdns true →
- *      X-Mobile-URL = http://zhan-tie-dan.local:<port>/m、X-Mobile-URLs 含 IP 候选；
- *      手机填单页与数据安全页有 .mdns-toggle 开关；关 → X-Mobile-URL 回到原样）
+ *   18 mDNS 手机入口（GET /api/settings/network 的 mdns 默认 false 且带 mdns_active/
+ *      mdns_error；PUT mdns true → 广播运行 mdns_active=true 时 X-Mobile-URL =
+ *      http://zhan-tie-dan.local:<port>/m、X-Mobile-URLs 含 IP 候选，广播未运行
+ *      mdns_active=false 时 mdns_error 非空且 X-Mobile-URL 回退 IP；
+ *      手机填单页与数据安全页有 .mdns-toggle 开关；关 → mdns_active=false、X-Mobile-URL 回到原样）
  *
  * 页面异常（pageerror）并入判定：主流程 / 旧 API 模拟 / /m 三处都挂
  * page.on('pageerror')，全部汇总进最后一步「全程无页面异常」——任何一个来源
@@ -2317,7 +2319,7 @@ async function main() {
       {
         action: "mDNS 手机入口",
         expected:
-          "GET /api/settings/network 的 mdns 默认 false；默认 GET /api/qrcode.png 的 X-Mobile-URL 仍为 http://<lan-ip>:<port>/m；PUT /api/settings/network {\"mdns\":true} → 200 mdns=true，X-Mobile-URL = http://zhan-tie-dan.local:<port>/m 且 X-Mobile-URLs 首位为该 URL 并含 IP 候选；手机填单页与数据安全页有 .mdns-toggle 开关；PUT {\"mdns\":false} → X-Mobile-URL 回到原样",
+          "GET /api/settings/network 的 mdns 默认 false 且返回 mdns_active(boolean)/mdns_error(string)；默认 GET /api/qrcode.png 的 X-Mobile-URL 仍为 http://<lan-ip>:<port>/m；PUT /api/settings/network {\"mdns\":true} → 200 mdns=true；广播运行（mdns_active=true）时 X-Mobile-URL = http://zhan-tie-dan.local:<port>/m 且 X-Mobile-URLs 首位为该 URL 并含 IP 候选；广播未能启动（mdns_active=false）时 mdns_error 非空且 X-Mobile-URL 回退 IP 候选；手机填单页与数据安全页有 .mdns-toggle 开关；PUT {\"mdns\":false} → mdns_active=false 且 X-Mobile-URL 回到原样",
         player: "main",
         failurePage: () => page,
       },
@@ -2329,6 +2331,9 @@ async function main() {
         const network = await networkResp.json();
         if (network.mdns !== false) {
           throw new Error(`GET /api/settings/network 的 mdns 默认应为 false，实际 ${JSON.stringify(network.mdns)}`);
+        }
+        if (typeof network.mdns_active !== "boolean" || typeof network.mdns_error !== "string" || network.mdns_error !== "") {
+          throw new Error(`GET /api/settings/network 应带 mdns_active(boolean)/mdns_error(空串)，实际 ${JSON.stringify(network)}`);
         }
         const effectivePort = network.effective_port;
         const wantOn = `http://zhan-tie-dan.local:${effectivePort}/m`;
@@ -2351,20 +2356,45 @@ async function main() {
         if (onResp.status !== 200 || onBody.mdns !== true) {
           throw new Error(`PUT mdns:true 应 200 mdns=true，实际 HTTP ${onResp.status} ${JSON.stringify(onBody)}`);
         }
+        if (typeof onBody.mdns_active !== "boolean" || typeof onBody.mdns_error !== "string") {
+          throw new Error(`PUT mdns:true 应返回 mdns_active(boolean)/mdns_error(string)，实际 ${JSON.stringify(onBody)}`);
+        }
         const qrOn = await fetch(`${base}/api/qrcode.png`);
         if (qrOn.status !== 200) {
           throw new Error(`mdns 开启后 GET /api/qrcode.png 应 200，实际 ${qrOn.status}`);
         }
         const onUrl = qrOn.headers.get("x-mobile-url") ?? "";
-        if (onUrl !== wantOn) {
-          throw new Error(`mdns 开启后 X-Mobile-URL = ${onUrl}，want ${wantOn}`);
-        }
-        const urls = (qrOn.headers.get("x-mobile-urls") ?? "")
-          .split(",")
-          .map((item) => item.trim())
-          .filter(Boolean);
-        if (urls[0] !== wantOn || urls.length < 2 || !urls.slice(1).some((u) => u.endsWith(`:${effectivePort}/m`))) {
-          throw new Error(`mdns 开启后 X-Mobile-URLs 应以 hostname URL 为首并含 IP 候选：${JSON.stringify(urls)}`);
+        let modeSummary;
+        if (onBody.mdns_active === true) {
+          if (onBody.mdns_error !== "") {
+            throw new Error(`mdns_active=true 时 mdns_error 应为空，实际 ${JSON.stringify(onBody.mdns_error)}`);
+          }
+          if (onUrl !== wantOn) {
+            throw new Error(`mdns 开启且广播运行后 X-Mobile-URL = ${onUrl}，want ${wantOn}`);
+          }
+          const urls = (qrOn.headers.get("x-mobile-urls") ?? "")
+            .split(",")
+            .map((item) => item.trim())
+            .filter(Boolean);
+          if (urls[0] !== wantOn || urls.length < 2 || !urls.slice(1).some((u) => u.endsWith(`:${effectivePort}/m`))) {
+            throw new Error(`mdns 开启后 X-Mobile-URLs 应以 hostname URL 为首并含 IP 候选：${JSON.stringify(urls)}`);
+          }
+          modeSummary = `开 → 广播运行中(mdns_active=true)，X-Mobile-URL=${onUrl}，X-Mobile-URLs 含 ${urls.length - 1} 个 IP 候选`;
+        } else {
+          // 本环境无法启动真实组播（如 CI 容器/5353 被占用）：必须给出非空原因并
+          // 回退 IP 二维码，不得静默给无法解析的 hostname URL。
+          if (onBody.mdns_error === "") {
+            throw new Error("mdns 开启但 mdns_active=false 时应返回非空 mdns_error");
+          }
+          if (onUrl !== beforeUrl) {
+            throw new Error(`广播未运行时应回退 IP 二维码 ${beforeUrl}，实际 ${onUrl}`);
+          }
+          const againResp = await fetch(`${base}/api/settings/network`);
+          const again = await againResp.json();
+          if (again.mdns !== true || again.mdns_active !== false || again.mdns_error !== onBody.mdns_error) {
+            throw new Error(`广播未运行时 GET /api/settings/network 状态不一致：${JSON.stringify(again)}`);
+          }
+          modeSummary = `开 → 广播未运行(mdns_active=false，mdns_error=${onBody.mdns_error})，X-Mobile-URL 回退 ${onUrl}`;
         }
 
         await page.locator(".app-nav button", { hasText: "数据安全" }).click();
@@ -2402,12 +2432,15 @@ async function main() {
         if (offResp.status !== 200 || offBody.mdns !== false) {
           throw new Error(`PUT mdns:false 应 200 mdns=false，实际 HTTP ${offResp.status} ${JSON.stringify(offBody)}`);
         }
+        if (offBody.mdns_active !== false || offBody.mdns_error !== "") {
+          throw new Error(`PUT mdns:false 应 mdns_active=false、mdns_error=""，实际 ${JSON.stringify(offBody)}`);
+        }
         const qrOff = await fetch(`${base}/api/qrcode.png`);
         if ((qrOff.headers.get("x-mobile-url") ?? "") !== beforeUrl) {
           throw new Error(`mdns 关闭后 X-Mobile-URL 应回到 ${beforeUrl}，实际 ${qrOff.headers.get("x-mobile-url")}`);
         }
 
-        return `mdns 默认 false；默认 X-Mobile-URL=${beforeUrl}；开 → X-Mobile-URL=${onUrl}，X-Mobile-URLs 含 ${urls.length - 1} 个 IP 候选；数据安全页与手机填单页均有 .mdns-toggle 开关；关 → 回原样`;
+        return `mdns 默认 false（mdns_active=false, mdns_error=""）；默认 X-Mobile-URL=${beforeUrl}；${modeSummary}；数据安全页与手机填单页均有 .mdns-toggle 开关；关 → mdns_active=false 且 X-Mobile-URL 回到原样`;
       },
     );
 

@@ -58,6 +58,7 @@ const {
   notice: networkNotice,
   error: networkError,
   envLocked,
+  mdnsFailure,
   refresh: refreshNetwork,
   save: saveNetworkPort,
   saveMdns,
@@ -669,8 +670,9 @@ onBeforeUnmount(() => {
                 <span>使用 mDNS 主机名（.local）</span>
               </label>
               <p class="field-tip">
-                开启后二维码地址为 http://zhan-tie-dan.local:<端口>/m；手机需与电脑同一 Wi-Fi 且支持 mDNS（Android 12+ / iOS）。
+                开启后二维码地址为 http://zhan-tie-dan.local:<端口>/m；手机需与电脑同一 Wi-Fi 且系统支持 mDNS（iOS、Android 12+ 等；较旧 Android 或开启 AP 隔离/组播过滤的网络可能无法解析）。
               </p>
+              <p v-if="mdnsFailure !== ''" class="form-error mdns-toggle-error" role="alert">{{ mdnsFailure }}</p>
               <p class="field-tip">切换后请重新打印二维码海报。</p>
             </div>
           </template>

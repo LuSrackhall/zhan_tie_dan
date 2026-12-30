@@ -223,6 +223,10 @@ export interface NetworkSettings {
   restart_required: boolean;
   /** 「使用 mDNS 主机名」开关（每工作目录独立，保存即生效）。 */
   mdns: boolean;
+  /** 进程级 mDNS 广播是否正在运行（保存后据此提示是否真正开启）。 */
+  mdns_active: boolean;
+  /** mDNS 广播最近一次启动失败原因；无错为空串。 */
+  mdns_error: string;
 }
 
 /** 读取端口设置（GET /api/settings/network，管理类接口，仅本机可用）。 */

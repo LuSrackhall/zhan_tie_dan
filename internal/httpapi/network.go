@@ -10,13 +10,17 @@ import (
 // networkSettingJSON 是 GET/PUT /api/settings/network 的响应体：
 // port 是配置端口（保存后立即反映新值），effective_port 是当前实际监听端口，
 // restart_required 表示配置端口与生效端口不一致（需重启应用），mdns 是
-// 「使用 mDNS 主机名」开关（每工作目录独立，保存即生效）。
+// 「使用 mDNS 主机名」开关（每工作目录独立，保存即生效），mdns_active 是
+// 进程级 mDNS 广播是否正在运行，mdns_error 是最近一次启动失败原因（无错为
+// 空串；广播未运行时前端据此提示并回退 IP 地址）。
 type networkSettingJSON struct {
 	Port            int    `json:"port"`
 	EffectivePort   int    `json:"effective_port"`
 	PortSource      string `json:"port_source"`
 	RestartRequired bool   `json:"restart_required"`
 	MDNS            bool   `json:"mdns"`
+	MDNSActive      bool   `json:"mdns_active"`
+	MDNSError       string `json:"mdns_error"`
 }
 
 // setNetworkPortRequest 是 PUT /api/settings/network 的请求体：port 与 mdns
@@ -29,12 +33,15 @@ type setNetworkPortRequest struct {
 // networkSetting 组装当前网络设置响应。
 func (s *Server) networkSetting() networkSettingJSON {
 	port := s.settings.Port()
+	mdnsActive, mdnsErr := s.mdnsStatus()
 	return networkSettingJSON{
 		Port:            port,
 		EffectivePort:   s.effectivePort,
 		PortSource:      s.portSource,
 		RestartRequired: s.portSource == config.PortSourceConfig && port != s.effectivePort,
 		MDNS:            s.settings.MDNS(),
+		MDNSActive:      mdnsActive,
+		MDNSError:       mdnsErr,
 	}
 }
 

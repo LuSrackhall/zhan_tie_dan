@@ -9,6 +9,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -16,6 +17,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -26,7 +28,9 @@ import (
 	"github.com/LuSrackhall/zhan_tie_dan/internal/datafs"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/desktop"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/httpapi"
+	"github.com/LuSrackhall/zhan_tie_dan/internal/mdnsadv"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/netbind"
+	"github.com/LuSrackhall/zhan_tie_dan/internal/netinfo"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/version"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/worksvc"
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -71,6 +75,52 @@ func run(headless bool, dataDir string) error {
 	return runDesktop(dataDir)
 }
 
+// headlessMDNS 在 headless 单服务模式下管理进程级 mDNS 广播的启停与最近一次
+// 启动错误（与桌面 worksvc.Manager 的进程级单例语义一致），让 headless 的
+// mDNS 开关同样真正生效、失败可见。
+type headlessMDNS struct {
+	mu     sync.Mutex
+	adv    *mdnsadv.Advertiser
+	errMsg string
+}
+
+func newHeadlessMDNS() *headlessMDNS {
+	return &headlessMDNS{adv: mdnsadv.New(netinfo.MDNSHostname, nil)}
+}
+
+func (h *headlessMDNS) sync(enabled bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if enabled {
+		if !h.adv.Running() {
+			if err := h.adv.Start(); err != nil {
+				h.errMsg = err.Error()
+				slog.Error("mDNS 广播启动失败", "hostname", netinfo.MDNSHostname, "error", err)
+			} else {
+				h.errMsg = ""
+			}
+		}
+		return
+	}
+	if h.adv.Running() {
+		h.adv.Stop()
+	}
+	h.errMsg = ""
+}
+
+func (h *headlessMDNS) status() (bool, string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.adv.Running(), h.errMsg
+}
+
+func (h *headlessMDNS) stop() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.adv.Stop()
+	h.errMsg = ""
+}
+
 // runHeadless 保留 -headless 测试路径：ZTD_DATA_DIR 单目录、单服务、无
 // SingleInstance（测试可并行）。
 func runHeadless(dataDir string) error {
@@ -110,6 +160,9 @@ func runHeadless(dataDir string) error {
 		return err
 	}
 	effectivePort := ln.Addr().(*net.TCPAddr).Port
+	mdns := newHeadlessMDNS()
+	defer mdns.stop()
+	mdns.sync(a.Settings.MDNS())
 	server := httpapi.New(httpapi.Options{
 		Logger:         a.Logger,
 		Config:         a.Config,
@@ -122,6 +175,10 @@ func runHeadless(dataDir string) error {
 		PortSource:     config.PortSource(),
 		PortConflict:   portConflict,
 		DataDirID:      dataDirID,
+		// 保存 mdns 开关后立即同步进程级广播；GET/PUT /api/settings/network
+		// 与二维码回退逻辑通过 MDNSStatus 读取广播是否真正在运行。
+		OnNetworkSettingChanged: func() { mdns.sync(a.Settings.MDNS()) },
+		MDNSStatus:              mdns.status,
 	})
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

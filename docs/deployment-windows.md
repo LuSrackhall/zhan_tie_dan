@@ -177,7 +177,15 @@ winget install --id Microsoft.EdgeWebView2Runtime
 - **IP 变化**：重启应用，或在二维码卡片上点「刷新二维码」，即按当前 IP 重新生成。
   也可在手机扫码页或「数据安全 → 网络设置」打开「使用 mDNS 主机名」开关（默认关，每个工作
   目录独立，存该目录 config.json 的 `http.mdns`）：开启后二维码用固定主机名
-  `http://zhan-tie-dan.local:<端口>/m`，IP 变化后旧海报仍可扫（Android 12+ / iOS）。
+  `http://zhan-tie-dan.local:<端口>/m`，IP 变化或关闭广播时按 RFC 6762 发送 TTL=0 goodbye
+  与新记录公告，旧海报仍可扫。已知限制（未做 iOS / Android 真机实测）：
+  - 广播显式绑定与首选 LAN IP 同网卡的组播接口；同机多目录都开只广播一份，同一局域网内
+    只应有一台电脑开启该广播。
+  - 若广播启动失败（如 UDP 5353 被占用、无可用组播网卡），`/api/settings/network` 返回
+    `mdns_active=false` 与 `mdns_error`，界面提示失败原因，二维码自动回退为 IP 地址；
+    请勿按 mDNS 地址打印海报，或关闭开关用 IP 地址。
+  - 手机需支持 mDNS（iOS、Android 12+ 等；较旧 Android 可能不支持）；Windows 防火墙、
+    AP 隔离/组播过滤/部分 VPN 可能挡住组播查询，此时请关闭开关回退 IP 地址。
 - **找不到局域网 IP**（未联网/只有回环地址）时，二维码接口返回 503 `lan_unavailable`，
   桌面端显示明确提示；连接局域网后刷新即可。
 

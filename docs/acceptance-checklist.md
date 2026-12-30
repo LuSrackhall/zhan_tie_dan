@@ -369,12 +369,12 @@ python3 -I scripts/package-acceptance.py --tag v0.0.0 \
 
 | 编号 | 步骤 | 预期结果 | 实测结果 |
 | --- | --- | --- | --- |
-| U-1 | 默认（`http.mdns` 未配置或 false）打开手机扫码页 / 请求 GET /api/qrcode.png | X-Mobile-URL 与现状完全一致（`http://<lan-ip>:<port>/m`），既有测试全过 | |
-| U-2 | 打开「使用 mDNS 主机名（.local）」开关并保存 | 二维码/海报 URL 变为 `http://zhan-tie-dan.local:<port>/m`；X-Mobile-URLs 首选该 hostname URL 且其后仍有 IP 候选；二维码内容即该 URL | |
-| U-3 | 关闭开关并保存 | 二维码立即回到 `http://<lan-ip>:<port>/m`，原样 | |
-| U-4 | 两个工作目录，一个开一个不开 | 两目录 `http.mdns` 各自独立生效，一开一关互不影响；同机多目录都开只广播一份 | |
-| U-5 | 手机（iOS / Android 12+）与电脑同一 Wi-Fi 扫码 | 能解析 `zhan-tie-dan.local` 并打开 `/m` | |
-| U-6 | 重启应用 / IP 变化后，用已打印的旧海报扫码 | 仍可打开（mDNS 现场解析到新 IP） | |
+| U-1 | 默认（`http.mdns` 未配置或 false）打开手机扫码页 / 请求 GET /api/qrcode.png | X-Mobile-URL 与现状完全一致（`http://<lan-ip>:<port>/m`），既有测试全过 | 自动化（2026-12-30，macOS 27.3，`acceptance-headless.mjs` 第 19 步）：通过——`/api/settings/network` 默认 `mdns=false`、`mdns_active=false`、`mdns_error=""`；`GET /api/qrcode.png` 200 且 `X-Mobile-URL=http://10.8.10.110:55267/m`；`httpapi` 单测 `TestNetworkSettingGet` / `TestQRCode` 通过。真机 GUI：未做（无 GUI 会话）。 |
+| U-2 | 打开「使用 mDNS 主机名（.local）」开关并保存 | 二维码/海报 URL 变为 `http://zhan-tie-dan.local:<port>/m`；X-Mobile-URLs 首选该 hostname URL 且其后仍有 IP 候选；二维码内容即该 URL | 自动化（2026-12-30，macOS 27.3）：通过——`acceptance-headless.mjs` 第 19 步在 `-headless` 真实进程中启动 mDNS 广播（`mdns_active=true`、`mdns_error=""`），`X-Mobile-URL=http://zhan-tie-dan.local:55267/m`、`X-Mobile-URLs` 首位为 hostname URL 并含 2 个 IP 候选；`internal/mdnsadv` 真实组播集成测试 `TestAdvertiserRealMulticastQuery` 通过（同机 miekg/dns A 查询收到首选 IP 10.8.10.110，Stop 后不再应答）；启动失败路径由 `TestManagerNetworkSettingMDNSStartFailureHTTP` 覆盖（`mdns_active=false`、`mdns_error` 含原因、二维码回退 IP URL）。 |
+| U-3 | 关闭开关并保存 | 二维码立即回到 `http://<lan-ip>:<port>/m`，原样 | 自动化（2026-12-30，macOS 27.3，`acceptance-headless.mjs` 第 19 步）：通过——`PUT {"mdns":false}` → 200 `mdns=false`、`mdns_active=false`、`mdns_error=""`，`X-Mobile-URL` 回到 `http://10.8.10.110:55267/m`。 |
+| U-4 | 两个工作目录，一个开一个不开 | 两目录 `http.mdns` 各自独立生效，一开一关互不影响；同机多目录都开只广播一份 | 自动化（Go 单测）：`worksvc` `TestManagerSyncMDNS`、`TestManagerSyncMDNSOnStartup`、`TestManagerSyncMDNSSingleBroadcastForMultipleDirs` 覆盖两目录都开只 Start 一次、只关一个仍运行、全关才 Stop（进程级单例广播）。真实双目录进程级抓包：未实测（无 GUI 会话）；自动化等价覆盖同一进程只创建一份 `mdnsadv.Advertiser`。 |
+| U-5 | 手机（iOS / Android 12+）与电脑同一 Wi-Fi 扫码 | 能解析 `zhan-tie-dan.local` 并打开 `/m` | **未实测（无 iOS / Android 12+ 真机）**。同机自动化等价验证（2026-12-30，macOS 27.3，en1 10.8.10.110）：`TestAdvertiserRealMulticastQuery` 通过——绑定首选 IP 所在网卡向 224.0.0.251:5353 发真实 mDNS A 查询，收到 `zhan-tie-dan.local → 10.8.10.110` 应答。已知限制：较旧 Android、开启 AP 隔离/组播过滤/部分 VPN 的网络可能无法解析 `.local`，此时关闭开关回退 IP 地址（README / deployment-windows 已注明）。 |
+| U-6 | 重启应用 / IP 变化后，用已打印的旧海报扫码 | 仍可打开（mDNS 现场解析到新 IP） | **真机重启/IP 变化实测：未做**（无 iOS / Android 真机，未改 DHCP）。自动化等价验证：`mdnsadv` 单测覆盖 IP 变化时旧地址 TTL=0 goodbye + 新地址 announce、Stop 发送 goodbye、首选 IP 换网卡时在新网卡重建监听并 goodbye/announce、找不到网卡时下周期重查；真实组播测试覆盖 Stop 后不再应答。缓存失效后客户端重新查询即可解析到新 IP。 |
 
 ## 结果汇总
 

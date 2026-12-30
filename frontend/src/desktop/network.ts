@@ -19,6 +19,12 @@ export function portChangeConfirmText(port: number): string {
   return `确定将端口修改为 ${port} 吗？修改后已打印的二维码海报将失效；重启此工作目录业务服务后请重新打印二维码海报。`;
 }
 
+/** mDNS 广播启动失败时的提示文案：原因 + 可回退 IP 地址。 */
+export function mdnsFailureNotice(errMsg: string): string {
+  const reason = errMsg.trim() !== "" ? errMsg.trim() : "广播未在运行";
+  return `mDNS 广播启动失败：${reason}，可关闭开关回退 IP 地址。`;
+}
+
 function networkErrorMessage(err: unknown, fallback: string): string {
   if (err instanceof ApiError) {
     if (err.code === "invalid_port") {
@@ -42,6 +48,12 @@ const notice = ref("");
 const error = ref("");
 
 const envLocked = computed(() => network.value?.port_source === "env");
+
+const mdnsFailure = computed(() =>
+  network.value?.mdns && !network.value.mdns_active
+    ? mdnsFailureNotice(network.value.mdns_error)
+    : "",
+);
 
 async function refresh(): Promise<void> {
   loadError.value = "";
@@ -98,9 +110,14 @@ async function saveMdns(enabled: boolean): Promise<boolean> {
   try {
     const updated = await setNetworkMdns(enabled);
     network.value = updated;
-    notice.value = enabled
-      ? "已开启 mDNS 主机名：二维码地址为 http://zhan-tie-dan.local:<端口>/m，请重新打印二维码海报。"
-      : "已关闭 mDNS 主机名：二维码地址恢复为 IP:端口。";
+    if (!enabled) {
+      notice.value = "已关闭 mDNS 主机名：二维码地址恢复为 IP:端口。";
+    } else if (updated.mdns_active) {
+      notice.value = "已开启 mDNS 主机名：二维码地址为 http://zhan-tie-dan.local:<端口>/m，请重新打印二维码海报。";
+    } else {
+      // 广播未启动成功：mdnsFailure 计算属性会显示失败原因与回退 IP 提示。
+      notice.value = "";
+    }
     return true;
   } catch (err) {
     error.value = networkErrorMessage(err, "保存 mDNS 设置失败，请稍后重试");
@@ -119,6 +136,7 @@ export function useNetworkSettings() {
     notice,
     error,
     envLocked,
+    mdnsFailure,
     refresh,
     save,
     saveMdns,

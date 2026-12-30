@@ -6,6 +6,7 @@ package worksvc
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/url"
 	"strings"
@@ -97,6 +98,7 @@ func (m *Manager) syncMDNSLocked() {
 		if !m.mdns.Running() {
 			if err := m.mdns.Start(); err != nil {
 				m.mdnsErr = err.Error()
+				slog.Error("mDNS 广播启动失败", "hostname", netinfo.MDNSHostname, "error", err)
 			} else {
 				m.mdnsErr = ""
 			}
@@ -107,6 +109,16 @@ func (m *Manager) syncMDNSLocked() {
 		m.mdns.Stop()
 	}
 	m.mdnsErr = ""
+}
+
+// MDNSStatus 返回进程级 mDNS 广播是否正在运行，以及最近一次启动失败的
+// 原因（无失败时为空串）。httpapi 用它组装 mdns_active/mdns_error 并决定
+// 二维码是否回退 IP 地址。
+func (m *Manager) MDNSStatus() (active bool, errMsg string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	active = m.mdns != nil && m.mdns.Running()
+	return active, m.mdnsErr
 }
 
 // Actions 返回全进程共享的桌面原生动作（打印临时文件清理用）。

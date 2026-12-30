@@ -97,20 +97,29 @@ func TestNetworkSettingPutEmptyRequest(t *testing.T) {
 }
 
 // TestNetworkSettingPutMDNS 覆盖 mDNS 开关：GET 默认 false，PUT {"mdns":true}
-// → 200 且 mdns=true 并写入 config.json，再 PUT {"mdns":false} 回 false。
+// → 200 且 mdns=true 并写入 config.json，再 PUT {"mdns":false} 回 false；
+// 响应同时带 mdns_active/mdns_error。
 func TestNetworkSettingPutMDNS(t *testing.T) {
-	env := newTestEnv(t)
+	active := false
+	errMsg := ""
+	var env *testEnv
+	env = newTestEnv(t, func(o *Options) {
+		o.MDNSStatus = func() (bool, string) { return active, errMsg }
+		// 模拟 worksvc 回调：保存 mdns 后同步广播启停。
+		o.OnNetworkSettingChanged = func() { active = env.srv.settings.MDNS() }
+	})
 	rec := env.do(newRequest(http.MethodGet, "/api/settings/network", "", loopbackAddr))
-	if got := decodeNetworkSetting(t, rec.Body.Bytes()); got.MDNS {
-		t.Fatal("GET 默认 mdns 应为 false")
+	if got := decodeNetworkSetting(t, rec.Body.Bytes()); got.MDNS || got.MDNSActive || got.MDNSError != "" {
+		t.Fatalf("GET 默认 mdns 应为 false 且广播未运行：%+v", got)
 	}
 
 	rec = env.do(newJSONPut("/api/settings/network", `{"mdns":true}`, loopbackAddr))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
-	if got := decodeNetworkSetting(t, rec.Body.Bytes()); !got.MDNS {
-		t.Fatalf("PUT mdns:true 后响应 mdns = false: %+v", got)
+	got := decodeNetworkSetting(t, rec.Body.Bytes())
+	if !got.MDNS || !got.MDNSActive || got.MDNSError != "" {
+		t.Fatalf("PUT mdns:true 响应 = %+v, want mdns=true mdns_active=true mdns_error=\"\"", got)
 	}
 	if !env.srv.settings.MDNS() {
 		t.Fatal("settings.MDNS() 应为 true")
@@ -132,11 +141,34 @@ func TestNetworkSettingPutMDNS(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
-	if got := decodeNetworkSetting(t, rec.Body.Bytes()); got.MDNS {
-		t.Fatalf("PUT mdns:false 后响应 mdns = true: %+v", got)
+	if got := decodeNetworkSetting(t, rec.Body.Bytes()); got.MDNS || got.MDNSActive || got.MDNSError != "" {
+		t.Fatalf("PUT mdns:false 响应 = %+v, want mdns=false mdns_active=false mdns_error=\"\"", got)
 	}
 	if env.srv.settings.MDNS() {
 		t.Fatal("settings.MDNS() 应为 false")
+	}
+}
+
+// TestNetworkSettingMDNSStartFailureFields 覆盖 F-3：广播启动失败时
+// GET/PUT /api/settings/network 返回 mdns_active=false 与 mdns_error 原因。
+func TestNetworkSettingMDNSStartFailureFields(t *testing.T) {
+	const reason = "mDNS 广播启动失败：bind udp4 0.0.0.0:5353: address already in use"
+	env := newTestEnv(t, func(o *Options) {
+		o.MDNSStatus = func() (bool, string) { return false, reason }
+		o.OnNetworkSettingChanged = func() {}
+	})
+	rec := env.do(newJSONPut("/api/settings/network", `{"mdns":true}`, loopbackAddr))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	got := decodeNetworkSetting(t, rec.Body.Bytes())
+	if !got.MDNS || got.MDNSActive || got.MDNSError != reason {
+		t.Fatalf("PUT 响应 = %+v, want mdns=true mdns_active=false mdns_error=%q", got, reason)
+	}
+	rec = env.do(newRequest(http.MethodGet, "/api/settings/network", "", loopbackAddr))
+	got = decodeNetworkSetting(t, rec.Body.Bytes())
+	if !got.MDNS || got.MDNSActive || got.MDNSError != reason {
+		t.Fatalf("GET 响应 = %+v, want mdns=true mdns_active=false mdns_error=%q", got, reason)
 	}
 }
 
