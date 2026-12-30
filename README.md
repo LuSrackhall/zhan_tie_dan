@@ -182,6 +182,18 @@ macOS 的 `.app` 包内为 `~/Library/Application Support/ZhanTieDan/data`，其
   只停/起该目录服务并按新端口重试；失败继续显示错误。
 - **修改端口**：入口在「数据安全 → 网络设置」与手机填单海报页。确认文案明确提示「已打印的
   二维码海报将失效」；保存后由「重启此工作目录业务服务」生效（`.network-restart-service`）。
+- **mDNS 手机入口（v0.7.12）**：手机扫码页与「数据安全 → 网络设置」有「使用 mDNS 主机名（.local）」
+  开关（每个工作目录独立，存该目录 config.json 的 `http.mdns`，默认 false）。关：二维码地址
+  仍为 `http://<lan-ip>:<port>/m`；开：`http://zhan-tie-dan.local:<port>/m`，`X-Mobile-URLs`
+  仍列 IP 候选。开启后内置 mDNS 应答器只绑定与首选 LAN IP 同网卡的组播接口，在局域网广播
+  `zhan-tie-dan.local` → 本机 LAN IPv4；IP 变化或关闭广播时按 RFC 6762 发送 TTL=0 goodbye 与
+  新记录公告，旧海报不用重印。已知限制：
+  - 同机多目录都开只广播一份；同一局域网内只应有一台电脑开启该广播，避免应答冲突。
+  - 广播启动失败（如 UDP 5353 被占用、无可用组播网卡）时，`GET/PUT /api/settings/network`
+    返回 `mdns_active=false` 与 `mdns_error`，界面提示失败原因，二维码自动回退为 IP 地址。
+  - iOS / Android 12+ 真机解析尚未实测（见 `docs/acceptance-checklist.md` U 节）；较旧 Android、
+    开启 AP 隔离或组播过滤的网络、部分 VPN / 访客 Wi-Fi 可能无法解析 `.local`，此时关闭开关
+    回退 IP 地址即可。
 - **`ZTD_HTTP_PORT` 环境变量**：存在时覆盖配置端口（来源显示为 `env`），界面只读、禁止修改。
 - **headless 模式**（测试/调试）：保留原有 10 个端口顺延行为。
 - `GET /api/app/info` 与 `GET /api/settings/network` 返回 `configured_port` / `effective_port` /

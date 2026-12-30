@@ -522,6 +522,74 @@ func TestSettingsSetPortPersists(t *testing.T) {
 	}
 }
 
+// TestSettingsSetMDNSPersists 覆盖 mDNS 开关写回：只更新 http.mdns，文件里
+// 的注释键、http.port 与其它字段原样保留；重新 Load 能读到新值；再写 false。
+func TestSettingsSetMDNSPersists(t *testing.T) {
+	path := newSettingsFile(t, `{"//":"注释","http":{"port":9000,"//":"端口说明"},"print":{"template":"simple-a4-hw","color":"#3F7F6E"}}`)
+	s := NewSettings(Config{
+		HTTP:     HTTP{Port: 9000},
+		Print:    Print{Template: TemplateSimpleHW, Color: DefaultPrintColor},
+		FilePath: path,
+	})
+	if err := s.SetMDNS(true); err != nil {
+		t.Fatalf("SetMDNS(true): %v", err)
+	}
+	if !s.MDNS() {
+		t.Fatal("SetMDNS(true) 后 MDNS() 应为 true")
+	}
+	doc := readConfigDoc(t, path)
+	httpDoc, _ := doc["http"].(map[string]any)
+	if httpDoc == nil || httpDoc["mdns"] != true {
+		t.Fatalf("http.mdns = %v, want true", doc["http"])
+	}
+	if httpDoc["port"] != float64(9000) || httpDoc["//"] != "端口说明" {
+		t.Fatalf("http 段其它字段被改动：%v", httpDoc)
+	}
+	if doc["//"] != "注释" {
+		t.Fatalf("配置文件注释丢失：%v", doc["//"])
+	}
+
+	t.Setenv("ZTD_DATA_DIR", filepath.Dir(path))
+	t.Setenv("ZTD_HTTP_PORT", "")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.HTTP.MDNS {
+		t.Fatal("reload 后 http.mdns 应为 true")
+	}
+
+	if err := s.SetMDNS(false); err != nil {
+		t.Fatalf("SetMDNS(false): %v", err)
+	}
+	if s.MDNS() {
+		t.Fatal("SetMDNS(false) 后 MDNS() 应为 false")
+	}
+	doc = readConfigDoc(t, path)
+	httpDoc, _ = doc["http"].(map[string]any)
+	if httpDoc["mdns"] != false {
+		t.Fatalf("http.mdns = %v, want false", doc["http"])
+	}
+	cfg, err = Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.HTTP.MDNS {
+		t.Fatal("reload 后 http.mdns 应为 false")
+	}
+}
+
+// TestSettingsSetMDNSWithoutPathFails 未配置路径时写回失败，内存值不变。
+func TestSettingsSetMDNSWithoutPathFails(t *testing.T) {
+	s := NewSettings(Config{HTTP: HTTP{Port: 6680}})
+	if err := s.SetMDNS(true); !errors.Is(err, ErrNoConfigPath) {
+		t.Fatalf("SetMDNS without path = %v, 期望 ErrNoConfigPath", err)
+	}
+	if s.MDNS() {
+		t.Fatal("写回失败却改动了内存 mDNS 设置")
+	}
+}
+
 // TestSettingsSetPortValidation 覆盖端口范围校验：1024–65535 之外报
 // ErrInvalidPort，且内存与文件不变；边界值可以通过。
 func TestSettingsSetPortValidation(t *testing.T) {

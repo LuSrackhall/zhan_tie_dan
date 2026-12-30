@@ -33,6 +33,7 @@ var (
 type Settings struct {
 	mu       sync.Mutex
 	port     int                          // 配置文件缺失时重建用的 HTTP 端口
+	mdns     bool                         // 是否用 mDNS 主机名生成手机入口地址
 	template string                       // 当前模板
 	color    string                       // 预印墨色（#RRGGBB）
 	labels   map[string]map[string]string // 模板 ID → 字段 key → 标签覆盖
@@ -61,7 +62,7 @@ func NewSettings(cfg Config) *Settings {
 		}
 		labels[id] = copied
 	}
-	return &Settings{port: cfg.HTTP.Port, template: current, color: color, labels: labels, path: cfg.FilePath}
+	return &Settings{port: cfg.HTTP.Port, mdns: cfg.HTTP.MDNS, template: current, color: color, labels: labels, path: cfg.FilePath}
 }
 
 // Template 返回当前模板 ID。
@@ -85,6 +86,26 @@ func (s *Settings) Port() int {
 	return s.port
 }
 
+// MDNS 返回是否用 mDNS 主机名生成手机入口地址。
+func (s *Settings) MDNS() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.mdns
+}
+
+// SetMDNS 持久化 mDNS 主机名开关：先原子写回 config.json，成功后才更新
+// 内存值；写回失败时设置保持不变。写回只改 doc["http"]["mdns"]，文件里的
+// 其它字段与注释键原样保留。
+func (s *Settings) SetMDNS(enabled bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.persistLockedWithHTTP(s.template, s.labels, s.color, nil, &enabled); err != nil {
+		return err
+	}
+	s.mdns = enabled
+	return nil
+}
+
 // SetPort 校验并持久化 HTTP 端口（1024–65535）：先原子写回 config.json，
 // 成功后才更新内存值；写回失败时设置保持不变。端口写回只改
 // doc["http"]["port"]，文件里的其它字段与注释键原样保留。
@@ -94,7 +115,7 @@ func (s *Settings) SetPort(port int) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.persistLockedWithPort(s.template, s.labels, s.color, &port); err != nil {
+	if err := s.persistLockedWithHTTP(s.template, s.labels, s.color, &port, nil); err != nil {
 		return err
 	}
 	s.port = port
@@ -185,12 +206,13 @@ func (s *Settings) SetLabels(templateID string, labels map[string]string) error 
 // 避免新版本读回时与 print.template 冲突。文件不存在时按默认结构重建
 // （http.port 取当前配置端口）。
 func (s *Settings) persistLocked(current string, labels map[string]map[string]string, color string) error {
-	return s.persistLockedWithPort(current, labels, color, nil)
+	return s.persistLockedWithHTTP(current, labels, color, nil, nil)
 }
 
-// persistLockedWithPort 与 persistLocked 相同；port 非空时强制更新
-// doc["http"]["port"]（SetPort 专用），否则保留文件中的端口。
-func (s *Settings) persistLockedWithPort(current string, labels map[string]map[string]string, color string, port *int) error {
+// persistLockedWithHTTP 与 persistLocked 相同；port 非空时强制更新
+// doc["http"]["port"]（SetPort 专用），mdns 非空时强制更新
+// doc["http"]["mdns"]（SetMDNS 专用），否则保留文件中的原值。
+func (s *Settings) persistLockedWithHTTP(current string, labels map[string]map[string]string, color string, port *int, mdns *bool) error {
 	if s.path == "" {
 		return fmt.Errorf("%w，无法保存设置", ErrNoConfigPath)
 	}
@@ -213,6 +235,9 @@ func (s *Settings) persistLockedWithPort(current string, labels map[string]map[s
 		http["port"] = *port
 	} else if _, exists := http["port"]; !exists && s.port > 0 {
 		http["port"] = s.port
+	}
+	if mdns != nil {
+		http["mdns"] = *mdns
 	}
 	doc["http"] = http
 	print, ok := doc["print"].(map[string]any)

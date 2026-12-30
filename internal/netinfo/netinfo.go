@@ -3,6 +3,7 @@ package netinfo
 
 import (
 	"errors"
+	"fmt"
 	"net"
 	"sort"
 	"strconv"
@@ -33,7 +34,14 @@ type ifaceIPv4 struct {
 var (
 	collectIPv4s      = collectInterfaceIPv4s
 	defaultRouteProbe = probeDefaultRouteIP
+	interfaceByName   = net.InterfaceByName
 )
+
+// LANIPv4Candidate 是一个局域网 IPv4 候选地址及其所在网卡名。
+type LANIPv4Candidate struct {
+	IP    net.IP
+	Iface string
+}
 
 // LANIPv4 返回首选的局域网 IPv4 地址（LANIPv4s 的第一个）。
 func LANIPv4() (net.IP, error) {
@@ -56,6 +64,36 @@ func LANIPv4s() ([]net.IP, error) {
 	return ranked, nil
 }
 
+// LANIPv4sWithIface 与 LANIPv4s 返回同一套已排序候选地址，但保留每个地址
+// 所属的网卡名（mDNS 广播需要绑定首选 IP 所在网卡）。
+func LANIPv4sWithIface() ([]LANIPv4Candidate, error) {
+	ranked := selectLANIPv4Candidates(collectIPv4s(), defaultRouteProbe())
+	if len(ranked) == 0 {
+		return nil, ErrNoLAN
+	}
+	return ranked, nil
+}
+
+// LANInterfaceFor 返回承载指定局域网 IPv4 的网卡。每次调用都重新采集接口
+// 地址：首选 IP 找不到网卡或 DHCP/网络切换导致地址变化后，重新调用即可拿到
+// 最新结果。
+func LANInterfaceFor(ip net.IP) (*net.Interface, error) {
+	candidates, err := LANIPv4sWithIface()
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range candidates {
+		if c.IP.Equal(ip) {
+			iface, err := interfaceByName(c.Iface)
+			if err != nil {
+				return nil, fmt.Errorf("找不到地址 %s 所在网卡 %s：%w", ip, c.Iface, err)
+			}
+			return iface, nil
+		}
+	}
+	return nil, fmt.Errorf("地址 %s 不是当前局域网 IPv4 候选", ip)
+}
+
 // MobileURL 返回手机入口地址 http://<lan-ip>:<port>/m；
 // port 为 HTTP 服务实际监听的端口。
 func MobileURL(port int) (string, error) {
@@ -66,9 +104,17 @@ func MobileURL(port int) (string, error) {
 	return URLFor(ip, port), nil
 }
 
+// MDNSHostname 是 mDNS 手机入口的固定主机名。
+const MDNSHostname = "zhan-tie-dan.local"
+
 // URLFor 按给定 IP 与端口组装手机入口地址。
 func URLFor(ip net.IP, port int) string {
 	return "http://" + net.JoinHostPort(ip.String(), strconv.Itoa(port)) + "/m"
+}
+
+// URLForHost 按给定主机名与端口组装手机入口地址（mDNS 模式用）。
+func URLForHost(host string, port int) string {
+	return "http://" + net.JoinHostPort(host, strconv.Itoa(port)) + "/m"
 }
 
 // collectInterfaceIPv4s 是 OS 采集薄层：返回所有已启用接口上的 IPv4 地址。
@@ -118,19 +164,30 @@ func probeDefaultRouteIP() net.IP {
 // 局域网候选，按 rank 排序；若默认路由出口地址在候选集中，将其置顶。
 // 无候选时返回 nil。
 func selectLANIPv4s(addrs []ifaceIPv4, routeIP net.IP) []net.IP {
-	physical := make([]net.IP, 0, len(addrs))
+	candidates := selectLANIPv4Candidates(addrs, routeIP)
+	out := make([]net.IP, len(candidates))
+	for i, c := range candidates {
+		out[i] = c.IP
+	}
+	return out
+}
+
+// selectLANIPv4Candidates 与 selectLANIPv4s 相同的过滤、排序与默认路由置顶
+// 规则，同时保留每个地址的网卡名。
+func selectLANIPv4Candidates(addrs []ifaceIPv4, routeIP net.IP) []LANIPv4Candidate {
+	physical := make([]ifaceIPv4, 0, len(addrs))
 	for _, addr := range addrs {
 		if !isPhysicalLANIPv4(addr) {
 			continue
 		}
-		physical = append(physical, addr.IP.To4())
+		physical = append(physical, ifaceIPv4{Iface: addr.Iface, IP: addr.IP.To4(), Mask: addr.Mask})
 	}
-	ranked := rank(physical)
+	ranked := rankCandidates(physical)
 	if route4 := routeIP.To4(); route4 != nil {
-		for i, ip := range ranked {
-			if ip.Equal(route4) && i > 0 {
+		for i, c := range ranked {
+			if c.IP.Equal(route4) && i > 0 {
 				copy(ranked[1:i+1], ranked[:i])
-				ranked[0] = ip
+				ranked[0] = c
 				break
 			}
 		}
@@ -244,6 +301,29 @@ func rank(addrs []net.IP) []net.IP {
 			return ci < cj
 		}
 		return out[i].String() < out[j].String()
+	})
+	return out
+}
+
+// rankCandidates 与 rank 相同的去重/档位排序规则，保留网卡名；同一 IP 出现
+// 多次时保留首次出现的网卡。
+func rankCandidates(addrs []ifaceIPv4) []LANIPv4Candidate {
+	seen := make(map[string]bool, len(addrs))
+	out := make([]LANIPv4Candidate, 0, len(addrs))
+	for _, addr := range addrs {
+		key := addr.IP.String()
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, LANIPv4Candidate{IP: addr.IP, Iface: addr.Iface})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		ci, cj := classOf(out[i].IP), classOf(out[j].IP)
+		if ci != cj {
+			return ci < cj
+		}
+		return out[i].IP.String() < out[j].IP.String()
 	})
 	return out
 }

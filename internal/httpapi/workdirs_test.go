@@ -21,6 +21,8 @@ type fakeWorkdirs struct {
 	autoAssignFn func(string) (workstate.ServiceState, error)
 	started      []string
 	stopped      []string
+	mdnsActive   bool
+	mdnsError    string
 }
 
 func (f *fakeWorkdirs) List() []workstate.ServiceState { return f.states }
@@ -47,6 +49,9 @@ func (f *fakeWorkdirs) AutoAssignPort(path string) (workstate.ServiceState, erro
 func (f *fakeWorkdirs) Start(path string) error { f.started = append(f.started, path); return nil }
 func (f *fakeWorkdirs) Stop(path string) error  { f.stopped = append(f.stopped, path); return nil }
 func (f *fakeWorkdirs) ChooserURL() string      { return f.chooserURL }
+func (f *fakeWorkdirs) MDNSStatus() (bool, string) {
+	return f.mdnsActive, f.mdnsError
+}
 
 func TestWorkdirsList(t *testing.T) {
 	withTestUserConfigDir(t)

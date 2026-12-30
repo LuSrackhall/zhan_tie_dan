@@ -68,6 +68,100 @@ func TestQRCodeNoLAN(t *testing.T) {
 	wantError(t, rec, http.StatusServiceUnavailable, "lan_unavailable")
 }
 
+// mdnsActive 返回 mDNS 广播运行中的状态替身。
+func mdnsActive() (bool, string) { return true, "" }
+
+// mdnsInactive 返回 mDNS 广播启动失败的状态替身。
+func mdnsInactive(reason string) func() (bool, string) {
+	return func() (bool, string) { return false, reason }
+}
+
+func TestQRCodeMDNSEnabled(t *testing.T) {
+	env := newTestEnv(t, func(o *Options) { o.MDNSStatus = mdnsActive })
+	if err := env.srv.settings.SetMDNS(true); err != nil {
+		t.Fatal(err)
+	}
+	rec := env.do(newRequest(http.MethodGet, "/api/qrcode.png", "", loopbackAddr))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if got, want := rec.Header().Get("X-Mobile-URL"), "http://zhan-tie-dan.local:6680/m"; got != want {
+		t.Fatalf("X-Mobile-URL = %q, want %q", got, want)
+	}
+	if got, want := rec.Header().Get("X-Mobile-URLs"), "http://zhan-tie-dan.local:6680/m,http://192.168.1.5:6680/m"; got != want {
+		t.Fatalf("X-Mobile-URLs = %q, want %q", got, want)
+	}
+}
+
+func TestQRCodeMDNSMultiNIC(t *testing.T) {
+	env := newTestEnv(t, func(o *Options) {
+		o.MDNSStatus = mdnsActive
+		o.LANIPs = func() ([]net.IP, error) {
+			return []net.IP{net.ParseIP("192.168.1.5"), net.ParseIP("10.8.0.2")}, nil
+		}
+	})
+	if err := env.srv.settings.SetMDNS(true); err != nil {
+		t.Fatal(err)
+	}
+	rec := env.do(newRequest(http.MethodGet, "/api/qrcode.png", "", loopbackAddr))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if got, want := rec.Header().Get("X-Mobile-URL"), "http://zhan-tie-dan.local:6680/m"; got != want {
+		t.Fatalf("X-Mobile-URL = %q, want %q", got, want)
+	}
+	want := "http://zhan-tie-dan.local:6680/m,http://192.168.1.5:6680/m,http://10.8.0.2:6680/m"
+	if got := rec.Header().Get("X-Mobile-URLs"); got != want {
+		t.Fatalf("X-Mobile-URLs = %q, want %q", got, want)
+	}
+}
+
+func TestQRCodeMDNSNoLAN(t *testing.T) {
+	env := newTestEnv(t, func(o *Options) {
+		o.MDNSStatus = mdnsActive
+		o.LANIPs = func() ([]net.IP, error) { return nil, netinfo.ErrNoLAN }
+	})
+	if err := env.srv.settings.SetMDNS(true); err != nil {
+		t.Fatal(err)
+	}
+	rec := env.do(newRequest(http.MethodGet, "/api/qrcode.png", "", loopbackAddr))
+	wantError(t, rec, http.StatusServiceUnavailable, "lan_unavailable")
+}
+
+// TestQRCodeMDNSInactiveFallsBackToIP 覆盖 F-3：mdns 已开启但广播未运行
+// （如 Start 失败）时不静默给 hostname URL，而是回退 IP 地址二维码。
+func TestQRCodeMDNSInactiveFallsBackToIP(t *testing.T) {
+	env := newTestEnv(t, func(o *Options) {
+		o.MDNSStatus = mdnsInactive("mDNS 广播启动失败：bind udp4 0.0.0.0:5353: address already in use")
+	})
+	if err := env.srv.settings.SetMDNS(true); err != nil {
+		t.Fatal(err)
+	}
+	rec := env.do(newRequest(http.MethodGet, "/api/qrcode.png", "", loopbackAddr))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if got, want := rec.Header().Get("X-Mobile-URL"), "http://192.168.1.5:6680/m"; got != want {
+		t.Fatalf("广播未运行时 X-Mobile-URL = %q, want 回退 %q", got, want)
+	}
+	if got := rec.Header().Get("X-Mobile-URLs"); got != "" {
+		t.Fatalf("单候选回退不应携带 X-Mobile-URLs，实际 %q", got)
+	}
+}
+
+// TestQRCodeMDNSInactiveNoLAN 覆盖广播未运行且无 LAN IP 时仍返回 lan_unavailable。
+func TestQRCodeMDNSInactiveNoLAN(t *testing.T) {
+	env := newTestEnv(t, func(o *Options) {
+		o.MDNSStatus = mdnsInactive("mDNS 广播启动失败：未找到局域网 IPv4 地址")
+		o.LANIP = func() (net.IP, error) { return nil, netinfo.ErrNoLAN }
+	})
+	if err := env.srv.settings.SetMDNS(true); err != nil {
+		t.Fatal(err)
+	}
+	rec := env.do(newRequest(http.MethodGet, "/api/qrcode.png", "", loopbackAddr))
+	wantError(t, rec, http.StatusServiceUnavailable, "lan_unavailable")
+}
+
 func TestQRCodeLoopbackOnly(t *testing.T) {
 	env := newTestEnv(t)
 	rec := env.do(newRequest(http.MethodGet, "/api/qrcode.png", "", lanAddr))

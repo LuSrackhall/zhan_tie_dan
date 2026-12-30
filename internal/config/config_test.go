@@ -66,6 +66,34 @@ func TestLoadUsesFilePort(t *testing.T) {
 	}
 }
 
+// TestLoadReadsMDNS 覆盖 http.mdns 的读取：缺省 false，文件写 true 则 true。
+func TestLoadReadsMDNS(t *testing.T) {
+	dir := t.TempDir()
+	cfg, err := loadIn(t, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.HTTP.MDNS {
+		t.Fatal("默认 http.mdns 应为 false")
+	}
+	data, err := os.ReadFile(cfg.FilePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"mdns": false`) {
+		t.Fatalf("默认配置文件缺少 http.mdns：%s", data)
+	}
+
+	writeConfig(t, dir, `{"http":{"mdns":true}}`)
+	cfg, err = loadIn(t, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !cfg.HTTP.MDNS {
+		t.Fatal("http.mdns=true 应读为 true")
+	}
+}
+
 func TestEnvOverridesFile(t *testing.T) {
 	dir := t.TempDir()
 	writeConfig(t, dir, `{"http":{"port":9000}}`)
