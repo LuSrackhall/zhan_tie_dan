@@ -56,6 +56,10 @@
  *      中文原因、未知模板 400 invalid_template；UI：模板设置页 .margin-row 4 个输入、
  *      卡片/空白预览 sketch 外框随边距变化、越界禁用保存、恢复默认回到 {12,12,30,26}、
  *      保存合法值生效、新建表单示意同步）
+ *   20 云端跳转二维码（GET /api/settings/network 的 cloud_redirect 默认 false；PUT cloud_redirect
+ *      true → cloud_redirect_url=https://<worker>/r/<token>，X-Mobile-URL 为该 URL、
+ *      X-Mobile-URLs 首位该 URL 且含 IP 候选；数据安全页与手机填单页有 .cloud-redirect-toggle
+ *      开关；关 → 回到原 IP URL）
  *
  * 页面异常（pageerror）并入判定：主流程 / 旧 API 模拟 / /m 三处都挂
  * page.on('pageerror')，全部汇总进最后一步「全程无页面异常」——任何一个来源
@@ -2837,6 +2841,106 @@ async function main() {
         await page.locator(".list-panel").waitFor({ state: "visible", timeout: 10000 });
 
         return `API：8 模板 margins=default_margins（simple top=30、standard top=36）；margin_limits simple/standard 正确；PUT simple-a4-hw {20,16,34,30} → 200 生效且其它模板不变；越界 top=10 → 400 invalid_margins（含「上边距」）；未知模板 400 invalid_template。UI：.margin-row 4 输入=20/16/34/30；卡片与空白预览 sketch 外框 x=20,y=34,w=261,h=146；上边距 10 →「${errText}」且保存禁用；恢复默认 → 输入 12/12/30/26、外框 x=12,y=30,w=273,h=154；再点保存 →「${marginNotice}」生效；新建表单示意外框同步；已恢复默认边距与原当前模板 ${originalCurrent}`;
+      },
+    );
+
+    // 20 云端跳转二维码（v0.7.15）。
+    await runStep(
+      {
+        action: "云端跳转二维码",
+        expected:
+          "GET /api/settings/network 的 cloud_redirect 默认 false；默认 GET /api/qrcode.png 的 X-Mobile-URL 仍为 http://<lan-ip>:<port>/m；PUT /api/settings/network {\"cloud_redirect\":true} → 200 cloud_redirect=true 且 cloud_redirect_url=https://<worker>/r/<token>，X-Mobile-URL 等于该 URL、X-Mobile-URLs 首位该 URL 且含 IP 候选；数据安全页与手机填单页均有 .cloud-redirect-toggle 开关；PUT {\"cloud_redirect\":false} → X-Mobile-URL 回到原样",
+        player: "main",
+        failurePage: () => page,
+      },
+      async (step) => {
+        const networkResp = await fetch(`${base}/api/settings/network`);
+        if (!networkResp.ok) {
+          throw new Error(`GET /api/settings/network 失败：HTTP ${networkResp.status} ${await networkResp.text()}`);
+        }
+        const network = await networkResp.json();
+        if (network.cloud_redirect !== false) {
+          throw new Error(`GET /api/settings/network 的 cloud_redirect 默认应为 false，实际 ${JSON.stringify(network.cloud_redirect)}`);
+        }
+        const effectivePort = network.effective_port;
+
+        const qrBefore = await fetch(`${base}/api/qrcode.png`);
+        if (qrBefore.status !== 200) {
+          throw new Error(`默认 GET /api/qrcode.png 应 200，实际 ${qrBefore.status}`);
+        }
+        const beforeUrl = qrBefore.headers.get("x-mobile-url") ?? "";
+        if (beforeUrl === "" || !beforeUrl.endsWith(`:${effectivePort}/m`)) {
+          throw new Error(`默认 X-Mobile-URL 应为 http://<lan-ip>:${effectivePort}/m，实际 ${beforeUrl}`);
+        }
+
+        const onResp = await fetch(`${base}/api/settings/network`, {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ cloud_redirect: true }),
+        });
+        const onBody = await onResp.json().catch(() => ({}));
+        if (onResp.status !== 200 || onBody.cloud_redirect !== true || typeof onBody.cloud_redirect_url !== "string" || !onBody.cloud_redirect_url.includes("/r/")) {
+          throw new Error(`PUT cloud_redirect:true 应 200 cloud_redirect=true 且带 cloud_redirect_url，实际 HTTP ${onResp.status} ${JSON.stringify(onBody)}`);
+        }
+        const cloudUrl = onBody.cloud_redirect_url;
+        const qrOn = await fetch(`${base}/api/qrcode.png`);
+        if (qrOn.status !== 200) {
+          throw new Error(`cloud_redirect 开启后 GET /api/qrcode.png 应 200，实际 ${qrOn.status}`);
+        }
+        const onUrl = qrOn.headers.get("x-mobile-url") ?? "";
+        if (onUrl !== cloudUrl) {
+          throw new Error(`cloud_redirect 开启后 X-Mobile-URL = ${onUrl}，want ${cloudUrl}`);
+        }
+        const urls = (qrOn.headers.get("x-mobile-urls") ?? "")
+          .split(",")
+          .map((item) => item.trim())
+          .filter(Boolean);
+        if (urls[0] !== cloudUrl || urls.length < 2 || !urls.slice(1).some((u) => u.endsWith(`:${effectivePort}/m`))) {
+          throw new Error(`cloud_redirect 开启后 X-Mobile-URLs 应以云端 URL 为首并含 IP 候选：${JSON.stringify(urls)}`);
+        }
+
+        await page.locator(".app-nav button", { hasText: "数据安全" }).click();
+        await page.locator(".data-safety .network-settings").waitFor({ state: "visible", timeout: 10000 });
+        if ((await page.locator(".data-safety .cloud-redirect-toggle").count()) !== 1) {
+          throw new Error("数据安全页缺少 .cloud-redirect-toggle 开关");
+        }
+        if ((await page.locator(".data-safety .cloud-redirect-input").count()) !== 1) {
+          throw new Error("数据安全页缺少 .cloud-redirect-input 开关");
+        }
+        step.screenshots.push(
+          await capture(page, "数据安全页网络设置：云端跳转二维码开关（已开启）", {
+            selector: ".data-safety .network-settings",
+          }),
+        );
+
+        await page.locator(".app-nav button", { hasText: "粘贴单列表" }).click();
+        await page.locator(".list-panel").waitFor({ state: "visible", timeout: 10000 });
+        await page.locator(".list-toolbar").getByRole("button", { name: "手机填单" }).click();
+        await page.locator(".mobile-entry").waitFor({ state: "visible", timeout: 10000 });
+        if ((await page.locator(".mobile-entry .cloud-redirect-toggle").count()) !== 1) {
+          throw new Error("手机填单页缺少 .cloud-redirect-toggle 开关");
+        }
+        step.screenshots.push(
+          await capture(page, "手机填单页海报区：云端跳转二维码开关", {
+            selector: ".mobile-entry .poster-port-block",
+          }),
+        );
+
+        const offResp = await fetch(`${base}/api/settings/network`, {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ cloud_redirect: false }),
+        });
+        const offBody = await offResp.json().catch(() => ({}));
+        if (offResp.status !== 200 || offBody.cloud_redirect !== false) {
+          throw new Error(`PUT cloud_redirect:false 应 200 cloud_redirect=false，实际 HTTP ${offResp.status} ${JSON.stringify(offBody)}`);
+        }
+        const qrOff = await fetch(`${base}/api/qrcode.png`);
+        if ((qrOff.headers.get("x-mobile-url") ?? "") !== beforeUrl) {
+          throw new Error(`cloud_redirect 关闭后 X-Mobile-URL 应回到 ${beforeUrl}，实际 ${qrOff.headers.get("x-mobile-url")}`);
+        }
+
+        return `cloud_redirect 默认 false；默认 X-Mobile-URL=${beforeUrl}；开 → cloud_redirect_url=${cloudUrl}，X-Mobile-URL 等于该 URL，X-Mobile-URLs 含 ${urls.length - 1} 个 IP 候选；数据安全页与手机填单页均有 .cloud-redirect-toggle 开关；关 → 回原样`;
       },
     );
 

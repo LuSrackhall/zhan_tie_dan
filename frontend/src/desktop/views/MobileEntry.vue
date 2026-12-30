@@ -35,11 +35,13 @@ const {
   network,
   loadError: networkLoadError,
   saving: savingPort,
+  cloudSaving,
   notice: networkNotice,
   error: networkError,
   envLocked,
   refresh: refreshNetwork,
   save: saveNetworkPort,
+  saveCloudRedirect,
 } = useNetworkSettings();
 const portInput = ref("");
 const showPortEditor = ref(false);
@@ -171,6 +173,18 @@ async function savePort(): Promise<void> {
     void loadQr();
     void loadAppInfo();
     void refreshNetwork();
+  }
+}
+
+async function toggleCloudRedirect(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement;
+  const saved = await saveCloudRedirect(input.checked);
+  if (saved) {
+    void loadQr();
+    void loadAppInfo();
+    void refreshNetwork();
+  } else {
+    input.checked = network.value?.cloud_redirect ?? false;
   }
 }
 
@@ -307,6 +321,25 @@ onBeforeUnmount(() => {
         </div>
         <p v-if="networkNotice !== ''" class="network-restart-hint">{{ networkNotice }}</p>
         <p v-if="networkError !== ''" class="form-error">{{ networkError }}</p>
+        <div class="cloud-redirect-block">
+          <label class="cloud-redirect-toggle">
+            <input
+              type="checkbox"
+              class="cloud-redirect-input"
+              :checked="network?.cloud_redirect ?? false"
+              :disabled="network === null || cloudSaving"
+              @change="toggleCloudRedirect"
+            />
+            <span>使用云端跳转二维码</span>
+          </label>
+          <p class="field-tip">电脑需联网；手机与电脑需同一 Wi-Fi</p>
+          <p v-if="network?.cloud_redirect && network?.cloud_redirect_url" class="field-tip cloud-redirect-url">
+            {{ network.cloud_redirect_url }}
+          </p>
+          <p v-if="network?.cloud_redirect_error" class="form-error cloud-redirect-error">
+            {{ network.cloud_redirect_error }}
+          </p>
+        </div>
       </div>
 
       <div v-if="state === 'loading'" class="status">正在生成二维码…</div>

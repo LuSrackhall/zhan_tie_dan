@@ -376,6 +376,19 @@ python3 -I scripts/package-acceptance.py --tag v0.0.0 \
 | V-5 | 模板设置页四边边距 | 默认值=现状（不改时版式零变化）；改四边保存后模板卡缩略图/空白预览/新建表单右侧示意/PDF 同步按新边距渲染（sketch 外框随 left/right/top/bottom 变化）；「恢复默认」回落到现状；越界输入被拒（400 `invalid_margins` 中文原因）且保存按钮禁用；每模板独立（改 A 不影响 B）；`print.margins` 等于默认时删除该条 | 自动化（2026-12-30，macOS 27.3，`acceptance-headless.mjs` 第 20 步 + Go 单测）：通过——8 模板默认 `margins == default_margins`（simple top=30、standard top=36）、顶层 `margin_limits` 含 simple/standard 的 min/max/min_form_width/min_form_height；`PUT /api/settings/template-margins` simple-a4-hw `{20,16,34,30}` → 200 生效且其它模板仍默认，越界 top=10 → 400 `invalid_margins`（含「上边距」）、未知模板 400 `invalid_template`；界面 `.margin-row` 4 输入 20/16/34/30，模板卡与空白预览 sketch 外框 x=20,y=34,w=261,h=146，上边距填 10 →「上边距不能小于 22mm」且保存禁用，恢复默认 → 12/12/30/26、外框 x=12,y=30,w=273,h=154，保存 →「边距已保存；预览与之后打印的 PDF 立即生效。」且新建表单示意 sketch 同步；`settings_test.go` 覆盖 config.json 写入/重载/等于默认时删除、标签保存保留边距、每模板独立；`template_margins_test.go` 覆盖 PDF 按配置边距渲染。 |
 | V-6 | 回归 | 默认边距下 PDF 几何与 v0.7.12 逐项一致（既有 pdfgen 几何测试全过）；旧 `config.json` 无 `print.margins` 零迁移；`print.margins` 未知模板键报错、非法数值条目回落默认；`ValidateFile` 同口径 | 自动化（Go 单测，2026-12-30）：通过——`go test -count=1 ./internal/template ./internal/slip ./internal/store ./internal/config ./internal/pdfgen ./internal/httpapi` 全 ok；默认/零值边距几何与 v0.7.12 逐项一致（`pdfgen/margins_test.go` 零值与默认等价断言，既有 `drawers_test.go` 几何断言改从 `template.DefaultMargins` 推导）；旧 `config.json` 无 `print.margins` → `Print.Margins == nil` 零迁移；`print.margins` 未知模板键报错、非法数值/缺边条目回落默认、`ValidateFile` 同口径（`config_test.go`）。 |
 
+## W. 云端跳转二维码（v0.7.15）
+
+> 目标：确认每工作目录独立的「使用云端跳转二维码」开关、固定跳转链接与 Worker 上报链路正确，默认关闭时行为与之前完全一致。
+
+| 编号 | 步骤 | 预期结果 | 实测结果 |
+|---|---|---|---|
+| W-1 | 默认状态打开手机扫码页与数据安全 → 网络设置 | 「使用云端跳转二维码」开关（`.cloud-redirect-toggle`）默认不勾选；`GET /api/settings/network` 的 `cloud_redirect` 为 false 且无 `cloud_redirect_url`；`X-Mobile-URL` 与 v0.7.14 完全一致（`http://<lan-ip>:<port>/m`） | |
+| W-2 | 打开「使用云端跳转二维码」开关 | 保存成功：`cloud_redirect=true`、`cloud_redirect_url=https://<worker>/r/<token>`（token 26 位小写 base32，持久化到 `config.json` 的 `http.cloud_token`，重启不丢）；`GET /api/qrcode.png` 的 `X-Mobile-URL` 等于该 URL，`X-Mobile-URLs` 首位该 URL、后面仍列 IP 候选；关闭后回到原 IP URL | |
+| W-3 | 多工作目录/多机构 | 每工作目录各自的 token 随机独立（各目录开关互不影响），同内网 IP 不冲突 | |
+| W-4 | App 上报生命周期 | 启动、LAN IP 变化、端口变化时立即 `POST /report/<token>` `{ip,port}`；心跳每 30 分钟；上报失败有 `cloud_redirect_error` 状态提示且不影响主流程 | |
+| W-5 | Worker 契约（`cd cloud/redirect-worker && npm test`） | `POST /report/<token>` 204 写入（KV TTL 7 天）；`GET /r/<token>` 302 → `http://<ip>:<port>/m`（`Cache-Control: no-store`）；未知/过期 token 404 说明页；非法 token/非私有 IPv4/非法端口 400；`GET /healthz` 200 ok | |
+| W-6 | 验证命令 | `go vet ./... && go test ./... && go build ./...`、`cd frontend && npm run build`、`npm run smoke:headless`、`node scripts/acceptance-headless.mjs --browser=chromium`（第 20 步）、`cd cloud/redirect-worker && npm test` 全绿 | |
+
 ## 结果汇总
 
 | 分区 | 通过 | 失败 | 备注 |
@@ -401,6 +414,7 @@ python3 -I scripts/package-acceptance.py --tag v0.0.0 \
 | S 模板设置空白模板预览 | | | |
 | T 标准粘贴单版式微调 | | | |
 | V 同字段模板样式切换 + 每模板四边边距 | | | |
+| W 云端跳转二维码 | | | |
 
 验收结论：☐ 通过　☐ 有条件通过（附问题清单）　☐ 不通过
 

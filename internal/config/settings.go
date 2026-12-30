@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/LuSrackhall/zhan_tie_dan/internal/cloudredir"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/template"
 )
 
@@ -33,13 +34,15 @@ var (
 // Settings 是并发安全的运行时设置存储。互斥锁串行化「读文件-改字段-原子
 // 替换」的写回流程：并发请求不会写出半截文件，也不会互相覆盖对方的修改。
 type Settings struct {
-	mu       sync.Mutex
-	port     int                          // 配置文件缺失时重建用的 HTTP 端口
-	template string                       // 当前模板
-	color    string                       // 预印墨色（#RRGGBB）
-	labels   map[string]map[string]string // 模板 ID → 字段 key → 标签覆盖
-	margins  map[string]template.Margins  // 模板 ID → 四边边距覆盖（mm）
-	path     string                       // config.json 路径（Config.FilePath）
+	mu            sync.Mutex
+	port          int                          // 配置文件缺失时重建用的 HTTP 端口
+	cloudRedirect bool                         // 是否使用云端跳转二维码
+	cloudToken    string                       // 云端跳转二维码的随机 token
+	template      string                       // 当前模板
+	color         string                       // 预印墨色（#RRGGBB）
+	labels        map[string]map[string]string // 模板 ID → 字段 key → 标签覆盖
+	margins       map[string]template.Margins  // 模板 ID → 四边边距覆盖（mm）
+	path          string                       // config.json 路径（Config.FilePath）
 }
 
 // NewSettings 从加载好的 Config 构建设置存储；模板非法时回退默认模板，
@@ -71,7 +74,7 @@ func NewSettings(cfg Config) *Settings {
 		}
 		margins[id] = m
 	}
-	return &Settings{port: cfg.HTTP.Port, template: current, color: color, labels: labels, margins: margins, path: cfg.FilePath}
+	return &Settings{port: cfg.HTTP.Port, cloudRedirect: cfg.HTTP.CloudRedirect, cloudToken: cfg.HTTP.CloudToken, template: current, color: color, labels: labels, margins: margins, path: cfg.FilePath}
 }
 
 // Template 返回当前模板 ID。
@@ -93,6 +96,60 @@ func (s *Settings) Port() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.port
+}
+
+// CloudRedirect 返回是否使用云端跳转二维码。
+func (s *Settings) CloudRedirect() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cloudRedirect
+}
+
+// CloudToken 返回云端跳转二维码的 token（未生成时为空串）。
+func (s *Settings) CloudToken() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cloudToken
+}
+
+// SetCloudRedirect 持久化「云端跳转二维码」开关：开启时若还没有 token，则
+// 先生成 26 位小写 base32 随机 token 并一起写回。先原子写回 config.json，
+// 成功后才更新内存值；写回失败时设置保持不变。
+func (s *Settings) SetCloudRedirect(enabled bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	token := s.cloudToken
+	if enabled && token == "" {
+		generated, err := cloudredir.NewToken()
+		if err != nil {
+			return err
+		}
+		token = generated
+	}
+	if err := s.persistLockedWithCloud(s.template, s.labels, s.margins, s.color, nil, &enabled, &token); err != nil {
+		return err
+	}
+	s.cloudRedirect = enabled
+	s.cloudToken = token
+	return nil
+}
+
+// EnsureCloudToken 返回当前云端跳转 token；没有时生成并持久化一个。
+func (s *Settings) EnsureCloudToken() (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cloudToken != "" {
+		return s.cloudToken, nil
+	}
+	token, err := cloudredir.NewToken()
+	if err != nil {
+		return "", err
+	}
+	if err := s.persistLockedWithCloud(s.template, s.labels, s.margins, s.color, nil, nil, &token); err != nil {
+		return "", err
+	}
+	s.cloudToken = token
+	return token, nil
 }
 
 // SetPort 校验并持久化 HTTP 端口（1024–65535）：先原子写回 config.json，
@@ -241,6 +298,13 @@ func (s *Settings) persistLocked(current string, labels map[string]map[string]st
 // persistLockedWithPort 与 persistLocked 相同；port 非空时强制更新
 // doc["http"]["port"]（SetPort 专用），否则保留文件中的端口。
 func (s *Settings) persistLockedWithPort(current string, labels map[string]map[string]string, margins map[string]template.Margins, color string, port *int) error {
+	return s.persistLockedWithCloud(current, labels, margins, color, port, nil, nil)
+}
+
+// persistLockedWithCloud 与 persistLockedWithPort 相同；cloudRedirect 非空时
+// 强制更新 doc["http"]["cloud_redirect"]，cloudToken 非空时强制更新
+// doc["http"]["cloud_token"]（SetCloudRedirect / EnsureCloudToken 专用）。
+func (s *Settings) persistLockedWithCloud(current string, labels map[string]map[string]string, margins map[string]template.Margins, color string, port *int, cloudRedirect *bool, cloudToken *string) error {
 	if s.path == "" {
 		return fmt.Errorf("%w，无法保存设置", ErrNoConfigPath)
 	}
@@ -263,6 +327,12 @@ func (s *Settings) persistLockedWithPort(current string, labels map[string]map[s
 		http["port"] = *port
 	} else if _, exists := http["port"]; !exists && s.port > 0 {
 		http["port"] = s.port
+	}
+	if cloudRedirect != nil {
+		http["cloud_redirect"] = *cloudRedirect
+	}
+	if cloudToken != nil {
+		http["cloud_token"] = *cloudToken
 	}
 	doc["http"] = http
 	print, ok := doc["print"].(map[string]any)

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/LuSrackhall/zhan_tie_dan/internal/cloudredir"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/template"
 )
 
@@ -769,5 +770,60 @@ func TestNewSettingsCopiesMargins(t *testing.T) {
 	cfg.Print.Margins[TemplateSimpleHW] = template.Margins{Left: 1, Right: 1, Top: 22, Bottom: 12}
 	if got := s.Margins(TemplateSimpleHW); got.Left != 20 {
 		t.Fatalf("NewSettings 未深拷贝 margins：%+v", got)
+	}
+}
+
+// TestSettingsSetCloudRedirect 覆盖云端跳转二维码开关：开启时生成 26 位小写
+// base32 token 并写回 config.json；关闭保留 token；重新加载一致。
+func TestSettingsSetCloudRedirect(t *testing.T) {
+	path := newSettingsFile(t, `{"http":{"port":6680}}`)
+	s := NewSettings(Config{HTTP: HTTP{Port: 6680}, FilePath: path})
+	if s.CloudRedirect() || s.CloudToken() != "" {
+		t.Fatal("默认 cloud_redirect 应为 false 且无 token")
+	}
+	if err := s.SetCloudRedirect(true); err != nil {
+		t.Fatalf("SetCloudRedirect(true): %v", err)
+	}
+	if !s.CloudRedirect() {
+		t.Fatal("SetCloudRedirect(true) 后 CloudRedirect() 应为 true")
+	}
+	token := s.CloudToken()
+	if !cloudredir.ValidToken(token) {
+		t.Fatalf("token = %q 不是合法 26 位小写 base32", token)
+	}
+	httpDoc, _ := readConfigDoc(t, path)["http"].(map[string]any)
+	if httpDoc["cloud_redirect"] != true || httpDoc["cloud_token"] != token {
+		t.Fatalf("config http 段 = %v", httpDoc)
+	}
+	cfg, err := LoadDir(filepath.Dir(path))
+	if err != nil {
+		t.Fatalf("LoadDir: %v", err)
+	}
+	if !cfg.HTTP.CloudRedirect || cfg.HTTP.CloudToken != token {
+		t.Fatalf("重新加载 cloud = %v/%q", cfg.HTTP.CloudRedirect, cfg.HTTP.CloudToken)
+	}
+	if err := s.SetCloudRedirect(false); err != nil {
+		t.Fatalf("SetCloudRedirect(false): %v", err)
+	}
+	if s.CloudRedirect() || s.CloudToken() != token {
+		t.Fatal("关闭后应保留 token")
+	}
+}
+
+// TestSettingsEnsureCloudToken 覆盖 EnsureCloudToken：首次生成并持久化，之后幂等。
+func TestSettingsEnsureCloudToken(t *testing.T) {
+	path := newSettingsFile(t, `{"http":{"port":6680}}`)
+	s := NewSettings(Config{HTTP: HTTP{Port: 6680}, FilePath: path})
+	token, err := s.EnsureCloudToken()
+	if err != nil || !cloudredir.ValidToken(token) {
+		t.Fatalf("EnsureCloudToken = %q, %v", token, err)
+	}
+	again, err := s.EnsureCloudToken()
+	if err != nil || again != token {
+		t.Fatalf("EnsureCloudToken 第二次 = %q, %v, want %q", again, err, token)
+	}
+	httpDoc, _ := readConfigDoc(t, path)["http"].(map[string]any)
+	if httpDoc["cloud_token"] != token {
+		t.Fatalf("config cloud_token = %v, want %q", httpDoc["cloud_token"], token)
 	}
 }

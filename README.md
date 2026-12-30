@@ -24,6 +24,10 @@
 - 网络与端口：桌面端固定监听配置端口（默认 6680，范围 1024–65535），端口被占用时
   不再静默顺延，而是仅监听本机回环临时端口并在界面明确提示（扫码入口不可用）；
   端口可在「数据安全 → 网络设置」或手机填单海报页修改，修改需确认且重启后生效；
+- 云端跳转二维码（v0.7.15）：手机扫码页与「数据安全 → 网络设置」的「使用云端跳转二维码」
+  开关（每工作目录独立，默认关）开启后，二维码为固定链接 `https://<worker>/r/<token>`，
+  App 在启动 / LAN IP 变化 / 端口变化时上报当前 LAN 地址并心跳保活，Worker 302 到
+  `http://<ip>:<port>/m`；电脑需联网，上报失败有状态提示；关闭时与原 IP URL 完全一致；
 - 数据安全：桌面端可查看数据目录占用与单据数，导出/导入明文备份包，并更换数据
   目录（多套数据各用各的，导入与更换均重启后生效）；
 - 存储：SQLite 本地数据库，PDF 按记录实时重新生成。
@@ -201,6 +205,21 @@ macOS 的 `.app` 包内为 `~/Library/Application Support/ZhanTieDan/data`，其
 - **headless 模式**（测试/调试）：保留原有 10 个端口顺延行为。
 - `GET /api/app/info` 与 `GET /api/settings/network` 返回 `configured_port` / `effective_port` /
   `port_source` / `port_conflict` / `service_state` 等运行态字段。
+
+### 云端跳转二维码（v0.7.15）
+
+- 每工作目录独立开关：手机扫码页 / 数据安全 → 网络设置的 `.cloud-redirect-toggle`
+  「使用云端跳转二维码」（默认关）。
+- 开启后 `GET /api/settings/network` 返回 `cloud_redirect: true` 与
+  `cloud_redirect_url: https://<worker>/r/<token>`（token 26 位小写 base32，持久化在
+  `config.json` 的 `http.cloud_token`）；`X-Mobile-URL` 即该 URL，`X-Mobile-URLs`
+  首位该 URL 后跟 IP 候选。
+- App 启动、LAN IP 变化、端口变化时立即 `POST /report/<token>` 上报 `{ip,port}`，
+  30 分钟心跳；失败有 `cloud_redirect_error` 提示，不影响主流程。
+- Worker 部署见 `cloud/redirect-worker/README.md`：`GET /healthz`、
+  `POST /report/<token>` 204、`GET /r/<token>` 302 → `http://<ip>:<port>/m`、
+  未知/过期 token 404 说明页；KV TTL 7 天。
+- 关闭（默认）时一切与 v0.7.14 完全一致。
 
 ## 下载
 

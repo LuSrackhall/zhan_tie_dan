@@ -446,3 +446,35 @@ func TestPickFreePortLockedNoFreePort(t *testing.T) {
 		t.Fatal("pickFreePortLocked should error when every port is used")
 	}
 }
+
+// TestManagerCloudRedirectServiceLifecycle 覆盖每 entry 的云端跳转上报服务随
+// 业务服务启停：cloud_redirect 开启时 startEntryLocked 创建 Service，Stop 停掉。
+func TestManagerCloudRedirectServiceLifecycle(t *testing.T) {
+	withWorksvcUserConfig(t)
+	dir := t.TempDir()
+	port := freePort(t)
+	token := strings.Repeat("a", 26)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, config.FileName),
+		[]byte(fmt.Sprintf(`{"http":{"port":%d,"cloud_redirect":true,"cloud_token":"%s"}}`, port, token)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.AddDataDirBinding(dir, "甲"); err != nil {
+		t.Fatal(err)
+	}
+	m := NewManager()
+	defer m.StopAll()
+	if err := m.StartAll(); err != nil {
+		t.Fatal(err)
+	}
+	e := m.entries[key(dir)]
+	if e == nil || e.cloud == nil {
+		t.Fatal("cloud_redirect 开启时 startEntryLocked 应创建 cloudredir.Service")
+	}
+	m.StopAll()
+	if e.cloud != nil {
+		t.Fatal("StopAll 后 e.cloud 应为 nil")
+	}
+}

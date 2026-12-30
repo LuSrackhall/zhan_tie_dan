@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/LuSrackhall/zhan_tie_dan/internal/app"
+	"github.com/LuSrackhall/zhan_tie_dan/internal/cloudredir"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/config"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/desktop"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/httpapi"
@@ -44,6 +45,7 @@ type entry struct {
 	errorCode    string
 	errorDetail  string
 	conflictWith string
+	cloud        *cloudredir.Service
 }
 
 // Manager 是工作目录业务服务管理器。
@@ -189,6 +191,10 @@ func (m *Manager) StopAll() {
 }
 
 func (m *Manager) stopEntryLocked(e *entry) {
+	if e.cloud != nil {
+		e.cloud.Stop()
+		e.cloud = nil
+	}
 	if e.cancel != nil {
 		e.cancel()
 		e.cancel = nil
@@ -231,18 +237,26 @@ func (m *Manager) startEntryLocked(e *entry) {
 		_ = a.Close()
 		return
 	}
+	cloudSvc := cloudredir.NewService(a.Settings, func() int {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		return e.effective
+	})
+	e.cloud = cloudSvc
 	server := httpapi.New(httpapi.Options{
-		Logger:         a.Logger,
-		Config:         a.Config,
-		Store:          a.Store,
-		PDF:            a.PDF,
-		Settings:       a.Settings,
-		Desktop:        m.actions,
-		ConfiguredPort: e.configured,
-		EffectivePort:  e.configured,
-		PortSource:     config.PortSourceConfig,
-		DataDirID:      config.DataDirFingerprint(e.path),
-		Workdirs:       m,
+		Logger:                  a.Logger,
+		Config:                  a.Config,
+		Store:                   a.Store,
+		PDF:                     a.PDF,
+		Settings:                a.Settings,
+		Desktop:                 m.actions,
+		ConfiguredPort:          e.configured,
+		EffectivePort:           e.configured,
+		PortSource:              config.PortSourceConfig,
+		DataDirID:               config.DataDirFingerprint(e.path),
+		Workdirs:                m,
+		OnNetworkSettingChanged: cloudSvc.Apply,
+		CloudRedirectError:      cloudSvc.LastError,
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	e.app = a
@@ -254,6 +268,7 @@ func (m *Manager) startEntryLocked(e *entry) {
 	e.errorCode = ""
 	e.errorDetail = ""
 	e.conflictWith = ""
+	cloudSvc.Apply()
 	go func() { _ = server.Serve(ctx, ln) }()
 }
 

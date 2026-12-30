@@ -81,6 +81,12 @@ type Options struct {
 	// SSEHeartbeat 是粘贴单事件流的心跳间隔；<=0 时使用默认 25s。
 	// 测试可缩短以快速断言心跳行为。
 	SSEHeartbeat time.Duration
+	// OnNetworkSettingChanged 是网络设置保存成功后的回调（worksvc 用它立即
+	// 同步云端跳转上报的启停）；nil 时无操作。
+	OnNetworkSettingChanged func()
+	// CloudRedirectError 返回该工作目录最近一次云端跳转上报的错误文本
+	// （空串表示正常）；nil 时无错误文本。
+	CloudRedirectError func() string
 }
 
 // Server 包装 http.Server 与监听生命周期。
@@ -113,6 +119,10 @@ type Server struct {
 	http                 *http.Server
 	// slipEvents 是粘贴单变更事件的进程内广播中心，供桌面列表 SSE 订阅。
 	slipEvents *slipEventHub
+	// onNetworkSettingChanged 是网络设置保存成功后的回调。
+	onNetworkSettingChanged func()
+	// cloudRedirectError 返回最近一次云端跳转上报的错误文本。
+	cloudRedirectError func() string
 	// mobileAccess 是最近一次非回环来源访问手机端路径的快照，
 	// 供 GET /api/mobile-status 展示（内存值，无需持久化）。
 	mobileAccess atomic.Pointer[mobileAccessRecord]
@@ -183,27 +193,29 @@ func New(opts Options) *Server {
 		dataDirID = config.DataDirFingerprint(opts.Config.DataDir)
 	}
 	s := &Server{
-		logger:               logger,
-		cfg:                  opts.Config,
-		store:                opts.Store,
-		pdf:                  opts.PDF,
-		settings:             settings,
-		desktop:              opts.Desktop,
-		writeDataDirPointer:  writePointer,
-		listDataDirBindings:  listBindings,
-		addDataDirBinding:    addBinding,
-		renameDataDirBinding: renameBinding,
-		removeDataDirBinding: removeBinding,
-		setDefaultDataDir:    setDefault,
-		lanIP:                lanIP,
-		lanIPs:               lanIPs,
-		configuredPort:       configuredPort,
-		effectivePort:        effectivePort,
-		portSource:           portSource,
-		portConflict:         opts.PortConflict,
-		dataDirID:            dataDirID,
-		workdirs:             opts.Workdirs,
-		slipEvents:           newSlipEventHub(opts.SSEHeartbeat),
+		logger:                  logger,
+		cfg:                     opts.Config,
+		store:                   opts.Store,
+		pdf:                     opts.PDF,
+		settings:                settings,
+		desktop:                 opts.Desktop,
+		writeDataDirPointer:     writePointer,
+		listDataDirBindings:     listBindings,
+		addDataDirBinding:       addBinding,
+		renameDataDirBinding:    renameBinding,
+		removeDataDirBinding:    removeBinding,
+		setDefaultDataDir:       setDefault,
+		lanIP:                   lanIP,
+		lanIPs:                  lanIPs,
+		configuredPort:          configuredPort,
+		effectivePort:           effectivePort,
+		portSource:              portSource,
+		portConflict:            opts.PortConflict,
+		dataDirID:               dataDirID,
+		workdirs:                opts.Workdirs,
+		slipEvents:              newSlipEventHub(opts.SSEHeartbeat),
+		onNetworkSettingChanged: opts.OnNetworkSettingChanged,
+		cloudRedirectError:      opts.CloudRedirectError,
 	}
 
 	mux := http.NewServeMux()

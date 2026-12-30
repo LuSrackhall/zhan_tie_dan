@@ -5,6 +5,7 @@ import { computed, ref } from "vue";
 import {
   ApiError,
   getNetworkSettings,
+  setNetworkCloudRedirect,
   setNetworkPort,
   type NetworkSettings,
 } from "./api";
@@ -36,6 +37,7 @@ function networkErrorMessage(err: unknown, fallback: string): string {
 const network = ref<NetworkSettings | null>(null);
 const loadError = ref("");
 const saving = ref(false);
+const cloudSaving = ref(false);
 const notice = ref("");
 const error = ref("");
 
@@ -82,15 +84,43 @@ async function save(portInput: string): Promise<boolean> {
   }
 }
 
+/**
+ * 保存「使用云端跳转二维码」开关；保存即生效（无需重启）。
+ * 返回 true 表示保存成功；请求失败时返回 false。
+ */
+async function saveCloudRedirect(enabled: boolean): Promise<boolean> {
+  if (network.value === null || cloudSaving.value) {
+    return false;
+  }
+  error.value = "";
+  notice.value = "";
+  cloudSaving.value = true;
+  try {
+    const updated = await setNetworkCloudRedirect(enabled);
+    network.value = updated;
+    notice.value = enabled
+      ? `已开启云端跳转二维码：二维码地址为 ${updated.cloud_redirect_url ?? "云端固定链接"}，请重新打印二维码海报。`
+      : "已关闭云端跳转二维码：二维码地址恢复为 IP:端口。";
+    return true;
+  } catch (err) {
+    error.value = networkErrorMessage(err, "保存云端跳转设置失败，请稍后重试");
+    return false;
+  } finally {
+    cloudSaving.value = false;
+  }
+}
+
 export function useNetworkSettings() {
   return {
     network,
     loadError,
     saving,
+    cloudSaving,
     notice,
     error,
     envLocked,
     refresh,
     save,
+    saveCloudRedirect,
   };
 }

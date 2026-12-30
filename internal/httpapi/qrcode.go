@@ -8,6 +8,7 @@ import (
 
 	"github.com/skip2/go-qrcode"
 
+	"github.com/LuSrackhall/zhan_tie_dan/internal/cloudredir"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/netbind"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/netinfo"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/workstate"
@@ -31,6 +32,8 @@ func qrBlockedDetail(st workstate.ServiceState) string {
 }
 
 // handleQRCode 生成指向手机入口 http://<lan-ip>:<port>/m 的二维码 PNG。
+// 开启 http.cloud_redirect 且有 token 时首选 https://<worker>/r/<token>
+// （固定跳转链接），X-Mobile-URLs 首位该 URL、后面仍列 IP 候选。
 // 响应头 X-Mobile-URL 携带二维码内容，便于桌面页展示地址文本；
 // 多网卡机器上 X-Mobile-URLs 额外携带全部候选入口地址（首选在前，逗号
 // 分隔），供桌面页在扫码不通时提示用户核对网段。
@@ -59,12 +62,20 @@ func (s *Server) handleQRCode(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "port_conflict", detail)
 		return
 	}
-	ip, err := s.lanIP()
-	if err != nil {
-		writeError(w, http.StatusServiceUnavailable, "lan_unavailable", err.Error())
-		return
+	url := ""
+	if s.settings.CloudRedirect() {
+		if token := s.settings.CloudToken(); token != "" {
+			url = cloudredir.URL(token)
+		}
 	}
-	url := netinfo.URLFor(ip, s.effectivePort)
+	if url == "" {
+		ip, err := s.lanIP()
+		if err != nil {
+			writeError(w, http.StatusServiceUnavailable, "lan_unavailable", err.Error())
+			return
+		}
+		url = netinfo.URLFor(ip, s.effectivePort)
+	}
 
 	png, err := qrcode.Encode(url, qrcode.Medium, 512)
 	if err != nil {
