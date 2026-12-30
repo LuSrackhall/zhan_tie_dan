@@ -27,14 +27,25 @@ const (
 	labelShrinkStep = 0.25 // 栏名缩字号每档的步长（pt）：11pt → 7.5pt 共 14 档
 
 	sigGap      = 1.5  // 签字栏内标签与签字线之间的水平间距
-	sigHandArea = 25.0 // 姓名右侧至少留给手写签字的宽度
-	sigLineDrop = 1.0  // 签字线在文字基线下方的距离
-	sigNameRise = 0.9  // 签名姓名基线在签字线上方的高度
-	sigNamePadX = 2.0  // 签名姓名左端在线起点右侧的距离
-	sigNamePadR = 4.0  // 姓名可用宽度除手写区外再预留的右侧余量
-	dateSlotGap = 1.0  // 日期数字与它右侧单位字的间距
-	countSlot   = 9.0  // 附件数数字格位的固定宽度（放得下 4 位数，也够手写）
-	stackGap    = 1.4  // 同一格内上下两行文字之间的间距
+	sigHandArea = 25.0 // 姓名右侧至少留给手写签字的宽度（宽栏/默认）
+	// sigHandAreaMin 是窄栏自适应缩减手写区时的下限（mm）：再小就不够落笔签名。
+	// 最窄合法表格宽（standard left+right=77 → form.W=220，hw 每栏 55mm）下按
+	// 3 字姓名算出的手写区约 22.3mm，仍高于本下限，故该下限只约束更长自定义标签
+	// 的极端情形。
+	sigHandAreaMin = 10.0
+	// sigMinName 是签字姓名区至少要完整放下的姓名（3 字）：窄栏缩减手写区时用
+	// 真实字体度量它的排版宽度，保证 3 字姓名不被 fitLine 截断。
+	sigMinName = "张三丰"
+	// sigNameFitSlack 是姓名区恰好放下 3 字姓名时预留的极小余量（mm），避免浮点
+	// 舍入把「恰好等宽」判成超宽而被 fitLine 截断。
+	sigNameFitSlack = 0.01
+	sigLineDrop     = 1.0 // 签字线在文字基线下方的距离
+	sigNameRise     = 0.9 // 签名姓名基线在签字线上方的高度
+	sigNamePadX     = 2.0 // 签名姓名左端在线起点右侧的距离
+	sigNamePadR     = 4.0 // 姓名可用宽度除手写区外再预留的右侧余量
+	dateSlotGap     = 1.0 // 日期数字与它右侧单位字的间距
+	countSlot       = 9.0 // 附件数数字格位的固定宽度（放得下 4 位数，也够手写）
+	stackGap        = 1.4 // 同一格内上下两行文字之间的间距
 )
 
 // preprintedFace、typedFace 与 signatureFace 把三类字体面在类型上分开：
@@ -179,11 +190,22 @@ func (g *Generator) drawTitle(ctx *canvas.Context, s string, centerX, baseline, 
 	drawPreText(ctx, g.pre(pt, canvas.FontBold), s, centerX, baseline, letterSpacing, canvas.Center)
 }
 
+// signatureHandArea 返回签字栏里姓名右侧留给手写签字的宽度（avail 是标签后
+// 签字线起点的可用宽，即栏位右缘 − 签字线起点）：宽栏（默认 25mm 放得下）用
+// sigHandArea；窄栏按可用宽缩减，优先保证姓名区完整放下 sigMinName（3 字姓名，
+// 宽度用真实字体度量），但手写区不低于 sigHandAreaMin。默认宽度（standard hw
+// 每栏 68.25mm、simple 每栏 84mm）下可用宽足够，返回值仍恰为 sigHandArea。
+func signatureHandArea(face *canvas.FontFace, avail float64) float64 {
+	minNameW := textWidth(face, sigMinName, 0)
+	return math.Min(sigHandArea, math.Max(sigHandAreaMin, avail-sigNamePadR-minNameW-sigNameFitSlack))
+}
+
 // drawSignature 在基线 baseline 上、从 x 起宽 w 的栏位里画一个签字栏：
 // 预印色「标签：」后紧跟签字线，签字线延伸到栏位右缘；机器姓名用固定的
-// 浅灰（InkSignatureName）印在线上方、线的左段，右侧保留至少 sigHandArea
-// 供手写签字；姓名过长时截断为省略号，手写区不被挤掉。没有姓名（复核、
-// 批准）时只画标签与线。
+// 浅灰（InkSignatureName）印在线上方、线的左段，右侧留至少签名手写区
+// （顺序自适应，见 signatureHandArea：宽栏至少 sigHandArea，窄栏缩减到
+// sigHandAreaMin 以上、优先放得下 3 字姓名）供手写签字；姓名过长时截断为
+// 省略号，手写区不被挤掉。没有姓名（复核、批准）时只画标签与线。
 // 窄栏（standard-a4-hw 四栏，约 68.25mm）下若自定义标签过长导致姓名可用
 // 宽度不足，姓名不印（优先保证标签与签字线）；默认 3 字标签不受影响。
 func (g *Generator) drawSignature(ctx *canvas.Context, x, baseline, w float64, label, name string) {
@@ -196,8 +218,10 @@ func (g *Generator) drawSignature(ctx *canvas.Context, x, baseline, w float64, l
 	if lineStart > right {
 		lineStart = right
 	}
-	// 姓名可用宽度 = 线宽 − 手写区 − 右侧余量。
-	maxNameW := (right - lineStart) - sigHandArea - sigNamePadR
+	// 姓名可用宽度 = 线宽 − 手写区 − 右侧余量；手写区按栏宽自适应。
+	avail := right - lineStart
+	handArea := signatureHandArea(nameFace.FontFace, avail)
+	maxNameW := avail - handArea - sigNamePadR
 	if fitted := fitLine(nameFace.FontFace, name, maxNameW, 0); fitted != "" {
 		drawText(ctx, nameFace.FontFace, fitted, lineStart+sigNamePadX, lineY+sigNameRise, 0, canvas.Left)
 	}

@@ -1,6 +1,8 @@
 package pdfgen
 
 import (
+	"math"
+
 	"github.com/tdewolff/canvas"
 
 	"github.com/LuSrackhall/zhan_tie_dan/internal/rmb"
@@ -35,8 +37,16 @@ const (
 	simpleDateLabelMaxW = 36.0
 
 	simpleSignGapY = 9.0  // 签字区基线在表格下边线之下多少
-	simpleSigW     = 84.0 // 每个签字栏的宽度
+	simpleSigW     = 84.0 // 每个签字栏在默认/宽表格下的宽度上限，窄表格按可用宽自适应缩小
 	simpleSigGapX  = 10.0
+
+	// simpleAttachmentReserve 是简明版签字区右侧为「附单据 N 张」附件数块预留的
+	// 宽度（mm）。默认标签「附单据」+ 数字格位（countSlot=9）+ 单位「张」实测约
+	// 27.5mm；最长合法 8 字标签覆盖（template.MaxLabelRunes=8）+ 格位 + 单位约
+	// 47mm。预留 50mm：默认标签留约 22mm 间距，最长标签也仍有约 3mm 间距，签字栏
+	// 在任何合法表格宽下都不会与附件数块重叠（最窄表格宽 form.W=200 时第二栏右缘
+	// 恰为 form.Right() − 50）。
+	simpleAttachmentReserve = 50.0
 )
 
 // simpleLayout 是简明版的全部版式几何（mm）。
@@ -97,8 +107,13 @@ func newSimpleLayoutWithMargins(m template.Margins) simpleLayout {
 		DateBaseline:  form.Top() + simpleDateGap,
 		SignBaseline:  form.Y - simpleSignGapY,
 	}
-	lay.HandlerSig = Rect{X: form.X, Y: lay.SignBaseline, W: simpleSigW}
-	lay.WitnessSig = Rect{X: form.X + simpleSigW + simpleSigGapX, Y: lay.SignBaseline, W: simpleSigW}
+	// 签字栏宽随表格宽自适应：默认/宽表格（form.W=273）下为 simpleSigW=84；
+	// 窄表格按可用宽缩小，右侧为附件数块预留 simpleAttachmentReserve，两栏之间
+	// 留 simpleSigGapX，保证带 witness 时第二栏右缘不超过附件数块左缘、rb 单栏
+	// 同样不重叠。
+	sigW := math.Min(simpleSigW, math.Max(0, (form.W-simpleAttachmentReserve-simpleSigGapX)/2))
+	lay.HandlerSig = Rect{X: form.X, Y: lay.SignBaseline, W: sigW}
+	lay.WitnessSig = Rect{X: form.X + sigW + simpleSigGapX, Y: lay.SignBaseline, W: sigW}
 	return lay
 }
 

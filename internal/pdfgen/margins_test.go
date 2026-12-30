@@ -4,6 +4,9 @@ import (
 	"math"
 	"reflect"
 	"testing"
+	"unicode/utf8"
+
+	"github.com/tdewolff/canvas"
 
 	"github.com/LuSrackhall/zhan_tie_dan/internal/template"
 )
@@ -199,4 +202,217 @@ func TestDrawWithCustomMargins(t *testing.T) {
 			t.Errorf("签字基线 = %.3f，期望 %.3f", sig.Baseline, lay.SignBaseline)
 		}
 	})
+}
+
+// TestSimpleExtremeMarginsSignaturesAdaptive 简明版在允许的最窄表格宽
+// （left+right=97 上限 → form.W=200）下：签字栏宽按可用宽自适应缩小
+// （min(84, (form.W − 附件预留 − sigGap)/2)），带 witness 时第二栏右缘不碰右侧
+// 「附单据 N 张」附件数块（默认标签与最长 8 字标签覆盖都留出间距），rb 单栏
+// 同样不重叠，3 字姓名完整显示（不被截断）。
+func TestSimpleExtremeMarginsSignaturesAdaptive(t *testing.T) {
+	g := testGenerator(t)
+	m := template.Margins{Left: 60, Right: 37, Top: 22, Bottom: 26} // left+right=97：简明上限
+	if err := template.ValidateMargins(template.SimpleA4HW, m); err != nil {
+		t.Fatalf("边距 %+v 应通过校验：%v", m, err)
+	}
+	lay := newSimpleLayoutWithMargins(m)
+	if !near(lay.Form.W, 200) {
+		t.Fatalf("Form.W = %.2f，期望 200（最窄合法表格宽）", lay.Form.W)
+	}
+	wantSigW := (lay.Form.W - simpleAttachmentReserve - simpleSigGapX) / 2
+	if wantSigW >= simpleSigW {
+		t.Fatalf("最窄表格宽下应触发签字栏宽缩减：wantSigW=%.2f", wantSigW)
+	}
+	if !near(lay.HandlerSig.W, wantSigW) || !near(lay.WitnessSig.W, wantSigW) {
+		t.Errorf("签字栏宽应自适应为 %.3fmm：handler=%+v witness=%+v", wantSigW, lay.HandlerSig, lay.WitnessSig)
+	}
+	if !near(lay.HandlerSig.X, lay.Form.X) || !near(lay.WitnessSig.X, lay.HandlerSig.Right()+simpleSigGapX) {
+		t.Errorf("两栏应从表格左缘起依次紧邻：handler=%+v witness=%+v", lay.HandlerSig, lay.WitnessSig)
+	}
+
+	// 附件数块：默认「附单据」标签与最长合法 8 字标签覆盖。
+	labelFace := g.pre(labelPt, canvas.FontRegular).FontFace
+	unit := attachmentUnit(template.SimpleA4HW)
+	defaultAttW := attachmentCountWidth(labelFace, "附单据", unit, nil)
+	longLabel := "附单据张数统计表"
+	if utf8.RuneCountInString(longLabel) != template.MaxLabelRunes {
+		t.Fatalf("测试标签应为 %d 字：%q", template.MaxLabelRunes, longLabel)
+	}
+	longAttW := attachmentCountWidth(labelFace, longLabel, unit, nil)
+	if lay.WitnessSig.Right() > lay.Form.Right()-defaultAttW {
+		t.Errorf("默认标签下第二签字栏与附件数块重叠：witness.Right=%.2f 附件块左缘=%.2f", lay.WitnessSig.Right(), lay.Form.Right()-defaultAttW)
+	}
+	if lay.WitnessSig.Right() > lay.Form.Right()-longAttW-sigGap {
+		t.Errorf("最长 8 字标签覆盖下第二签字栏与附件数块间距不足：witness.Right=%.2f 附件块左缘=%.2f", lay.WitnessSig.Right(), lay.Form.Right()-longAttW)
+	}
+	// rb 单栏（无 witness）：经办人栏同样不碰附件数块。
+	if lay.HandlerSig.Right() > lay.Form.Right()-defaultAttW {
+		t.Errorf("rb 单栏与附件数块重叠：handler.Right=%.2f 附件块左缘=%.2f", lay.HandlerSig.Right(), lay.Form.Right()-defaultAttW)
+	}
+
+	// 3 字姓名完整显示（hw 两栏都填「张三丰」），且签字线/姓名都留在各自栏内。
+	sl := fullSlip(template.SimpleA4HW)
+	sl.Margins = m
+	sl.Handler = sigMinName
+	sl.Extra[template.FieldWitness] = sigMinName
+	r := record(t, g, sl)
+	var names []recordedText
+	for _, tx := range r.texts {
+		if tx.Text == sigMinName {
+			names = append(names, tx)
+		}
+	}
+	if len(names) != 2 {
+		t.Fatalf("经办人/证明人 3 字姓名 %q 应完整渲染 2 次，实际 %d 次；画出的文字：%q", sigMinName, len(names), r.allTexts())
+	}
+	sigLines := r.signatureLines()
+	if len(sigLines) != 2 {
+		t.Fatalf("应有两条签字线，实际 %d 条：%+v", len(sigLines), sigLines)
+	}
+	for i, sig := range []Rect{lay.HandlerSig, lay.WitnessSig} {
+		if names[i].Ink != InkSignatureName {
+			t.Errorf("第 %d 栏姓名墨色 = %#v，期望 InkSignatureName", i, names[i].Ink)
+		}
+		if names[i].Box.X0 < sig.X-tol || names[i].Box.X1 > sig.Right()+tol {
+			t.Errorf("第 %d 栏 3 字姓名越出栏位：name=%+v sig=%+v", i, names[i].Box, sig)
+		}
+		if sigLines[i].X1 < sig.X-tol || sigLines[i].X2 > sig.Right()+tol {
+			t.Errorf("第 %d 栏签字线越出栏位：line=%+v sig=%+v", i, sigLines[i], sig)
+		}
+	}
+	// 默认「附单据」标签块与第二栏不相叠（渲染坐标核对）。
+	labelTx := r.mustText(t, "附单据")
+	if labelTx.Box.X0 <= lay.WitnessSig.Right() {
+		t.Errorf("附件数标签与第二签字栏重叠：label.X0=%.2f witness.Right=%.2f", labelTx.Box.X0, lay.WitnessSig.Right())
+	}
+
+	// 最长 8 字附件标签覆盖：标签完整印出且与第二栏留出间距。
+	sl.Labels = map[string]string{template.FieldAttachments: longLabel}
+	rLong := record(t, g, sl)
+	longTx := rLong.mustText(t, longLabel)
+	if longTx.Box.X0 < lay.WitnessSig.Right()+sigGap-tol {
+		t.Errorf("最长 8 字附件标签与第二签字栏间距不足：label.X0=%.2f witness.Right=%.2f", longTx.Box.X0, lay.WitnessSig.Right())
+	}
+}
+
+// TestStandardHWNarrowSignaturesFit3CharNames 标准版 hw 四栏在允许最窄表格宽
+// （left+right=77 下限 → form.W=220，每栏 55mm）下：手写区按栏宽自适应缩减
+// （不低于 sigHandAreaMin），四栏的姓名区都能完整放下 3 字姓名（不被截断），
+// 签字线/姓名都在各自栏位内；rb 三栏手写区不受影响。
+func TestStandardHWNarrowSignaturesFit3CharNames(t *testing.T) {
+	g := testGenerator(t)
+	m := template.Margins{Left: 50, Right: 27, Top: 36, Bottom: 26} // left+right=77：标准下限
+	if err := template.ValidateMargins(template.StandardA4HW, m); err != nil {
+		t.Fatalf("边距 %+v 应通过校验：%v", m, err)
+	}
+	lay := newStandardLayoutWithMargins(4, m)
+	if !near(lay.Form.W, 220) || len(lay.Sigs) != 4 {
+		t.Fatalf("Form.W=%.2f Sigs=%d，期望 220 与 4 栏", lay.Form.W, len(lay.Sigs))
+	}
+
+	// 四栏都能完整放下 3 字姓名：姓名可用宽 ≥ 3 字姓名宽，手写区在 [下限, sigHandArea]。
+	labelFace := g.pre(labelPt, canvas.FontRegular).FontFace
+	nameFace := g.sig(labelPt, canvas.FontRegular).FontFace
+	threeCharW := textWidth(nameFace, sigMinName, 0)
+	labels := []string{"经办人：", "证明人：", "复核：", "批准："}
+	for i, label := range labels {
+		sig := lay.Sigs[i]
+		avail := sig.Right() - (sig.X + textWidth(labelFace, label, 0) + sigGap)
+		handArea := signatureHandArea(nameFace, avail)
+		if handArea < sigHandAreaMin-tol || handArea > sigHandArea+tol {
+			t.Errorf("第 %d 栏手写区 = %.3fmm，应在 [%g, %g] 内", i, handArea, sigHandAreaMin, sigHandArea)
+		}
+		if maxNameW := avail - handArea - sigNamePadR; maxNameW < threeCharW-tol {
+			t.Errorf("第 %d 栏姓名可用宽 %.3fmm 放不下 3 字姓名 %.3fmm（label=%q）", i, maxNameW, threeCharW, label)
+		}
+		if i < 2 && handArea >= sigHandArea-tol {
+			t.Errorf("第 %d 栏（%s）手写区应随窄栏缩减到 %g 以下，实际 %.3fmm", i, label, sigHandArea, handArea)
+		}
+	}
+
+	// 渲染核对：经办人/证明人都填 3 字姓名，四栏签字线都在各自栏内、姓名完整。
+	sl := fullSlip(template.StandardA4HW)
+	sl.Margins = m
+	sl.Handler = sigMinName
+	sl.Extra[template.FieldWitness] = sigMinName
+	r := record(t, g, sl)
+	var names []recordedText
+	for _, tx := range r.texts {
+		if tx.Text == sigMinName {
+			names = append(names, tx)
+		}
+	}
+	if len(names) != 2 {
+		t.Fatalf("经办人/证明人 3 字姓名 %q 应完整渲染 2 次（不被截断），实际 %d 次；画出的文字：%q", sigMinName, len(names), r.allTexts())
+	}
+	for i, name := range names {
+		sig := lay.Sigs[i]
+		if name.Ink != InkSignatureName {
+			t.Errorf("第 %d 栏姓名墨色 = %#v，期望 InkSignatureName", i, name.Ink)
+		}
+		if name.Box.X0 < sig.X-tol || name.Box.X1 > sig.Right()+tol {
+			t.Errorf("第 %d 栏 3 字姓名越出栏位：name=%+v sig=%+v", i, name.Box, sig)
+		}
+	}
+	sigLines := r.signatureLines()
+	if len(sigLines) != 4 {
+		t.Fatalf("hw 变体应有四条签字线，实际 %d 条：%+v", len(sigLines), sigLines)
+	}
+	for i, ln := range sigLines {
+		sig := lay.Sigs[i]
+		if ln.X1 < sig.X-tol || ln.X2 > sig.Right()+tol {
+			t.Errorf("第 %d 栏签字线越出栏位：line=%+v sig=%+v", i, ln, sig)
+		}
+	}
+
+	// rb 3 栏不受影响：手写区仍为 sigHandArea。
+	rb := newStandardLayoutWithMargins(3, m)
+	for i, label := range []string{"报销人：", "复核：", "批准："} {
+		sig := rb.Sigs[i]
+		avail := sig.Right() - (sig.X + textWidth(labelFace, label, 0) + sigGap)
+		if got := signatureHandArea(nameFace, avail); !near(got, sigHandArea) {
+			t.Errorf("rb 第 %d 栏（%s）手写区 = %.3fmm，期望仍为 %g", i, label, got, sigHandArea)
+		}
+	}
+}
+
+// TestSignatureAdaptiveDefaultsUnchanged 默认边距下签字几何零变化：简明签字
+// 栏宽仍为 simpleSigW=84，简明/标准各栏手写区仍为 sigHandArea=25。
+func TestSignatureAdaptiveDefaultsUnchanged(t *testing.T) {
+	g := testGenerator(t)
+	labelFace := g.pre(labelPt, canvas.FontRegular).FontFace
+	nameFace := g.sig(labelPt, canvas.FontRegular).FontFace
+
+	simple := newSimpleLayout()
+	if !near(simple.HandlerSig.W, simpleSigW) || !near(simple.WitnessSig.W, simpleSigW) {
+		t.Errorf("默认边距简明签字栏宽 = %.3f / %.3f，期望 %.1f", simple.HandlerSig.W, simple.WitnessSig.W, simpleSigW)
+	}
+	for _, c := range []struct {
+		sig   Rect
+		label string
+	}{
+		{simple.HandlerSig, "经办人："}, {simple.WitnessSig, "证明人："},
+	} {
+		avail := c.sig.Right() - (c.sig.X + textWidth(labelFace, c.label, 0) + sigGap)
+		if got := signatureHandArea(nameFace, avail); !near(got, sigHandArea) {
+			t.Errorf("默认边距简明 %s 手写区 = %.3fmm，期望 %.1fmm", c.label, got, sigHandArea)
+		}
+	}
+
+	for _, tc := range []struct {
+		sigCount int
+		labels   []string
+	}{
+		{4, []string{"经办人：", "证明人：", "复核：", "批准："}},
+		{3, []string{"报销人：", "复核：", "批准："}},
+	} {
+		lay := newStandardLayout(tc.sigCount)
+		for i, label := range tc.labels {
+			sig := lay.Sigs[i]
+			avail := sig.Right() - (sig.X + textWidth(labelFace, label, 0) + sigGap)
+			if got := signatureHandArea(nameFace, avail); !near(got, sigHandArea) {
+				t.Errorf("默认边距标准 %d 栏第 %d 栏（%s）手写区 = %.3fmm，期望 %.1fmm", tc.sigCount, i, label, got, sigHandArea)
+			}
+		}
+	}
 }

@@ -54,7 +54,8 @@
  *      切回成功、standard-a4-rb 409 incompatible_template、作废单 409 not_active；
  *      UI：有效单行 .row-switch-btn → .switch-style-dialog（当前→目标模板名 + 字段内容不变），
  *      取消/Esc/点遮罩无改动，确认后行 .template-tag 换新、成功提示、右侧预览 PDF 重新渲染；
- *      作废单行无 .row-switch-btn）
+ *      作废单行无 .row-switch-btn；防回归：对选中单计数 GET /api/slips/{id}/pdf，
+ *      派发 window focus 触发列表刷新（单据未变）后 PDF 请求数不增，切换模板后必须重取）
  *   20 每模板四边边距（API：GET /api/settings/template 的 margins/default_margins/margin_limits；
  *      PUT /api/settings/template-margins 合法 200 生效且其它模板独立、越界 400 invalid_margins
  *      中文原因、未知模板 400 invalid_template；UI：模板设置页 .margin-row 4 个输入、
@@ -2459,7 +2460,7 @@ async function main() {
       {
         action: "同字段模板样式切换",
         expected:
-          "API：POST /api/slips 建 simple-a4-hw 单并带 switchable_templates=[standard-a4-hw]；PUT /api/slips/{id}/template {\"template_id\":\"standard-a4-hw\"} → 200，template_id/template_name/fields 换新，summary/handler/amount_cents/amount_upper/slip_date/attachments/extra.witness 逐项不变；切回 simple-a4-hw 成功；切 standard-a4-rb（字段集合不同）→ 409 incompatible_template；作废单切换 → 409 not_active。UI：有效单行有 .row-switch-btn「换样式」；点击弹 .switch-style-dialog（含单号、当前→目标模板名与「字段内容不变」）；取消 / Esc / 点遮罩均无改动；确认后行 .template-tag 变为目标模板名、出现成功提示、右侧预览 PDF 重新渲染（canvas 非白）；作废单行无 .row-switch-btn",
+          "API：POST /api/slips 建 simple-a4-hw 单并带 switchable_templates=[standard-a4-hw]；PUT /api/slips/{id}/template {\"template_id\":\"standard-a4-hw\"} → 200，template_id/template_name/fields 换新，summary/handler/amount_cents/amount_upper/slip_date/attachments/extra.witness 逐项不变；切回 simple-a4-hw 成功；切 standard-a4-rb（字段集合不同）→ 409 incompatible_template；作废单切换 → 409 not_active。UI：有效单行有 .row-switch-btn「换样式」；点击弹 .switch-style-dialog（含单号、当前→目标模板名与「字段内容不变」）；取消 / Esc / 点遮罩均无改动；确认后行 .template-tag 变为目标模板名、出现成功提示、右侧预览 PDF 重新渲染（canvas 非白）；作废单行无 .row-switch-btn；防回归：对选中单计数 GET /api/slips/{id}/pdf，派发 window focus（后台列表刷新、单据未变）后 PDF 请求数不增，确认切换模板后必须重新请求 PDF 并按新版式渲染",
         player: "main",
         failurePage: () => page,
       },
@@ -2625,33 +2626,89 @@ async function main() {
         }
 
         // 确认切换：行模板标签换新、成功提示、右侧预览 PDF 重新渲染。
-        await row.locator(".row-cell-summary").click();
-        const ratioBefore = await waitCanvasRendered(page, ".preview-pane canvas.pdf-page");
-        await switchBtn.click();
-        await assertDialogCopy();
-        await dialog.getByRole("button", { name: "确认切换" }).click();
-        await dialog.waitFor({ state: "hidden", timeout: 10000 });
-        await page.waitForFunction(
-          (id) => {
-            const el = document.querySelector(`.slip-row[data-slip-id="${id}"] .template-tag`);
-            return el && (el.textContent ?? "").includes("标准粘贴单（经办人+证明人）");
-          },
-          sw.id,
-          { timeout: 10000 },
-        );
-        const noticeText = await page.locator(".list-notice").innerText();
-        if (!noticeText.includes("切换为") || !noticeText.includes("标准粘贴单（经办人+证明人）")) {
-          throw new Error(`切换成功提示不符：${noticeText}`);
-        }
-        const switched = await getSlip(sw.id);
-        if (switched.template_id !== "standard-a4-hw" || switched.extra?.witness !== "李四") {
-          throw new Error(`切换后服务端数据不符：${JSON.stringify(switched)}`);
-        }
-        await row.locator(".row-cell-summary").click();
-        const ratioAfter = await waitCanvasRendered(page, ".preview-pane canvas.pdf-page");
-        const newTag = await row.locator(".template-tag").innerText();
-        if (!newTag.includes("标准粘贴单（经办人+证明人）")) {
-          throw new Error(`切换后行模板标签未更新：${newTag}`);
+        // 同步做 F-1 防回归：对选中单计数 GET /api/slips/{id}/pdf 与后台列表请求；
+        // 选中后派发 window focus 触发列表刷新（单据未变）时 PDF 请求数不得增加
+        // （预览不卸载重取）；确认切换模板（template_id/updated_at 变化）后必须
+        // 重新拉取 PDF 并按新版式渲染。
+        const pdfPath = `/api/slips/${encodeURIComponent(sw.id)}/pdf`;
+        let pdfRequests = 0;
+        let listRequests = 0;
+        const countRequests = (req) => {
+          if (req.method() !== "GET") {
+            return;
+          }
+          const pathname = new URL(req.url()).pathname;
+          if (pathname === pdfPath) {
+            pdfRequests += 1;
+          } else if (pathname === "/api/slips") {
+            listRequests += 1;
+          }
+        };
+        page.on("request", countRequests);
+        let ratioBefore = -1;
+        let ratioAfter = -1;
+        let pdfFocusBefore = 0;
+        let pdfFocusAfter = 0;
+        let pdfSwitchBefore = 0;
+        let pdfSwitchAfter = 0;
+        try {
+          await row.locator(".row-cell-summary").click();
+          ratioBefore = await waitCanvasRendered(page, ".preview-pane canvas.pdf-page");
+          pdfFocusBefore = pdfRequests;
+          const listBeforeFocus = listRequests;
+          await page.evaluate(() => {
+            window.dispatchEvent(new Event("focus"));
+          });
+          const focusDeadline = Date.now() + 5000;
+          while (listRequests <= listBeforeFocus && Date.now() < focusDeadline) {
+            await delay(50);
+          }
+          if (listRequests <= listBeforeFocus) {
+            throw new Error("派发 window focus 后未观察到后台列表刷新（GET /api/slips）");
+          }
+          await delay(300);
+          pdfFocusAfter = pdfRequests;
+          if (pdfFocusAfter !== pdfFocusBefore) {
+            throw new Error(
+              `窗口聚焦后列表刷新（单据未变）不应重新请求 PDF：focus 前 ${pdfFocusBefore} 次，focus 后 ${pdfFocusAfter} 次`,
+            );
+          }
+
+          pdfSwitchBefore = pdfRequests;
+          await switchBtn.click();
+          await assertDialogCopy();
+          await dialog.getByRole("button", { name: "确认切换" }).click();
+          await dialog.waitFor({ state: "hidden", timeout: 10000 });
+          await page.waitForFunction(
+            (id) => {
+              const el = document.querySelector(`.slip-row[data-slip-id="${id}"] .template-tag`);
+              return el && (el.textContent ?? "").includes("标准粘贴单（经办人+证明人）");
+            },
+            sw.id,
+            { timeout: 10000 },
+          );
+          const noticeText = await page.locator(".list-notice").innerText();
+          if (!noticeText.includes("切换为") || !noticeText.includes("标准粘贴单（经办人+证明人）")) {
+            throw new Error(`切换成功提示不符：${noticeText}`);
+          }
+          const switched = await getSlip(sw.id);
+          if (switched.template_id !== "standard-a4-hw" || switched.extra?.witness !== "李四") {
+            throw new Error(`切换后服务端数据不符：${JSON.stringify(switched)}`);
+          }
+          await row.locator(".row-cell-summary").click();
+          ratioAfter = await waitCanvasRendered(page, ".preview-pane canvas.pdf-page");
+          pdfSwitchAfter = pdfRequests;
+          if (pdfSwitchAfter <= pdfSwitchBefore) {
+            throw new Error(
+              `切换模板后预览应重新拉取 PDF：切换前累计 ${pdfSwitchBefore} 次，切换后累计 ${pdfSwitchAfter} 次`,
+            );
+          }
+          const newTag = await row.locator(".template-tag").innerText();
+          if (!newTag.includes("标准粘贴单（经办人+证明人）")) {
+            throw new Error(`切换后行模板标签未更新：${newTag}`);
+          }
+        } finally {
+          page.off("request", countRequests);
         }
         step.screenshots.push(
           await capture(page, "确认切换后：行模板标签换新 + 成功提示 + 右侧预览为新版式", {
@@ -2673,7 +2730,7 @@ async function main() {
         await page.locator(".list-panel").waitFor({ state: "visible", timeout: 5000 });
         await delay(200);
 
-        return `API：simple-a4-hw→standard-a4-hw 200（template_name/fields 换新，summary/handler/amount_cents/amount_upper/slip_date/attachments/extra.witness 不变，switchable_templates 指向 simple-a4-hw）；切回 200；standard-a4-rb 409 incompatible_template；作废单 409 not_active。UI：有效单 .row-switch-btn → .switch-style-dialog（单号 + 两模板名 + 字段内容不变）；取消/Esc/点遮罩无改动；确认后行 .template-tag 变为标准模板名、.list-notice 提示成功、预览 canvas 非白（切换前 ${ratioBefore.toFixed(3)} → 切换后 ${ratioAfter.toFixed(3)}）；作废单行无 .row-switch-btn`;
+        return `API：simple-a4-hw→standard-a4-hw 200（template_name/fields 换新，summary/handler/amount_cents/amount_upper/slip_date/attachments/extra.witness 不变，switchable_templates 指向 simple-a4-hw）；切回 200；standard-a4-rb 409 incompatible_template；作废单 409 not_active。UI：有效单 .row-switch-btn → .switch-style-dialog（单号 + 两模板名 + 字段内容不变）；取消/Esc/点遮罩无改动；确认后行 .template-tag 变为标准模板名、.list-notice 提示成功、预览 canvas 非白（切换前 ${ratioBefore.toFixed(3)} → 切换后 ${ratioAfter.toFixed(3)}）；作废单行无 .row-switch-btn；防回归：window focus 后台列表刷新（单据未变）前后 PDF 请求 ${pdfFocusBefore}→${pdfFocusAfter} 次（不增），切换模板前后 ${pdfSwitchBefore}→${pdfSwitchAfter} 次（必须重取）`;
       },
     );
 

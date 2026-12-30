@@ -47,7 +47,14 @@ const CELL_PAD_Y = 1.6;
 const TYPED_GAP = 1.2;
 const STACK_GAP = 1.4;
 const SIG_GAP = 1.5;
+/** 签字栏姓名右侧留给手写签字的宽度（mm），宽栏/默认值，对应 pdfgen sigHandArea。 */
 const SIG_HAND_AREA = 25;
+/** 窄栏自适应缩减手写区时的下限（mm），对应 pdfgen sigHandAreaMin。 */
+const SIG_HAND_AREA_MIN = 10;
+/** 姓名区至少要完整放下的 3 字姓名，宽度按 TS 侧近似字宽度量（对应 sigMinName）。 */
+const SIG_MIN_NAME = "张三丰";
+/** 姓名区恰好放下 3 字姓名时的极小余量（mm），对应 pdfgen sigNameFitSlack。 */
+const SIG_NAME_FIT_SLACK = 0.01;
 const SIG_LINE_DROP = 1;
 /** 签名姓名基线在签字线上方的高度（mm）。 */
 const SIG_NAME_LIFT = 0.9;
@@ -337,7 +344,9 @@ function drawTypedBlock(svg: Svg, text: string, r: Rect): boolean {
 
 /**
  * 签字栏（对应 drawSignature）：预印色「标签：」→ 签字线紧跟标签延伸到栏位右缘；
- * 姓名固定浅灰印在线上方、线起点 +2mm，右侧留 ≥25mm 手写区，超出截断省略号。
+ * 姓名固定浅灰印在线上方、线起点 +2mm，右侧留签名手写区（宽栏 ≥25mm，窄栏按
+ * 可用宽缩减到 ≥10mm、优先放得下 3 字姓名，与 pdfgen.signatureHandArea 同规则），
+ * 超出截断省略号。
  */
 function drawSignature(svg: Svg, x: number, baseline: number, w: number, label: string, name: string): void {
   const end = x + w;
@@ -346,7 +355,12 @@ function drawSignature(svg: Svg, x: number, baseline: number, w: number, label: 
   const lineStart = x + textWidth(labelText, LABEL_MM) + SIG_GAP;
   const lineY = baseline - SIG_LINE_DROP;
   svg.line(lineStart, lineY, end, lineY, LIGHT);
-  const fitted = fitLine(name, end - lineStart - SIG_HAND_AREA - SIG_NAME_PAD, TYPED_MM);
+  const avail = end - lineStart;
+  const handArea = Math.min(
+    SIG_HAND_AREA,
+    Math.max(SIG_HAND_AREA_MIN, avail - SIG_NAME_PAD - textWidth(SIG_MIN_NAME, TYPED_MM) - SIG_NAME_FIT_SLACK),
+  );
+  const fitted = fitLine(name, avail - handArea - SIG_NAME_PAD, TYPED_MM);
   if (fitted !== "") {
     svg.sig(fitted, lineStart + SIG_NAME_INDENT, lineY + SIG_NAME_LIFT);
   }
@@ -469,8 +483,12 @@ const SIMPLE = {
   hintPt: 14,
   hintSubPt: 9,
   signGapY: 9,
+  // sigW 是默认/宽表格下每个签字栏的宽度上限；窄表格按可用宽自适应缩小，
+  // 右侧为「附单据 N 张」附件数块预留 attachmentReserve（50mm：默认标签约
+  // 27.5mm，最长 8 字标签覆盖约 47mm），与 pdfgen.simpleAttachmentReserve 一致。
   sigW: 84,
   sigGapX: 10,
+  attachmentReserve: 50,
 };
 
 function drawSimple(
@@ -552,9 +570,11 @@ function drawSimple(
   }
 
   const signBaseline = form.y - c.signGapY;
-  drawSignature(svg, form.x, signBaseline, c.sigW, labels.handler, v.handler ?? "");
+  // 签字栏宽随表格宽自适应：默认边距（form.w=273）下仍为 84mm。
+  const sigW = Math.min(c.sigW, Math.max(0, (form.w - c.attachmentReserve - c.sigGapX) / 2));
+  drawSignature(svg, form.x, signBaseline, sigW, labels.handler, v.handler ?? "");
   if (hasWitness) {
-    drawSignature(svg, form.x + c.sigW + c.sigGapX, signBaseline, c.sigW, labels.witness, v.witness ?? "");
+    drawSignature(svg, form.x + sigW + c.sigGapX, signBaseline, sigW, labels.witness, v.witness ?? "");
   }
   drawAttachmentCount(svg, right(form), signBaseline, labels.attachments, unit, v.attachments);
   return truncated;
