@@ -152,8 +152,6 @@ type Config struct {
 // HTTP 描述本机 HTTP 服务配置。
 type HTTP struct {
 	Port int
-	// MDNS 表示是否用 mDNS 主机名（zhan-tie-dan.local）生成手机入口地址。
-	MDNS bool
 }
 
 // Print 描述打印相关设置。
@@ -183,8 +181,7 @@ type fileMargins struct {
 // fileConfig 是 config.json 的磁盘格式；指针字段用于区分「未配置」与零值。
 type fileConfig struct {
 	HTTP struct {
-		Port *int  `json:"port"`
-		MDNS *bool `json:"mdns"`
+		Port *int `json:"port"`
 	} `json:"http"`
 	Print struct {
 		Template *string                      `json:"template"`
@@ -197,10 +194,9 @@ type fileConfig struct {
 
 // defaultFile 是首次运行时写入的默认配置。
 const defaultFile = `{
-  "//": "http.port：本机 HTTP 服务端口（桌面界面、API 与手机入口共用），修改后重启应用生效；http.mdns：是否用 mDNS 主机名（zhan-tie-dan.local）生成手机入口地址，默认 false，每个工作目录独立；print.template：当前模板（simple-a4-hw 简明粘贴单（经办人+证明人） | simple-a4-rb 简明粘贴单（报销人） | standard-a4-hw 标准粘贴单（经办人+证明人） | standard-a4-rb 标准粘贴单（报销人） | simple-a4-hw-payee 简明粘贴单（经办人+证明人+收款方） | simple-a4-rb-payee 简明粘贴单（报销人+收款方） | standard-a4-hw-payee 标准粘贴单（经办人+证明人+收款方） | standard-a4-rb-payee 标准粘贴单（报销人+收款方）），桌面端切换后自动写回；print.color：预印墨色（#RRGGBB，默认 #3F7F6E）；print.labels：按模板保存的字段标签覆盖；print.margins：按模板保存的四边边距（mm，left/right/top/bottom，表格外框距纸张四边；缺省用现状默认值，恢复默认即删除该条）。",
+  "//": "http.port：本机 HTTP 服务端口（桌面界面、API 与手机入口共用），修改后重启应用生效；print.template：当前模板（simple-a4-hw 简明粘贴单（经办人+证明人） | simple-a4-rb 简明粘贴单（报销人） | standard-a4-hw 标准粘贴单（经办人+证明人） | standard-a4-rb 标准粘贴单（报销人） | simple-a4-hw-payee 简明粘贴单（经办人+证明人+收款方） | simple-a4-rb-payee 简明粘贴单（报销人+收款方） | standard-a4-hw-payee 标准粘贴单（经办人+证明人+收款方） | standard-a4-rb-payee 标准粘贴单（报销人+收款方）），桌面端切换后自动写回；print.color：预印墨色（#RRGGBB，默认 #3F7F6E）；print.labels：按模板保存的字段标签覆盖；print.margins：按模板保存的四边边距（mm，left/right/top/bottom，表格外框距纸张四边；缺省用现状默认值，恢复默认即删除该条）。",
   "http": {
-    "port": 6680,
-    "mdns": false
+    "port": 6680
   },
   "print": {
     "template": "simple-a4-hw",
@@ -241,7 +237,6 @@ func loadConfigFrom(dir, source string) (Config, error) {
 	port := DefaultHTTPPort
 	current := DefaultTemplate
 	color := DefaultPrintColor
-	mdns := false
 	var labels map[string]map[string]string
 	var margins map[string]template.Margins
 	data, err := os.ReadFile(path)
@@ -253,9 +248,6 @@ func loadConfigFrom(dir, source string) (Config, error) {
 		}
 		if values.port != nil {
 			port = *values.port
-		}
-		if values.mdns != nil {
-			mdns = *values.mdns
 		}
 		if values.template != "" {
 			current = values.template
@@ -282,7 +274,7 @@ func loadConfigFrom(dir, source string) (Config, error) {
 	}
 
 	return Config{
-		HTTP:          HTTP{Port: port, MDNS: mdns},
+		HTTP:          HTTP{Port: port},
 		Print:         Print{Template: current, Color: color, Labels: labels, Margins: margins},
 		DataDir:       dir,
 		DataDirSource: source,
@@ -293,7 +285,6 @@ func loadConfigFrom(dir, source string) (Config, error) {
 // fileValues 是 config.json 解析后的覆盖值；零值表示该字段未配置。
 type fileValues struct {
 	port     *int
-	mdns     *bool
 	template string
 	color    string
 	labels   map[string]map[string]string
@@ -313,9 +304,6 @@ func parseFile(data []byte, path string) (fileValues, error) {
 			return fileValues{}, fmt.Errorf("配置文件 %s 中 http.port 不是有效端口：%d", path, p)
 		}
 		out.port = fc.HTTP.Port
-	}
-	if fc.HTTP.MDNS != nil {
-		out.mdns = fc.HTTP.MDNS
 	}
 	switch {
 	case fc.Print.Template != nil:

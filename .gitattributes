@@ -1,3 +1,0 @@
-# THIRD_PARTY_LICENSES.md 的许可正文按字节嵌入上游原文，部分上游 LICENSE
-# 自带行尾空格（如 miekg/dns LICENSE），不做空白错误检查。
-THIRD_PARTY_LICENSES.md -whitespace

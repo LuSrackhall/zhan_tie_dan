@@ -6,7 +6,6 @@ package worksvc
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"net"
 	"net/url"
 	"strings"
@@ -16,9 +15,7 @@ import (
 	"github.com/LuSrackhall/zhan_tie_dan/internal/config"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/desktop"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/httpapi"
-	"github.com/LuSrackhall/zhan_tie_dan/internal/mdnsadv"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/netbind"
-	"github.com/LuSrackhall/zhan_tie_dan/internal/netinfo"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/workstate"
 )
 
@@ -33,13 +30,6 @@ const (
 
 // ServiceState 是一个工作目录业务服务的公开状态快照。
 type ServiceState = workstate.ServiceState
-
-// mdnsAdvertiser 是 mDNS 应答器的最小接口，测试可注入假实现。
-type mdnsAdvertiser interface {
-	Start() error
-	Stop()
-	Running() bool
-}
 
 type entry struct {
 	path         string
@@ -64,61 +54,11 @@ type Manager struct {
 	active     string
 	controlURL string
 	actions    *desktop.Actions
-	mdns       mdnsAdvertiser
-	mdnsErr    string
 }
 
 // NewManager 构造空的工作目录业务服务管理器；StartAll 读取注册表并启动服务。
 func NewManager() *Manager {
-	return &Manager{entries: map[string]*entry{}, actions: &desktop.Actions{}, mdns: mdnsadv.New(netinfo.MDNSHostname, nil)}
-}
-
-// SyncMDNS 按所有 running 工作目录的 http.mdns 设置同步进程级 mDNS 广播：
-// 任一开启 → Start，全关 → Stop。网络设置保存成功后的回调会立即调用它。
-func (m *Manager) SyncMDNS() {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.syncMDNSLocked()
-}
-
-// syncMDNSLocked 在持有 m.mu 时同步 mDNS 广播的启停（同机多目录共用一份）。
-func (m *Manager) syncMDNSLocked() {
-	if m.mdns == nil {
-		return
-	}
-	want := false
-	for _, k := range m.order {
-		e := m.entries[k]
-		if e.state == StateRunning && e.app != nil && e.app.Settings != nil && e.app.Settings.MDNS() {
-			want = true
-			break
-		}
-	}
-	if want {
-		if !m.mdns.Running() {
-			if err := m.mdns.Start(); err != nil {
-				m.mdnsErr = err.Error()
-				slog.Error("mDNS 广播启动失败", "hostname", netinfo.MDNSHostname, "error", err)
-			} else {
-				m.mdnsErr = ""
-			}
-		}
-		return
-	}
-	if m.mdns.Running() {
-		m.mdns.Stop()
-	}
-	m.mdnsErr = ""
-}
-
-// MDNSStatus 返回进程级 mDNS 广播是否正在运行，以及最近一次启动失败的
-// 原因（无失败时为空串）。httpapi 用它组装 mdns_active/mdns_error 并决定
-// 二维码是否回退 IP 地址。
-func (m *Manager) MDNSStatus() (active bool, errMsg string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	active = m.mdns != nil && m.mdns.Running()
-	return active, m.mdnsErr
+	return &Manager{entries: map[string]*entry{}, actions: &desktop.Actions{}}
 }
 
 // Actions 返回全进程共享的桌面原生动作（打印临时文件清理用）。
@@ -263,12 +203,10 @@ func (m *Manager) stopEntryLocked(e *entry) {
 	}
 	e.server = nil
 	e.effective = 0
-	m.syncMDNSLocked()
 }
 
 // startEntryLocked 为 e 启动业务服务。调用方持 m.mu。
 func (m *Manager) startEntryLocked(e *entry) {
-	defer m.syncMDNSLocked()
 	cfg, err := config.LoadDir(e.path)
 	if err != nil {
 		e.state = StateError
@@ -294,18 +232,17 @@ func (m *Manager) startEntryLocked(e *entry) {
 		return
 	}
 	server := httpapi.New(httpapi.Options{
-		Logger:                  a.Logger,
-		Config:                  a.Config,
-		Store:                   a.Store,
-		PDF:                     a.PDF,
-		Settings:                a.Settings,
-		Desktop:                 m.actions,
-		ConfiguredPort:          e.configured,
-		EffectivePort:           e.configured,
-		PortSource:              config.PortSourceConfig,
-		DataDirID:               config.DataDirFingerprint(e.path),
-		Workdirs:                m,
-		OnNetworkSettingChanged: m.SyncMDNS,
+		Logger:         a.Logger,
+		Config:         a.Config,
+		Store:          a.Store,
+		PDF:            a.PDF,
+		Settings:       a.Settings,
+		Desktop:        m.actions,
+		ConfiguredPort: e.configured,
+		EffectivePort:  e.configured,
+		PortSource:     config.PortSourceConfig,
+		DataDirID:      config.DataDirFingerprint(e.path),
+		Workdirs:       m,
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	e.app = a

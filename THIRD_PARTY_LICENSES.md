@@ -5,7 +5,7 @@
 
 ## 生成方式与日期
 
-- 生成日期：2026-12-30
+- 生成日期：2026-12-07
 - 版本基线：Go go1.26.1（`go.mod` 要求 go 1.26.1）；Node.js 24；前端 pdfjs-dist 6.5.438、vue 3.5.46。
 - 生成方式（升级依赖后请按同样步骤重新生成本文件）：
   1. 在仓库根目录执行 `go env GOMODCACHE` 取得模块缓存目录；
@@ -16,8 +16,8 @@
   5. Go 标准库许可取自 `$(go env GOROOT)/LICENSE`；
   6. 本文件内的许可文本按字节复制自本机 `node_modules`、`$(go env GOMODCACHE)` 与 `$(go env GOROOT)`，未联网获取、未手写、未凭记忆改写，行尾都保持源文件原样；有两类例外，都在正文块的标题旁注明，且声明的 sha256 都是嵌入文本的摘要：（a）源文件末尾没有换行时，嵌入文本在末尾补一个换行（闭栏行必须独占一行）；（b）源文件里以 latin-1 编码的版权符号（单个字节 0xA9）写成 UTF-8 的 U+00A9（「©」，字节 C2 A9），使本文件整体是合法 UTF-8（见 3.5 与 3.14 节的 `ftl.txt`）；本机找不到许可文本的组件（见 1.3、1.4）只列出名称、版本、许可类型与来源说明，不收录正文。
   7. 每次改动本文件后运行 `python3 -I scripts/verify-third-party-licenses.py`：脚本逐块重算嵌入文本的 sha256 并与声明值比对，全部一致时退出码为 0；加 `--check-sources` 另外把声明值与本机源文件比对（上述两类例外按「已知且被允许的差异」核对），加 `--fix` 从本机源文件按字节重写不一致的正文块（同样不会把 (b) 类正文块改回非 UTF-8）。
-- 核验方式（许可正文）：`python3 -I scripts/verify-third-party-licenses.py`，本文件全部 `text` 正文块的嵌入文本 sha256 都等于声明值（71 个，退出码 0）；其中 64 个的声明值等于本机源文件的 sha256，另 5 个源文件末尾无换行，2 个把源文件里的 latin-1 字节 0xA9 写成 UTF-8 的 U+00A9，这 7 个的声明值都是嵌入文本的 sha256（见各块标题旁的注明）。
-- 核验方式（组件范围）：对发布构建产物执行 `go version -m bin/zhan-tie-dan`，其 `dep` 列表即实际链接的 Go 模块集合，应与本文件第 2、3 节的并集一致（macOS 发布构建已核对：39 个模块，与 `go list -tags production` 结果完全一致；其中 `textprocessing` 一项的来源是仓内替身）。
+- 核验方式（许可正文）：`python3 -I scripts/verify-third-party-licenses.py`，本文件全部 `text` 正文块的嵌入文本 sha256 都等于声明值（68 个，退出码 0）；其中 61 个的声明值等于本机源文件的 sha256，另 5 个源文件末尾无换行，2 个把源文件里的 latin-1 字节 0xA9 写成 UTF-8 的 U+00A9，这 7 个的声明值都是嵌入文本的 sha256（见各块标题旁的注明）。
+- 核验方式（组件范围）：对发布构建产物执行 `go version -m bin/zhan-tie-dan`，其 `dep` 列表即实际链接的 Go 模块集合，应与本文件第 3 节的并集一致（macOS 发布构建已核对：37 个模块，与 `go list -tags production` 结果完全一致；其中 `textprocessing` 一项的来源是仓内替身）。
 
 ## 目录
 
@@ -301,10 +301,8 @@ THE SOFTWARE.
 | github.com/tdewolff/canvas | v0.0.0-20261118111642-891200a8cf2b | MIT | Copyright (c) 2015 Taco de Wolff |
 | github.com/skip2/go-qrcode | v0.0.0-20200617195104-da1b6568686e | MIT | Copyright (c) 2014 Tom Harwood |
 | modernc.org/sqlite | v1.64.0 | BSD-3-Clause（另含 SQLite 公有领域声明，见 `LICENSE-SQLITE`） | Copyright (c) 2017 The Sqlite Authors. All rights reserved. |
-| github.com/hashicorp/mdns | v1.0.7 | MIT | Copyright IBM Corp. 2014, 2026 |
-| github.com/miekg/dns | v1.1.72 | BSD-3-Clause | Copyright (c) 2009, The Go Authors. Extensions copyright (c) 2011, Miek Gieben. All rights reserved. |
 
-`github.com/ledongthuc/pdf` 虽列在 `go.mod` 的直接依赖中，但只被测试代码引用，未链接进发布二进制，详见第 4 节。`github.com/benoitkugler/textprocessing` 与 `golang.org/x/text` 也在 `go.mod` 的直接依赖块里：`internal/pdfgen` 的测试直接 import 二者以锁住替身的行为，链接进发布二进制的代码与许可见第 3 节（前者经 `replace` 指向仓内替身）。`golang.org/x/net`（`ipv4` 包用于 mDNS 组播发送）与 `golang.org/x/sys`（`internal/instance` 的 Windows 实现）同样列在直接依赖块，许可正文见第 3 节 3.25、3.26；`github.com/hashicorp/mdns`（`internal/mdnsadv` 的应答器与组播发送）与 `github.com/miekg/dns`（A 记录查询/组包与 goodbye 报文）是本次新增的直接依赖，见下方 2.5、2.6 节。
+`github.com/ledongthuc/pdf` 虽列在 `go.mod` 的直接依赖中，但只被测试代码引用，未链接进发布二进制，详见第 4 节。`github.com/benoitkugler/textprocessing` 与 `golang.org/x/text` 也在 `go.mod` 的直接依赖块里：`internal/pdfgen` 的测试直接 import 二者以锁住替身的行为，链接进发布二进制的代码与许可见第 3 节（前者经 `replace` 指向仓内替身）。
 
 ### 2.1 github.com/wailsapp/wails/v3 v3.0.0
 
@@ -511,82 +509,9 @@ public domain dedications on file. So the SQLite code base is clean and is
 uncontaminated with licensed code from other projects.
 ```
 
-### 2.5 github.com/hashicorp/mdns v1.0.7
-
-- 许可：MIT
-- 版权：Copyright IBM Corp. 2014, 2026
-
-#### `LICENSE`（原文，sha256 `db4f82b594ce1ae7d9d19ea8cfb7aceed9d7a3d99fe74873ecb710efd0cf7cf4`）
-
-```text
-Copyright IBM Corp. 2014, 2026
-
-Permission is hereby granted, free of charge, to any person obtaining a copy of
-this software and associated documentation files (the "Software"), to deal in
-the Software without restriction, including without limitation the rights to
-use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software is furnished to do so,
-subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
-FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
-COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
-IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
-CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
-```
-
-### 2.6 github.com/miekg/dns v1.1.72
-
-- 许可：BSD-3-Clause
-- 版权 / 声明：Copyright (c) 2009, The Go Authors. Extensions copyright (c) 2011, Miek Gieben. All rights reserved.
-
-#### `LICENSE`（原文，sha256 `f200ff9bad73385db2ed81e23ee2c1fe069eb5776e17fae4ee85ad0a9e1361a5`）
-
-```text
-BSD 3-Clause License
-
-Copyright (c) 2009, The Go Authors. Extensions copyright (c) 2011, Miek Gieben. 
-All rights reserved.
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions are met:
-
-1. Redistributions of source code must retain the above copyright notice, this
-   list of conditions and the following disclaimer.
-
-2. Redistributions in binary form must reproduce the above copyright notice,
-   this list of conditions and the following disclaimer in the documentation
-   and/or other materials provided with the distribution.
-
-3. Neither the name of the copyright holder nor the names of its
-   contributors may be used to endorse or promote products derived from
-   this software without specific prior written permission.
-
-THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
-AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
-IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
-DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
-FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
-DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
-SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
-CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
-OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
-OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-```
-
-#### `AUTHORS`（原文，sha256 `74a7b790488334d8a15bb0349ef1ceed3d4bb107f1c175460d5049217f0b5b89`）
-
-```text
-Miek Gieben <miek@miek.nl>
-```
-
 ## 3. Go 间接依赖（静态链接进二进制；Windows 与 macOS 的并集）
 
-并集共 40 个模块（Windows 39 个、macOS 39 个；差异见第 5 节）。另含 2 个随 wails v3 一并链接的子组件（3.0 节）与 1 个无许可文件的模块（3.34 节）。其中 `github.com/benoitkugler/textprocessing` 经主模块 `go.mod` 的 `replace` 指向仓库内的自写替身，上游模块不链接进发布二进制（见 3.4 节）；`github.com/benoitkugler/textlayout` 原经上游 textprocessing 间接引入，替身不引入它，已从本节移除。
+并集共 38 个模块（Windows 37 个、macOS 37 个；差异见第 5 节）。另含 2 个随 wails v3 一并链接的子组件（3.0 节）与 1 个无许可文件的模块（3.34 节）。其中 `github.com/benoitkugler/textprocessing` 经主模块 `go.mod` 的 `replace` 指向仓库内的自写替身，上游模块不链接进发布二进制（见 3.4 节）；`github.com/benoitkugler/textlayout` 原经上游 textprocessing 间接引入，替身不引入它，已从本节移除。
 
 | 模块 | 版本 | 许可 | 版权 / 声明 |
 | --- | --- | --- | --- |
@@ -614,9 +539,9 @@ Miek Gieben <miek@miek.nl>
 | github.com/tdewolff/parse/v2 | v2.8.16 | MIT | Copyright (c) 2015 Taco de Wolff |
 | github.com/yuin/goldmark | v1.8.5 | MIT | Copyright (c) 2019 Yusuke Inuzuka |
 | golang.org/x/image | v0.45.0 | BSD-3-Clause（另附 Google 专利授权 PATENTS） | Copyright 2009 The Go Authors. |
-| golang.org/x/net | v0.61.0 | BSD-3-Clause（另附 Google 专利授权 PATENTS） | Copyright 2009 The Go Authors. |
+| golang.org/x/net | v0.60.0 | BSD-3-Clause（另附 Google 专利授权 PATENTS） | Copyright 2009 The Go Authors. |
 | golang.org/x/sys | v0.49.0 | BSD-3-Clause（另附 Google 专利授权 PATENTS） | Copyright 2009 The Go Authors. |
-| golang.org/x/text | v0.43.0 | BSD-3-Clause（另附 Google 专利授权 PATENTS） | Copyright 2009 The Go Authors. |
+| golang.org/x/text | v0.42.0 | BSD-3-Clause（另附 Google 专利授权 PATENTS） | Copyright 2009 The Go Authors. |
 | modernc.org/knuth | v0.6.0 | BSD-3-Clause（`LICENSE-STAR-TEX` 另见 star-tex 许可；`KNUTH-LICENSE` 为 Knuth License 说明） | Copyright (c) 2023 The Knuth Authors. All rights reserved.；LICENSE-STAR-TEX：Copyright ©2021 The star-tex Authors. All rights reserved. |
 | modernc.org/libc | v1.80.1 | BSD-3-Clause（另含 musl libc、go-netdb、NixOS/nixpkgs 等第三方声明） | Copyright (c) 2017 The Libc Authors. All rights reserved. |
 | modernc.org/mathutil | v1.7.1 | BSD-3-Clause | Copyright (c) 2014 The mathutil Authors. All rights reserved. |
@@ -2734,7 +2659,7 @@ rights granted to you under this License for this implementation of Go
 shall terminate as of the date such litigation is filed.
 ```
 
-### 3.25 golang.org/x/net v0.61.0
+### 3.25 golang.org/x/net v0.60.0
 
 - 许可：BSD-3-Clause（另附 Google 专利授权 PATENTS）
 - 版权 / 声明：Copyright 2009 The Go Authors.
@@ -2862,7 +2787,7 @@ rights granted to you under this License for this implementation of Go
 shall terminate as of the date such litigation is filed.
 ```
 
-### 3.27 golang.org/x/text v0.43.0
+### 3.27 golang.org/x/text v0.42.0
 
 - 许可：BSD-3-Clause（另附 Google 专利授权 PATENTS）
 - 版权 / 声明：Copyright 2009 The Go Authors.

@@ -66,31 +66,46 @@ func TestLoadUsesFilePort(t *testing.T) {
 	}
 }
 
-// TestLoadReadsMDNS 覆盖 http.mdns 的读取：缺省 false，文件写 true 则 true。
-func TestLoadReadsMDNS(t *testing.T) {
+// TestLoadAcceptsLegacyV0712MDNSConfig 锁定向后兼容：v0.7.12 写过
+// 「使用 mDNS 主机名」开关的 config.json（http.mdns: true）在 v0.7.14
+// 移除 mDNS 后仍能正常加载、校验并保存设置，未知的 mdns 字段被忽略。
+func TestLoadAcceptsLegacyV0712MDNSConfig(t *testing.T) {
 	dir := t.TempDir()
+	writeConfig(t, dir, `{
+  "//": "http.port：本机 HTTP 服务端口（桌面界面、API 与手机入口共用），修改后重启应用生效；http.mdns：是否用 mDNS 主机名（zhan-tie-dan.local）生成手机入口地址，默认 false，每个工作目录独立；print.template：当前模板；print.color：预印墨色（#RRGGBB，默认 #3F7F6E）。",
+  "http": {"port": 9123, "mdns": true},
+  "print": {"template": "simple-a4-hw", "color": "#3F7F6E"}
+}`)
 	cfg, err := loadIn(t, dir)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("v0.7.12 风格 config.json（含 http.mdns:true）应能正常加载：%v", err)
 	}
-	if cfg.HTTP.MDNS {
-		t.Fatal("默认 http.mdns 应为 false")
+	if cfg.HTTP.Port != 9123 {
+		t.Fatalf("port = %d, want 9123", cfg.HTTP.Port)
 	}
-	data, err := os.ReadFile(cfg.FilePath)
-	if err != nil {
-		t.Fatal(err)
+	if cfg.Print.Template != TemplateSimpleHW {
+		t.Fatalf("template = %q, want %q", cfg.Print.Template, TemplateSimpleHW)
 	}
-	if !strings.Contains(string(data), `"mdns": false`) {
-		t.Fatalf("默认配置文件缺少 http.mdns：%s", data)
+	if err := ValidateFile(cfg.FilePath); err != nil {
+		t.Fatalf("ValidateFile 应接受含 mdns 字段的旧配置：%v", err)
 	}
 
-	writeConfig(t, dir, `{"http":{"mdns":true}}`)
-	cfg, err = loadIn(t, dir)
-	if err != nil {
-		t.Fatal(err)
+	s := NewSettings(cfg)
+	if s.Port() != 9123 {
+		t.Fatalf("settings port = %d, want 9123", s.Port())
 	}
-	if !cfg.HTTP.MDNS {
-		t.Fatal("http.mdns=true 应读为 true")
+	if err := s.SetColor("#112233"); err != nil {
+		t.Fatalf("旧配置上 SetColor：%v", err)
+	}
+	if err := s.SetPort(9200); err != nil {
+		t.Fatalf("旧配置上 SetPort：%v", err)
+	}
+	reloaded, err := loadIn(t, dir)
+	if err != nil {
+		t.Fatalf("保存设置后重新加载失败：%v", err)
+	}
+	if reloaded.HTTP.Port != 9200 || reloaded.Print.Color != "#112233" {
+		t.Fatalf("重新加载 = port %d color %q, want 9200/#112233", reloaded.HTTP.Port, reloaded.Print.Color)
 	}
 }
 

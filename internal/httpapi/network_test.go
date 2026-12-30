@@ -4,8 +4,36 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"path/filepath"
 	"testing"
+
+	"github.com/LuSrackhall/zhan_tie_dan/internal/config"
 )
+
+// legacyV0712MDNSConfig 是 v0.7.12 写过「使用 mDNS 主机名」开关的用户
+// config.json（http.mdns: true）。
+const legacyV0712MDNSConfig = `{
+  "//": "http.port：本机 HTTP 服务端口（桌面界面、API 与手机入口共用），修改后重启应用生效；http.mdns：是否用 mDNS 主机名（zhan-tie-dan.local）生成手机入口地址，默认 false，每个工作目录独立；print.template：当前模板；print.color：预印墨色（#RRGGBB，默认 #3F7F6E）。",
+  "http": {"port": 6680, "mdns": true},
+  "print": {"template": "simple-a4-hw", "color": "#3F7F6E"}
+}`
+
+// withLegacyV0712MDNSConfig 在测试数据目录写入 v0.7.12 风格 config.json，
+// 并用 config.LoadDir 的加载结果重建服务器配置与设置（模拟升级后首次启动）。
+func withLegacyV0712MDNSConfig(t *testing.T) func(*Options) {
+	return func(o *Options) {
+		path := filepath.Join(o.Config.DataDir, config.FileName)
+		if err := os.WriteFile(path, []byte(legacyV0712MDNSConfig), 0o600); err != nil {
+			t.Fatalf("写入旧版 config.json：%v", err)
+		}
+		cfg, err := config.LoadDir(o.Config.DataDir)
+		if err != nil {
+			t.Fatalf("v0.7.12 风格 config.json（含 http.mdns:true）应能正常加载：%v", err)
+		}
+		o.Config = cfg
+		o.Settings = config.NewSettings(cfg)
+	}
+}
 
 // decodeNetworkSetting 解析 GET/PUT /api/settings/network 响应。
 func decodeNetworkSetting(t *testing.T, body []byte) networkSettingJSON {
@@ -25,7 +53,7 @@ func TestNetworkSettingGet(t *testing.T) {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
 	got := decodeNetworkSetting(t, rec.Body.Bytes())
-	want := networkSettingJSON{Port: 6680, EffectivePort: 6680, PortSource: "config", RestartRequired: false, MDNS: false}
+	want := networkSettingJSON{Port: 6680, EffectivePort: 6680, PortSource: "config", RestartRequired: false}
 	if got != want {
 		t.Fatalf("body = %+v, want %+v", got, want)
 	}
@@ -80,124 +108,12 @@ func TestNetworkSettingPutSamePort(t *testing.T) {
 // TestNetworkSettingPutInvalidPort 覆盖非法端口：400 invalid_port 且不写文件。
 func TestNetworkSettingPutInvalidPort(t *testing.T) {
 	env := newTestEnv(t)
-	for _, body := range []string{`{"port":1023}`, `{"port":65536}`, `{"port":0}`} {
+	for _, body := range []string{`{"port":1023}`, `{"port":65536}`, `{"port":0}`, `{}`} {
 		rec := env.do(newJSONPut("/api/settings/network", body, loopbackAddr))
 		wantError(t, rec, http.StatusBadRequest, "invalid_port")
 	}
 	if _, err := os.Stat(env.configPath); !os.IsNotExist(err) {
 		t.Fatalf("非法端口不应写配置文件，stat err = %v", err)
-	}
-}
-
-// TestNetworkSettingPutEmptyRequest 覆盖 port 与 mdns 都缺省的请求：400 invalid_request。
-func TestNetworkSettingPutEmptyRequest(t *testing.T) {
-	env := newTestEnv(t)
-	rec := env.do(newJSONPut("/api/settings/network", `{}`, loopbackAddr))
-	wantError(t, rec, http.StatusBadRequest, "invalid_request")
-}
-
-// TestNetworkSettingPutMDNS 覆盖 mDNS 开关：GET 默认 false，PUT {"mdns":true}
-// → 200 且 mdns=true 并写入 config.json，再 PUT {"mdns":false} 回 false；
-// 响应同时带 mdns_active/mdns_error。
-func TestNetworkSettingPutMDNS(t *testing.T) {
-	active := false
-	errMsg := ""
-	var env *testEnv
-	env = newTestEnv(t, func(o *Options) {
-		o.MDNSStatus = func() (bool, string) { return active, errMsg }
-		// 模拟 worksvc 回调：保存 mdns 后同步广播启停。
-		o.OnNetworkSettingChanged = func() { active = env.srv.settings.MDNS() }
-	})
-	rec := env.do(newRequest(http.MethodGet, "/api/settings/network", "", loopbackAddr))
-	if got := decodeNetworkSetting(t, rec.Body.Bytes()); got.MDNS || got.MDNSActive || got.MDNSError != "" {
-		t.Fatalf("GET 默认 mdns 应为 false 且广播未运行：%+v", got)
-	}
-
-	rec = env.do(newJSONPut("/api/settings/network", `{"mdns":true}`, loopbackAddr))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
-	}
-	got := decodeNetworkSetting(t, rec.Body.Bytes())
-	if !got.MDNS || !got.MDNSActive || got.MDNSError != "" {
-		t.Fatalf("PUT mdns:true 响应 = %+v, want mdns=true mdns_active=true mdns_error=\"\"", got)
-	}
-	if !env.srv.settings.MDNS() {
-		t.Fatal("settings.MDNS() 应为 true")
-	}
-	data, err := os.ReadFile(env.configPath)
-	if err != nil {
-		t.Fatalf("config file not written: %v", err)
-	}
-	var doc map[string]any
-	if err := json.Unmarshal(data, &doc); err != nil {
-		t.Fatal(err)
-	}
-	httpDoc, _ := doc["http"].(map[string]any)
-	if httpDoc == nil || httpDoc["mdns"] != true {
-		t.Fatalf("config http.mdns = %v, want true", doc["http"])
-	}
-
-	rec = env.do(newJSONPut("/api/settings/network", `{"mdns":false}`, loopbackAddr))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
-	}
-	if got := decodeNetworkSetting(t, rec.Body.Bytes()); got.MDNS || got.MDNSActive || got.MDNSError != "" {
-		t.Fatalf("PUT mdns:false 响应 = %+v, want mdns=false mdns_active=false mdns_error=\"\"", got)
-	}
-	if env.srv.settings.MDNS() {
-		t.Fatal("settings.MDNS() 应为 false")
-	}
-}
-
-// TestNetworkSettingMDNSStartFailureFields 覆盖 F-3：广播启动失败时
-// GET/PUT /api/settings/network 返回 mdns_active=false 与 mdns_error 原因。
-func TestNetworkSettingMDNSStartFailureFields(t *testing.T) {
-	const reason = "mDNS 广播启动失败：bind udp4 0.0.0.0:5353: address already in use"
-	env := newTestEnv(t, func(o *Options) {
-		o.MDNSStatus = func() (bool, string) { return false, reason }
-		o.OnNetworkSettingChanged = func() {}
-	})
-	rec := env.do(newJSONPut("/api/settings/network", `{"mdns":true}`, loopbackAddr))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
-	}
-	got := decodeNetworkSetting(t, rec.Body.Bytes())
-	if !got.MDNS || got.MDNSActive || got.MDNSError != reason {
-		t.Fatalf("PUT 响应 = %+v, want mdns=true mdns_active=false mdns_error=%q", got, reason)
-	}
-	rec = env.do(newRequest(http.MethodGet, "/api/settings/network", "", loopbackAddr))
-	got = decodeNetworkSetting(t, rec.Body.Bytes())
-	if !got.MDNS || got.MDNSActive || got.MDNSError != reason {
-		t.Fatalf("GET 响应 = %+v, want mdns=true mdns_active=false mdns_error=%q", got, reason)
-	}
-}
-
-// TestNetworkSettingPutMDNSOnlyEnvOverrideAllowed 覆盖 env 只锁端口：只改
-// mdns 的请求在 ZTD_HTTP_PORT 覆盖下仍成功；带 port 的仍 409 env_override。
-func TestNetworkSettingPutMDNSOnlyEnvOverrideAllowed(t *testing.T) {
-	env := newTestEnv(t, func(o *Options) { o.PortSource = "env" })
-	rec := env.do(newJSONPut("/api/settings/network", `{"mdns":true}`, loopbackAddr))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("只改 mdns 应 200，实际 %d %s", rec.Code, rec.Body.String())
-	}
-	if got := decodeNetworkSetting(t, rec.Body.Bytes()); !got.MDNS {
-		t.Fatal("mdns 应为 true")
-	}
-	rec = env.do(newJSONPut("/api/settings/network", `{"port":6700,"mdns":true}`, loopbackAddr))
-	wantError(t, rec, http.StatusConflict, "env_override")
-}
-
-// TestNetworkSettingPutCallsOnNetworkSettingChanged 覆盖保存成功后的回调。
-func TestNetworkSettingPutCallsOnNetworkSettingChanged(t *testing.T) {
-	calls := 0
-	env := newTestEnv(t, func(o *Options) { o.OnNetworkSettingChanged = func() { calls++ } })
-	rec := env.do(newJSONPut("/api/settings/network", `{"mdns":true}`, loopbackAddr))
-	if rec.Code != http.StatusOK || calls != 1 {
-		t.Fatalf("mdns 保存后回调 calls=%d, status=%d", calls, rec.Code)
-	}
-	rec = env.do(newJSONPut("/api/settings/network", `{"port":6700}`, loopbackAddr))
-	if rec.Code != http.StatusOK || calls != 2 {
-		t.Fatalf("port 保存后回调 calls=%d, status=%d", calls, rec.Code)
 	}
 }
 
@@ -237,4 +153,44 @@ func TestNetworkSettingPutLoopbackOnly(t *testing.T) {
 	env := newTestEnv(t)
 	rec := env.do(newJSONPut("/api/settings/network", `{"port":6700}`, lanAddr))
 	wantError(t, rec, http.StatusForbidden, "loopback_required")
+}
+
+// TestNetworkSettingLegacyV0712MDNSConfig 锁定向后兼容：v0.7.12 写过 mDNS
+// 开关的 config.json（http.mdns: true）在 v0.7.14 移除 mDNS 后仍能正常
+// 启动；/api/settings/network 不再返回 mdns* 字段，旧配置上的设置写回照常。
+func TestNetworkSettingLegacyV0712MDNSConfig(t *testing.T) {
+	env := newTestEnv(t, withLegacyV0712MDNSConfig(t))
+	rec := env.do(newRequest(http.MethodGet, "/api/settings/network", "", loopbackAddr))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	got := decodeNetworkSetting(t, rec.Body.Bytes())
+	want := networkSettingJSON{Port: 6680, EffectivePort: 6680, PortSource: "config", RestartRequired: false}
+	if got != want {
+		t.Fatalf("body = %+v, want %+v", got, want)
+	}
+	var raw map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+		t.Fatalf("decode raw body: %v", err)
+	}
+	for _, key := range []string{"mdns", "mdns_active", "mdns_error"} {
+		if _, ok := raw[key]; ok {
+			t.Fatalf("/api/settings/network 不应再返回 %s 字段：%s", key, rec.Body.String())
+		}
+	}
+
+	rec = env.do(newJSONPut("/api/settings/network", `{"port":6700}`, loopbackAddr))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if got := decodeNetworkSetting(t, rec.Body.Bytes()); !got.RestartRequired || got.Port != 6700 {
+		t.Fatalf("PUT body = %+v, want port 6700 restart_required=true", got)
+	}
+	reloaded, err := config.LoadDir(env.srv.cfg.DataDir)
+	if err != nil {
+		t.Fatalf("保存端口后重新加载 config.json：%v", err)
+	}
+	if reloaded.HTTP.Port != 6700 {
+		t.Fatalf("reloaded port = %d, want 6700", reloaded.HTTP.Port)
+	}
 }

@@ -2,7 +2,6 @@ package netinfo
 
 import (
 	"errors"
-	"fmt"
 	"net"
 	"testing"
 )
@@ -258,63 +257,6 @@ func TestLANIPv4sWiring(t *testing.T) {
 	}
 }
 
-// TestLANIPv4sWithIfaceWiring 验证带网卡的候选列表与 LANInterfaceFor：
-// 排序与 LANIPv4s 一致并保留网卡名；非候选地址、网卡不存在时报错。
-func TestLANIPv4sWithIfaceWiring(t *testing.T) {
-	oldCollect, oldProbe, oldByName := collectIPv4s, defaultRouteProbe, interfaceByName
-	t.Cleanup(func() { collectIPv4s, defaultRouteProbe, interfaceByName = oldCollect, oldProbe, oldByName })
-
-	collectIPv4s = func() []ifaceIPv4 {
-		return []ifaceIPv4{
-			testAddr("en0", "192.168.1.5/24"),
-			testAddr("en1", "10.8.8.14/22"),
-			testAddr("bridge100", "192.168.139.3/23"),
-		}
-	}
-	defaultRouteProbe = func() net.IP { return net.ParseIP("10.8.8.14") }
-	en1 := &net.Interface{Index: 5, Name: "en1", Flags: net.FlagUp | net.FlagMulticast}
-	interfaceByName = func(name string) (*net.Interface, error) {
-		if name == "en1" {
-			return en1, nil
-		}
-		return nil, fmt.Errorf("no such interface: %s", name)
-	}
-
-	cands, err := LANIPv4sWithIface()
-	if err != nil {
-		t.Fatalf("LANIPv4sWithIface: %v", err)
-	}
-	want := []LANIPv4Candidate{
-		{IP: net.ParseIP("10.8.8.14"), Iface: "en1"},
-		{IP: net.ParseIP("192.168.1.5"), Iface: "en0"},
-	}
-	if len(cands) != len(want) {
-		t.Fatalf("候选 = %+v, want %+v", cands, want)
-	}
-	for i, w := range want {
-		if !cands[i].IP.Equal(w.IP) || cands[i].Iface != w.Iface {
-			t.Fatalf("候选[%d] = %+v, want %+v", i, cands[i], w)
-		}
-	}
-
-	iface, err := LANInterfaceFor(net.ParseIP("10.8.8.14"))
-	if err != nil || iface != en1 {
-		t.Fatalf("LANInterfaceFor(10.8.8.14) = %v, %v, want en1", iface, err)
-	}
-	if _, err := LANInterfaceFor(net.ParseIP("192.168.99.99")); err == nil {
-		t.Fatal("非候选地址应报错")
-	}
-	if _, err := LANInterfaceFor(net.ParseIP("192.168.1.5")); err == nil {
-		t.Fatal("接口查询失败应报错")
-	}
-
-	collectIPv4s = func() []ifaceIPv4 { return nil }
-	defaultRouteProbe = func() net.IP { return nil }
-	if _, err := LANIPv4sWithIface(); !errors.Is(err, ErrNoLAN) {
-		t.Fatalf("空候选 err = %v, want ErrNoLAN", err)
-	}
-}
-
 func TestRankOrderAndDedupe(t *testing.T) {
 	got := rank([]net.IP{
 		net.ParseIP("100.64.3.4"),  // 非私网，最后
@@ -340,17 +282,5 @@ func TestURLFor(t *testing.T) {
 	}
 	if got, want := URLFor(net.ParseIP("::1"), 6680), "http://[::1]:6680/m"; got != want {
 		t.Fatalf("URLFor v6 = %q, want %q", got, want)
-	}
-}
-
-func TestURLForHost(t *testing.T) {
-	if MDNSHostname != "zhan-tie-dan.local" {
-		t.Fatalf("MDNSHostname = %q, want zhan-tie-dan.local", MDNSHostname)
-	}
-	if got, want := URLForHost(MDNSHostname, 6680), "http://zhan-tie-dan.local:6680/m"; got != want {
-		t.Fatalf("URLForHost = %q, want %q", got, want)
-	}
-	if got, want := URLForHost("::1", 6680), "http://[::1]:6680/m"; got != want {
-		t.Fatalf("URLForHost v6 = %q, want %q", got, want)
 	}
 }
