@@ -2,13 +2,14 @@
 // 模板设置：切换当前模板（只影响之后新建）、编辑字段标签、设置预印颜色、查看八个模板的版式预览。
 
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { ApiError, type TemplateInfo } from "../api";
+import { ApiError, type MarginLimit, type Margins, type TemplateInfo } from "../api";
 import LabelSettings from "../components/LabelSettings.vue";
+import MarginSettings from "../components/MarginSettings.vue";
 import TemplatePicker from "../components/TemplatePicker.vue";
 import { PAGE_H, PAGE_W, renderSlipSketch } from "../sketch";
 import { DEFAULT_PRINT_COLOR, useTemplateSettings } from "../templates";
 
-const { settings, busy, color, loadError, refresh, switchTemplate, saveLabels, saveColor } =
+const { settings, busy, color, loadError, refresh, switchTemplate, saveLabels, saveMargins, saveColor } =
   useTemplateSettings();
 
 const selectedId = ref("");
@@ -78,7 +79,18 @@ const previewId = ref("");
 const previewTemplate = computed(() => templates.value.find((item) => item.id === previewId.value) ?? null);
 const previewSketch = computed(() => {
   const template = previewTemplate.value;
-  return template ? renderSlipSketch(template.id, template.fields, {}, color.value) : null;
+  return template ? renderSlipSketch(template.id, template.fields, {}, color.value, template.margins) : null;
+});
+
+// 当前选中模板的边距范围（按版式取接口下发的 margin_limits）。
+const marginTarget = computed<{ template: TemplateInfo; limits: MarginLimit } | null>(() => {
+  const template = selected.value;
+  if (!template) {
+    return null;
+  }
+  const key = template.id.startsWith("standard-a4-") ? "standard" : "simple";
+  const limits = settings.value?.margin_limits[key];
+  return limits ? { template, limits } : null;
 });
 
 function onPreviewKeydown(event: KeyboardEvent): void {
@@ -125,6 +137,17 @@ async function save(id: string, labels: Record<string, string>): Promise<void> {
     actionError.value = err instanceof ApiError ? err.message : "保存标签失败，请稍后重试";
   }
 }
+
+async function saveMarginsFor(id: string, margins: Margins): Promise<void> {
+  notice.value = "";
+  actionError.value = "";
+  try {
+    await saveMargins(id, margins);
+    notice.value = "边距已保存；预览与之后打印的 PDF 立即生效。";
+  } catch (err) {
+    actionError.value = err instanceof ApiError ? err.message : "保存边距失败，请稍后重试";
+  }
+}
 </script>
 
 <template>
@@ -132,7 +155,7 @@ async function save(id: string, labels: Record<string, string>): Promise<void> {
     <header class="panel-head">
       <h2>模板设置</h2>
       <p class="panel-sub">
-        当前模板决定之后新建的粘贴单用哪张版式；标签可按模板改写，改完立即在纸面与表单上生效。
+        当前模板决定之后新建的粘贴单用哪张版式；标签可按模板改写，边距可按模板调整（mm），改完立即在纸面与表单上生效。
       </p>
     </header>
 
@@ -200,6 +223,16 @@ async function save(id: string, labels: Record<string, string>): Promise<void> {
           :template="selected"
           :busy="busy"
           @save="save(selected.id, $event)"
+        />
+      </section>
+
+      <section v-if="marginTarget" class="settings-block">
+        <MarginSettings
+          :key="'margin-' + marginTarget.template.id"
+          :template="marginTarget.template"
+          :limits="marginTarget.limits"
+          :busy="busy"
+          @save="saveMarginsFor(marginTarget.template.id, $event)"
         />
       </section>
     </div>

@@ -13,12 +13,10 @@ import (
 // 1601 版扫描件重做：大幅粘贴区之下是「事由」行，再之下是金额行——左侧
 // 「金额（大写）」标签格、中间 11 个单位格（单位字预印在固定锚点，黑色大写
 // 字符右对齐紧邻其左、同一基线横向排列，仅「亿」左与「分」右画竖线）、右侧
-// 「合计金额 ￥ 小写 元」；表格外下方是签字区（rb 三栏 / hw 四栏）。
+// 「合计金额 ￥ 小写 元」；表格外下方是签字区（rb 三栏 / hw 四栏）。表格
+// 外框（版心）由四边边距决定，默认边距的唯一真源是 template.DefaultMargins
+// （现状几何：marginX 12、formY 26、formH 148）。
 const (
-	standardMarginX = 12.0
-	standardFormY   = 26.0
-	standardFormH   = 148.0
-
 	standardLabelW  = 30.0 // 「事由」「金额（大写）」标签格宽度
 	standardTotalW  = 62.0 // 「合计金额」格宽度
 	standardReasonH = 16.0 // 事由行（摘要两行）
@@ -33,14 +31,14 @@ const (
 	// standardCircledCrossStroke 是「⊗」的线宽（mm），圆直径取 0.75 字高。
 	standardCircledCrossStroke = 0.25
 
-	standardTitlePt       = 20.0
-	standardTitleLS       = 3.0
-	standardTitleBaseline = 194.5
-	standardSubBaseline   = 187.5 // 英文副标题基线
-	standardSubPt         = 8.0
-	standardSubLS         = 0.5
-	standardDateGap       = 6.5 // 日期行基线在表格上边线之上多少
-	standardSignGapY      = 9.0 // 签字区基线在表格下边线之下多少
+	standardTitlePt     = 20.0
+	standardTitleLS     = 3.0
+	standardTitleOffset = 20.5 // 标题基线在表格上边线之上多少（旧 194.5 − 174）
+	standardSubOffset   = 13.5 // 英文副标题基线在表格上边线之上多少（旧 187.5 − 174）
+	standardSubPt       = 8.0
+	standardSubLS       = 0.5
+	standardDateGap     = 6.5 // 日期行基线在表格上边线之上多少
+	standardSignGapY    = 9.0 // 签字区基线在表格下边线之下多少
 
 	// standardDateLabelMaxW 是日期标签位的宽度（mm）：标签（含冒号）超出时截断为
 	// 省略号。labelPt 的全角字宽实测 3.88mm，最长合法覆盖（template.MaxLabelRunes
@@ -66,15 +64,29 @@ type standardLayout struct {
 	Cells       [len(rmb.CellUnits)]Rect // 11 个单位小格，与 rmb.CellUnits 对齐
 	Total       Rect                     // 「合计金额」格
 
-	DateBaseline float64
-	SignBaseline float64
-	Sigs         []Rect // 签字栏位（基线见 SignBaseline），数量随变体为 3 或 4
+	DateBaseline  float64
+	TitleBaseline float64
+	SubBaseline   float64
+	SignBaseline  float64
+	Sigs          []Rect // 签字栏位（基线见 SignBaseline），数量随变体为 3 或 4
 }
 
-// newStandardLayout 计算标准版的版式几何。sigCount 是签字栏数：rb 变体 3
-// （报销人、复核、批准），hw 变体 4（经办人、证明人、复核、批准），各栏等宽。
+// newStandardLayout 计算标准版在默认边距下的版式几何（测试与默认路径用）。
+// sigCount 是签字栏数：rb 变体 3（报销人、复核、批准），hw 变体 4
+// （经办人、证明人、复核、批准），各栏等宽。
 func newStandardLayout(sigCount int) standardLayout {
-	form := Rect{X: standardMarginX, Y: standardFormY, W: PageW - 2*standardMarginX, H: standardFormH}
+	return newStandardLayoutWithMargins(sigCount, template.Margins{})
+}
+
+// newStandardLayoutWithMargins 计算标准版在给定四边边距下的版式几何。
+// 零值 Margins 表示使用标准版默认边距。表格外框（版心）距纸张四边
+// m.Left/m.Right/m.Top/m.Bottom，标题/副标题/日期基线在表格上边线之上、
+// 签字基线在表格下边线之下，随表格边线联动。
+func newStandardLayoutWithMargins(sigCount int, m template.Margins) standardLayout {
+	if m.IsZero() {
+		m = template.DefaultMargins(template.StandardA4HW)
+	}
+	form := Rect{X: m.Left, Y: m.Bottom, W: PageW - m.Left - m.Right, H: PageH - m.Top - m.Bottom}
 	reasonY := form.Y + standardAmountH
 	pasteY := reasonY + standardReasonH
 	cellsX := form.X + standardLabelW
@@ -94,8 +106,10 @@ func newStandardLayout(sigCount int) standardLayout {
 		AmountLabel: Rect{X: form.X, Y: form.Y, W: standardLabelW, H: standardAmountH},
 		Total:       Rect{X: totalX, Y: form.Y, W: standardTotalW, H: standardAmountH},
 
-		DateBaseline: form.Top() + standardDateGap,
-		SignBaseline: signBaseline,
+		TitleBaseline: form.Top() + standardTitleOffset,
+		SubBaseline:   form.Top() + standardSubOffset,
+		DateBaseline:  form.Top() + standardDateGap,
+		SignBaseline:  signBaseline,
 	}
 	for i := range lay.Cells {
 		lay.Cells[i] = Rect{X: cellsX + float64(i)*cellW, Y: form.Y, W: cellW, H: standardAmountH}
@@ -123,7 +137,7 @@ func drawStandard(g *Generator, slip Slip) *canvas.Canvas {
 	if _, ok := template.Field(tmpl, template.FieldWitness); ok {
 		sigCount = 4
 	}
-	lay := newStandardLayout(sigCount)
+	lay := newStandardLayoutWithMargins(sigCount, slip.Margins)
 	labels := resolvedLabels(slip.TemplateID, slip.Labels)
 
 	g.standardFrame(ctx, lay)
@@ -151,8 +165,8 @@ func (g *Generator) standardFrame(ctx *canvas.Context, lay standardLayout) {
 // 字段的模板在日期行中部（日期空位结束 + sigGap + standardPayeeGapFromDate）
 // 印「<收款方标签>：<值>」，不紧贴日期、不与右侧附件数重叠。
 func (g *Generator) standardHeader(ctx *canvas.Context, lay standardLayout, tmpl template.Template, labels map[string]string, slip Slip) {
-	g.drawTitle(ctx, "原始凭证粘贴单", PageW/2, standardTitleBaseline, standardTitlePt, standardTitleLS)
-	drawPreText(ctx, g.preLatin(standardSubPt), "PASTE THE ORIGINAL RECEIPT", PageW/2, standardSubBaseline, standardSubLS, canvas.Center)
+	g.drawTitle(ctx, "原始凭证粘贴单", lay.Form.CenterX(), lay.TitleBaseline, standardTitlePt, standardTitleLS)
+	drawPreText(ctx, g.preLatin(standardSubPt), "PASTE THE ORIGINAL RECEIPT", lay.Form.CenterX(), lay.SubBaseline, standardSubLS, canvas.Center)
 
 	label := g.pre(labelPt, canvas.FontRegular)
 	x := lay.Form.X + drawDateLabel(ctx, label, labels[template.FieldDate], lay.Form.X, lay.DateBaseline, standardDateLabelMaxW, canvas.Left) + sigGap

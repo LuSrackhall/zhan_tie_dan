@@ -13,8 +13,9 @@ const defaultSlipEventsHeartbeat = 25 * time.Second
 
 // 粘贴单变更动作，与前端 slips-changed 事件的 data.action 对应。
 const (
-	slipEventCreated = "created"
-	slipEventVoided  = "voided"
+	slipEventCreated         = "created"
+	slipEventVoided          = "voided"
+	slipEventTemplateChanged = "template_changed"
 )
 
 // slipEvent 是 SSE 推送的粘贴单变更事件。客户端只把它当作“列表需要刷新”

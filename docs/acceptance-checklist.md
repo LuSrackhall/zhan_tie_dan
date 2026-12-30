@@ -376,6 +376,19 @@ python3 -I scripts/package-acceptance.py --tag v0.0.0 \
 | U-5 | 手机（iOS / Android 12+）与电脑同一 Wi-Fi 扫码 | 能解析 `zhan-tie-dan.local` 并打开 `/m` | **未实测（无 iOS / Android 12+ 真机）**。同机自动化等价验证（2026-12-30，macOS 27.3，en1 10.8.10.110）：`TestAdvertiserRealMulticastQuery` 通过——绑定首选 IP 所在网卡向 224.0.0.251:5353 发真实 mDNS A 查询，收到 `zhan-tie-dan.local → 10.8.10.110` 应答。已知限制：较旧 Android、开启 AP 隔离/组播过滤/部分 VPN 的网络可能无法解析 `.local`，此时关闭开关回退 IP 地址（README / deployment-windows 已注明）。 |
 | U-6 | 重启应用 / IP 变化后，用已打印的旧海报扫码 | 仍可打开（mDNS 现场解析到新 IP） | **真机重启/IP 变化实测：未做**（无 iOS / Android 真机，未改 DHCP）。自动化等价验证：`mdnsadv` 单测覆盖 IP 变化时旧地址 TTL=0 goodbye + 新地址 announce、Stop 发送 goodbye、首选 IP 换网卡时在新网卡重建监听并 goodbye/announce、找不到网卡时下周期重查；真实组播测试覆盖 Stop 后不再应答。缓存失效后客户端重新查询即可解析到新 IP。 |
 
+## V. 同字段模板样式切换 + 每模板四边边距（v0.7.13）
+
+> 目标：确认有效粘贴单可在字段 key 集合完全相同的模板间只换版式（字段值原样保留），以及每个模板可独立调整四边边距（默认=现状；改后 PDF 与前端示意同步）。
+
+| 编号 | 步骤 | 预期结果 | 实测结果 |
+| --- | --- | --- | --- |
+| V-1 | 列表行「换样式」：有效单点击 `.row-switch-btn` 弹 `.switch-style-dialog` | 弹窗含单号、当前模板 → 目标模板名与「字段内容不变」说明；确认后行模板标签/右侧预览 PDF/打印按新版式渲染并提示成功，字段值（摘要/经办人/金额/日期/附件数/证明人）全部保留；SSE 发布 `template_changed` | 自动化（2026-12-30，macOS 27.3，`acceptance-headless.mjs` 第 20 步）：通过——有效单行 `.row-switch-btn` 打开 `.switch-style-dialog`（含单号、「简明粘贴单（经办人+证明人）→ 标准粘贴单（经办人+证明人）」与「字段内容不变」）；确认后行 `.template-tag` 变为标准模板名、`.list-notice` 提示成功、右侧预览 canvas 非白重新渲染（非白占比 0.002）；API：`POST /api/slips` 带 `switchable_templates=[standard-a4-hw]`，`PUT /api/slips/{id}/template` 200 后 template_id/template_name/fields 换新且 summary/handler/amount_cents/amount_upper/slip_date/attachments/extra.witness 逐项不变、切回 200；`template_switch_test.go` 覆盖 SSE `template_changed` 与 PDF 按新模板边距渲染。 |
+| V-2 | 取消 / Esc / 点遮罩关闭弹窗 | 取消、Esc、点遮罩均不产生任何改动（API 数据与行模板标签不变） | 自动化（2026-12-30，macOS 27.3，`acceptance-headless.mjs` 第 20 步）：通过——取消 / Esc / 点遮罩三种方式均关闭弹窗，且 API 与行模板标签保持原模板不变。 |
+| V-3 | 字段集合不同的模板不可互切 | 界面无入口（`switchable_templates` 仅同字段搭档）；`PUT /api/slips/{id}/template` 返回 409 `incompatible_template`（中文 detail）；未注册 400 `invalid_template`、不存在 404 | 自动化（2026-12-30，macOS 27.3，`acceptance-headless.mjs` 第 20 步 + Go 单测）：通过——`PUT` 切 `standard-a4-rb` 返回 409 `incompatible_template`；界面只给同字段搭档入口（`switchable_templates` 仅含同字段集合模板）；未注册模板 400 `invalid_template`、不存在单 404、空 template_id 400（`template_switch_test.go`）。 |
+| V-4 | 已作废单不可切换 | 作废单行无「换样式」按钮、`switchable_templates` 为 `[]`；API 409 `not_active` | 自动化（2026-12-30，macOS 27.3，`acceptance-headless.mjs` 第 20 步 + Go 单测）：通过——作废单行无 `.row-switch-btn`；API 切换作废单返回 409 `not_active`（`template_switch_test.go` / `TestSwitchSlipTemplateRejections`）。 |
+| V-5 | 模板设置页四边边距 | 默认值=现状（不改时版式零变化）；改四边保存后模板卡缩略图/空白预览/新建表单右侧示意/PDF 同步按新边距渲染（sketch 外框随 left/right/top/bottom 变化）；「恢复默认」回落到现状；越界输入被拒（400 `invalid_margins` 中文原因）且保存按钮禁用；每模板独立（改 A 不影响 B）；`print.margins` 等于默认时删除该条 | 自动化（2026-12-30，macOS 27.3，`acceptance-headless.mjs` 第 21 步 + Go 单测）：通过——8 模板默认 `margins == default_margins`（simple top=30、standard top=36）、顶层 `margin_limits` 含 simple/standard 的 min/max/min_form_width/min_form_height；`PUT /api/settings/template-margins` simple-a4-hw `{20,16,34,30}` → 200 生效且其它模板仍默认，越界 top=10 → 400 `invalid_margins`（含「上边距」）、未知模板 400 `invalid_template`；界面 `.margin-row` 4 输入 20/16/34/30，模板卡与空白预览 sketch 外框 x=20,y=34,w=261,h=146，上边距填 10 →「上边距不能小于 22mm」且保存禁用，恢复默认 → 12/12/30/26、外框 x=12,y=30,w=273,h=154，保存 →「边距已保存；预览与之后打印的 PDF 立即生效。」且新建表单示意 sketch 同步；`settings_test.go` 覆盖 config.json 写入/重载/等于默认时删除、标签保存保留边距、每模板独立；`template_margins_test.go` 覆盖 PDF 按配置边距渲染。 |
+| V-6 | 回归 | 默认边距下 PDF 几何与 v0.7.12 逐项一致（既有 pdfgen 几何测试全过）；旧 `config.json` 无 `print.margins` 零迁移；`print.margins` 未知模板键报错、非法数值条目回落默认；`ValidateFile` 同口径 | 自动化（Go 单测，2026-12-30）：通过——`go test -count=1 ./internal/template ./internal/slip ./internal/store ./internal/config ./internal/pdfgen ./internal/httpapi` 全 ok；默认/零值边距几何与 v0.7.12 逐项一致（`pdfgen/margins_test.go` 零值与默认等价断言，既有 `drawers_test.go` 几何断言改从 `template.DefaultMargins` 推导）；旧 `config.json` 无 `print.margins` → `Print.Margins == nil` 零迁移；`print.margins` 未知模板键报错、非法数值/缺边条目回落默认、`ValidateFile` 同口径（`config_test.go`）。 |
+
 ## 结果汇总
 
 | 分区 | 通过 | 失败 | 备注 |
@@ -401,6 +414,7 @@ python3 -I scripts/package-acceptance.py --tag v0.0.0 \
 | S 模板设置空白模板预览 | | | |
 | T 标准粘贴单版式微调 | | | |
 | U mDNS 手机入口 | | | |
+| V 同字段模板样式切换 + 每模板四边边距 | | | |
 
 验收结论：☐ 通过　☐ 有条件通过（附问题清单）　☐ 不通过
 

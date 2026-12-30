@@ -17,11 +17,31 @@ export interface FieldDef {
   unit?: string;
 }
 
-/** 一个内置模板：稳定 ID、显示名与字段清单。 */
+/** 四边边距（mm）：表格外框（版心）距纸张四边的距离。 */
+export interface Margins {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+/** 某版式的边距范围与版心最小尺寸（mm），由 GET /api/settings/template 下发。 */
+export interface MarginLimit {
+  min: Margins;
+  max: Margins;
+  min_form_width: number;
+  min_form_height: number;
+}
+
+/** 一个内置模板：稳定 ID、显示名与字段清单，及当前生效/默认的四边边距。 */
 export interface TemplateInfo {
   id: string;
   name: string;
   fields: FieldDef[];
+  /** 当前生效的四边边距（mm）。 */
+  margins: Margins;
+  /** 该模板的默认边距（mm，= 现状几何）。 */
+  default_margins: Margins;
 }
 
 /**
@@ -41,12 +61,14 @@ export interface TemplateSettings {
   summary_max_runes: number;
   /** 姓名类字段（经办人、证明人等模板专有字段）的字符数上限（按码点计，空白也算字）。 */
   name_max_runes: number;
+  /** 按版式（simple / standard）下发的边距范围与版心最小尺寸。 */
+  margin_limits: Record<string, MarginLimit>;
 }
 
 /** 粘贴单 API 表示（与 internal/httpapi 的 slipJSON 对应）。 */
 export interface Slip {
   id: string;
-  /** 建单时绑定的模板；之后永不更改，渲染与字段定义都按它来。 */
+  /** 当前模板：建单时绑定；有效单可在字段 key 集合完全相同的模板间切换（只改版式）。 */
   template_id: string;
   template_name: string;
   summary: string;
@@ -68,6 +90,8 @@ export interface Slip {
   extra: Record<string, string>;
   /** 该单绑定模板的字段定义（标签已应用覆盖）。 */
   fields: FieldDef[];
+  /** 有效单可切换的同字段模板（作废单为空数组）。 */
+  switchable_templates: { id: string; name: string }[];
   pdf_url: string;
 }
 
@@ -302,6 +326,18 @@ export function voidSlip(slip: Slip): Promise<Slip> {
   });
 }
 
+/**
+ * 把有效粘贴单切换到同字段集合的另一模板（只改版式，字段值原样保留）。
+ * 作废单 409 not_active、字段集合不同 409 incompatible_template、未注册 400 invalid_template。
+ */
+export function switchSlipTemplate(slipId: string, templateId: string): Promise<Slip> {
+  return requestJSON(`/api/slips/${encodeURIComponent(slipId)}/template`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ template_id: templateId }),
+  });
+}
+
 /** 拉取粘贴单 PDF 的原始字节，供 PDF.js 渲染（预览与打印同一份数据）。 */
 export async function fetchSlipPDF(slip: Slip): Promise<ArrayBuffer> {
   let res: Response;
@@ -374,6 +410,15 @@ export function setTemplateLabels(
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ template: templateId, labels }),
+  });
+}
+
+/** 保存某模板的四边边距（mm）；等于默认值时清除覆盖。返回更新后的模板。 */
+export function setTemplateMargins(templateId: string, margins: Margins): Promise<TemplateInfo> {
+  return requestJSON("/api/settings/template-margins", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ template: templateId, margins }),
   });
 }
 

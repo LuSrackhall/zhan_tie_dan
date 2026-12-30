@@ -51,6 +51,10 @@ var (
 	ErrFieldRequired = errors.New("必填项未填")
 	// ErrFieldTooLong 表示经办人或模板专有字段超出长度上限。
 	ErrFieldTooLong = errors.New("字段内容过长")
+	// ErrIncompatibleTemplate 表示目标模板的字段 key 集合与当前模板不同，不能切换。
+	ErrIncompatibleTemplate = errors.New("目标模板与当前模板的字段不一致，不能切换")
+	// ErrSwitchNotActive 表示只有有效状态的粘贴单才能切换模板。
+	ErrSwitchNotActive = errors.New("只有有效状态的粘贴单才能切换模板")
 )
 
 const (
@@ -77,7 +81,8 @@ const (
 )
 
 // Slip 是一张已持久化的粘贴单。VoidedAt 仅在作废后非空。
-// TemplateID 在建单时绑定，之后永不更改；Attachments 为 nil 表示未填
+// TemplateID 在建单时绑定；有效单可在字段 key 集合完全相同的模板间切换
+// （只改版式，字段值原样保留），已作废单不可改。Attachments 为 nil 表示未填
 // （旧数据）；Extra 是模板专有字段值（旧数据为空 map）。
 // AmountCents 与 SlipDate 为 nil 表示未填（旧数据），日期存储格式为
 // YYYY-MM-DD，读出时为零时 UTC。

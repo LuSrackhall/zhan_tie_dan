@@ -696,3 +696,146 @@ func TestPortSource(t *testing.T) {
 		t.Fatalf("PortSource() = %q, want %q", got, PortSourceEnv)
 	}
 }
+
+// TestSettingsMarginsDefaults 未保存边距时按模板回落到默认边距。
+func TestSettingsMarginsDefaults(t *testing.T) {
+	s := NewSettings(Config{Print: Print{Template: TemplateSimpleHW}})
+	if got, want := s.Margins(TemplateSimpleHW), template.DefaultMargins(TemplateSimpleHW); got != want {
+		t.Fatalf("Margins(simple) = %+v，期望默认 %+v", got, want)
+	}
+	if got, want := s.Margins(TemplateStandardHW), template.DefaultMargins(TemplateStandardHW); got != want {
+		t.Fatalf("Margins(standard) = %+v，期望默认 %+v", got, want)
+	}
+	if got := s.Margins("no-such-template"); !got.IsZero() {
+		t.Fatalf("Margins(未注册) = %+v，期望零值", got)
+	}
+}
+
+// TestSettingsSetMarginsPersists 保存边距写回 config.json 的 print.margins，
+// 保留注释、其它 print 字段与标签；reload 命中；等于默认时删除该条；
+// 每模板独立。
+func TestSettingsSetMarginsPersists(t *testing.T) {
+	path := newSettingsFile(t, `{"//":"注释","http":{"port":9000},"print":{"template":"simple-a4-hw","labels":{"simple-a4-rb":{"handler":"报销人"}}}}`)
+	s := NewSettings(Config{
+		HTTP:     HTTP{Port: 9000},
+		Print:    Print{Template: TemplateSimpleHW, Labels: map[string]map[string]string{TemplateSimpleRB: {"handler": "报销人"}}},
+		FilePath: path,
+	})
+
+	custom := template.Margins{Left: 20, Right: 16, Top: 34, Bottom: 30}
+	if err := s.SetMargins(TemplateSimpleHW, custom); err != nil {
+		t.Fatalf("SetMargins: %v", err)
+	}
+	if got := s.Margins(TemplateSimpleHW); got != custom {
+		t.Fatalf("内存边距 = %+v，期望 %+v", got, custom)
+	}
+	print := printDoc(t, path)
+	margins, _ := print["margins"].(map[string]any)
+	entry, _ := margins[TemplateSimpleHW].(map[string]any)
+	want := map[string]any{"left": float64(20), "right": float64(16), "top": float64(34), "bottom": float64(30)}
+	if !reflect.DeepEqual(entry, want) {
+		t.Fatalf("print.margins.%s = %v，期望 %v", TemplateSimpleHW, entry, want)
+	}
+	if doc := readConfigDoc(t, path); doc["//"] != "注释" {
+		t.Fatalf("注释丢失：%v", doc["//"])
+	}
+	if print["template"] != TemplateSimpleHW || print["labels"] == nil {
+		t.Fatalf("其它 print 字段被破坏：%v", print)
+	}
+
+	// 另一模板独立保存，不影响已保存的 simple-a4-hw。
+	other := template.Margins{Left: 8, Right: 20, Top: 40, Bottom: 36}
+	if err := s.SetMargins(TemplateStandardHW, other); err != nil {
+		t.Fatalf("SetMargins(standard): %v", err)
+	}
+	if got := s.Margins(TemplateSimpleHW); got != custom {
+		t.Fatalf("改标准版影响了简明版：%+v", got)
+	}
+	if got := s.Margins(TemplateStandardHW); got != other {
+		t.Fatalf("标准版边距 = %+v", got)
+	}
+
+	// reload 后命中 config.json 的值。
+	cfg, err := LoadDir(filepath.Dir(path))
+	if err != nil {
+		t.Fatalf("LoadDir: %v", err)
+	}
+	if got := cfg.Print.Margins[TemplateSimpleHW]; got != custom {
+		t.Fatalf("reload simple-a4-hw = %+v，期望 %+v", got, custom)
+	}
+	if got := cfg.Print.Margins[TemplateStandardHW]; got != other {
+		t.Fatalf("reload standard-a4-hw = %+v，期望 %+v", got, other)
+	}
+
+	// 保存默认值：该条被删除（另一个仍是自定义）。
+	if err := s.SetMargins(TemplateSimpleHW, template.DefaultMargins(TemplateSimpleHW)); err != nil {
+		t.Fatalf("SetMargins(default): %v", err)
+	}
+	if got := s.Margins(TemplateSimpleHW); got != template.DefaultMargins(TemplateSimpleHW) {
+		t.Fatalf("恢复默认后内存边距 = %+v", got)
+	}
+	margins, _ = printDoc(t, path)["margins"].(map[string]any)
+	if _, exists := margins[TemplateSimpleHW]; exists {
+		t.Fatalf("恢复默认后 print.margins.%s 应删除：%v", TemplateSimpleHW, margins)
+	}
+	if _, exists := margins[TemplateStandardHW]; !exists {
+		t.Fatalf("另一模板的边距不应被删除：%v", margins)
+	}
+
+	// 全部恢复默认后 print.margins 键整体删除。
+	if err := s.SetMargins(TemplateStandardHW, template.DefaultMargins(TemplateStandardHW)); err != nil {
+		t.Fatalf("SetMargins(standard default): %v", err)
+	}
+	if _, exists := printDoc(t, path)["margins"]; exists {
+		t.Fatalf("全部默认时 print.margins 应删除：%v", printDoc(t, path))
+	}
+}
+
+// TestSettingsSetMarginsRejectsInvalid 非法边距返回 ErrInvalidMargins 且
+// 文件与内存不变；未知模板返回 ErrInvalidTemplate。
+func TestSettingsSetMarginsRejectsInvalid(t *testing.T) {
+	path := newSettingsFile(t, `{"print":{"template":"simple-a4-hw"}}`)
+	s := NewSettings(Config{Print: Print{Template: TemplateSimpleHW}, FilePath: path})
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	bad := []template.Margins{
+		{Left: 60, Right: 60, Top: 30, Bottom: 26}, // 左右组合超限
+		{Left: 12, Right: 12, Top: 10, Bottom: 26}, // 上边距小于下限
+		{Left: 12, Right: 12, Top: 80, Bottom: 80}, // 上下组合超限
+	}
+	for _, m := range bad {
+		err := s.SetMargins(TemplateSimpleHW, m)
+		if !errors.Is(err, ErrInvalidMargins) {
+			t.Errorf("SetMargins(%+v) = %v，期望 ErrInvalidMargins", m, err)
+		}
+		if got := s.Margins(TemplateSimpleHW); got != template.DefaultMargins(TemplateSimpleHW) {
+			t.Errorf("非法保存改动了内存边距：%+v", got)
+		}
+	}
+	after, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(before) != string(after) {
+		t.Errorf("非法保存改动了配置文件：\n%s", after)
+	}
+	if err := s.SetMargins("no-such-template", template.Margins{}); !errors.Is(err, ErrInvalidTemplate) {
+		t.Errorf("未知模板错误 = %v，期望 ErrInvalidTemplate", err)
+	}
+}
+
+// TestNewSettingsCopiesMargins NewSettings 深拷贝 cfg.Print.Margins，
+// 调用方后续修改原 map 不影响设置。
+func TestNewSettingsCopiesMargins(t *testing.T) {
+	cfg := Config{Print: Print{Template: TemplateSimpleHW, Margins: map[string]template.Margins{
+		TemplateSimpleHW: {Left: 20, Right: 16, Top: 34, Bottom: 30},
+	}}}
+	s := NewSettings(cfg)
+	cfg.Print.Margins[TemplateSimpleHW] = template.Margins{Left: 1, Right: 1, Top: 22, Bottom: 12}
+	if got := s.Margins(TemplateSimpleHW); got.Left != 20 {
+		t.Fatalf("NewSettings 未深拷贝 margins：%+v", got)
+	}
+}

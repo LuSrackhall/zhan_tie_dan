@@ -172,9 +172,14 @@ export function usePdfPages(slip: Ref<Slip | null>, container: Ref<HTMLElement |
     }, 250);
   }
 
-  // 按单据 ID 监听：列表刷新后同一张单据会换成新对象，但 PDF 不变，不必重取。
+  // 只在 id / template_id / updated_at 真正变化时重新拉取：列表刷新（focus /
+  // 可见性 / SSE）会把同一张单据换成新对象，但值不变时 PDF 不变，不能因此
+  // 卸载重取。多源 watch 按元素比较（单 getter 返回新数组会恒不相等）。
+  // 模板切换会同时改 template_id 与 updated_at，必须重取；边距是每模板设置
+  // （PUT /api/settings/template-margins 不推进 slip.updated_at），改边距后的
+  // 预览刷新靠切页重挂载/重新拉取，与这个 watch 无关。
   watch(
-    () => slip.value?.id,
+    [() => slip.value?.id, () => slip.value?.template_id, () => slip.value?.updated_at],
     () => {
       void load();
     },

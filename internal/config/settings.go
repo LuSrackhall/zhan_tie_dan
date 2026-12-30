@@ -17,11 +17,13 @@ import (
 // 设置写入的校验错误。调用方用 errors.Is 判别并映射为 400。
 var (
 	// ErrInvalidTemplate 表示模板 ID 未注册。
-	ErrInvalidTemplate = errors.New("未知的模板")
+	ErrInvalidTemplate = template.ErrInvalidTemplate
 	// ErrUnknownLabelField 表示标签覆盖的 key 不是该模板已声明的字段。
 	ErrUnknownLabelField = errors.New("标签覆盖包含未声明的字段")
 	// ErrInvalidLabel 表示标签值不合法（为空、超长或含换行/控制字符）。
 	ErrInvalidLabel = template.ErrInvalidLabel
+	// ErrInvalidMargins 表示四边边距不合法（非有限数、越界或版心过小）。
+	ErrInvalidMargins = template.ErrInvalidMargins
 	// ErrInvalidPort 表示 HTTP 端口不在允许范围（1024–65535）。
 	ErrInvalidPort = errors.New("端口不合法")
 	// ErrNoConfigPath 表示未配置 config.json 路径，无法持久化。
@@ -37,6 +39,7 @@ type Settings struct {
 	template string                       // 当前模板
 	color    string                       // 预印墨色（#RRGGBB）
 	labels   map[string]map[string]string // 模板 ID → 字段 key → 标签覆盖
+	margins  map[string]template.Margins  // 模板 ID → 四边边距覆盖（mm）
 	path     string                       // config.json 路径（Config.FilePath）
 }
 
@@ -62,7 +65,14 @@ func NewSettings(cfg Config) *Settings {
 		}
 		labels[id] = copied
 	}
-	return &Settings{port: cfg.HTTP.Port, mdns: cfg.HTTP.MDNS, template: current, color: color, labels: labels, path: cfg.FilePath}
+	margins := make(map[string]template.Margins, len(cfg.Print.Margins))
+	for id, m := range cfg.Print.Margins {
+		if m.IsZero() {
+			continue
+		}
+		margins[id] = m
+	}
+	return &Settings{port: cfg.HTTP.Port, mdns: cfg.HTTP.MDNS, template: current, color: color, labels: labels, margins: margins, path: cfg.FilePath}
 }
 
 // Template 返回当前模板 ID。
@@ -99,7 +109,7 @@ func (s *Settings) MDNS() bool {
 func (s *Settings) SetMDNS(enabled bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.persistLockedWithHTTP(s.template, s.labels, s.color, nil, &enabled); err != nil {
+	if err := s.persistLockedWithHTTP(s.template, s.labels, s.margins, s.color, nil, &enabled); err != nil {
 		return err
 	}
 	s.mdns = enabled
@@ -115,7 +125,7 @@ func (s *Settings) SetPort(port int) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.persistLockedWithHTTP(s.template, s.labels, s.color, &port, nil); err != nil {
+	if err := s.persistLockedWithHTTP(s.template, s.labels, s.margins, s.color, &port, nil); err != nil {
 		return err
 	}
 	s.port = port
@@ -130,7 +140,7 @@ func (s *Settings) SetTemplate(id string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.persistLocked(id, s.labels, s.color); err != nil {
+	if err := s.persistLocked(id, s.labels, s.margins, s.color); err != nil {
 		return err
 	}
 	s.template = id
@@ -146,7 +156,7 @@ func (s *Settings) SetColor(color string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.persistLocked(s.template, s.labels, normalized); err != nil {
+	if err := s.persistLocked(s.template, s.labels, s.margins, normalized); err != nil {
 		return err
 	}
 	s.color = normalized
@@ -193,26 +203,66 @@ func (s *Settings) SetLabels(templateID string, labels map[string]string) error 
 	if len(clean) > 0 {
 		next[templateID] = clean
 	}
-	if err := s.persistLocked(s.template, next, s.color); err != nil {
+	if err := s.persistLocked(s.template, next, s.margins, s.color); err != nil {
 		return err
 	}
 	s.labels = next
 	return nil
 }
 
-// persistLocked 把当前模板、预印颜色与标签覆盖写回 config.json：保留文件中的其他
+// Margins 返回某模板当前生效的四边边距：有保存的覆盖用覆盖，否则回落到
+// 该模板的默认边距（template.DefaultMargins）。
+func (s *Settings) Margins(templateID string) template.Margins {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if m, ok := s.margins[templateID]; ok {
+		return m
+	}
+	return template.DefaultMargins(templateID)
+}
+
+// SetMargins 校验并持久化某模板的四边边距：模板必须已注册；边距须通过
+// template.ValidateMargins（非有限数、逐边越界或版心过小都拒绝）。等于默认
+// 边距时从 config.json 的 print.margins 删除该条（回落默认），否则写入该条。
+// 写回失败时内存设置保持不变。
+func (s *Settings) SetMargins(templateID string, m template.Margins) error {
+	if !template.Valid(templateID) {
+		return fmt.Errorf("%w：%q（可选 %s）", ErrInvalidTemplate, templateID, templateChoices)
+	}
+	if err := template.ValidateMargins(templateID, m); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next := make(map[string]template.Margins, len(s.margins)+1)
+	for id, existing := range s.margins {
+		next[id] = existing
+	}
+	if m == template.DefaultMargins(templateID) {
+		delete(next, templateID)
+	} else {
+		next[templateID] = m
+	}
+	if err := s.persistLocked(s.template, s.labels, next, s.color); err != nil {
+		return err
+	}
+	s.margins = next
+	return nil
+}
+
+// persistLocked 把当前模板、标签覆盖、边距覆盖、预印颜色写回 config.json：保留文件中的其他
 // 字段（含「//」注释与手工调整的端口），写入同目录临时文件后 rename 原子
 // 替换。旧版的 print.style 键在写回时删除——迁移完成后不再保留旧键，
 // 避免新版本读回时与 print.template 冲突。文件不存在时按默认结构重建
 // （http.port 取当前配置端口）。
-func (s *Settings) persistLocked(current string, labels map[string]map[string]string, color string) error {
-	return s.persistLockedWithHTTP(current, labels, color, nil, nil)
+func (s *Settings) persistLocked(current string, labels map[string]map[string]string, margins map[string]template.Margins, color string) error {
+	return s.persistLockedWithHTTP(current, labels, margins, color, nil, nil)
 }
 
 // persistLockedWithHTTP 与 persistLocked 相同；port 非空时强制更新
 // doc["http"]["port"]（SetPort 专用），mdns 非空时强制更新
 // doc["http"]["mdns"]（SetMDNS 专用），否则保留文件中的原值。
-func (s *Settings) persistLockedWithHTTP(current string, labels map[string]map[string]string, color string, port *int, mdns *bool) error {
+func (s *Settings) persistLockedWithHTTP(current string, labels map[string]map[string]string, margins map[string]template.Margins, color string, port *int, mdns *bool) error {
 	if s.path == "" {
 		return fmt.Errorf("%w，无法保存设置", ErrNoConfigPath)
 	}
@@ -259,6 +309,15 @@ func (s *Settings) persistLockedWithHTTP(current string, labels map[string]map[s
 		print["labels"] = out
 	} else {
 		delete(print, "labels")
+	}
+	if len(margins) > 0 {
+		out := make(map[string]any, len(margins))
+		for id, m := range margins {
+			out[id] = map[string]any{"left": m.Left, "right": m.Right, "top": m.Top, "bottom": m.Bottom}
+		}
+		print["margins"] = out
+	} else {
+		delete(print, "margins")
 	}
 	doc["print"] = print
 

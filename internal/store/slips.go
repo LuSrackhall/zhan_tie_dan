@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/LuSrackhall/zhan_tie_dan/internal/slip"
+	"github.com/LuSrackhall/zhan_tie_dan/internal/template"
 )
 
 // slipColumns 是读取 slip 的固定列序，与 scanSlip 对应。
@@ -165,6 +166,56 @@ func (s *Store) VoidSlip(ctx context.Context, id string) (slip.Slip, error) {
 		return slip.Slip{}, fmt.Errorf("作废粘贴单：%w", err)
 	} else if n != 1 {
 		return slip.Slip{}, fmt.Errorf("作废粘贴单：预期更新 1 行，实际 %d 行（%s）", n, sl.ID)
+	}
+	if err := tx.Commit(); err != nil {
+		return slip.Slip{}, fmt.Errorf("提交事务：%w", err)
+	}
+	return sl, nil
+}
+
+// SwitchSlipTemplate 把有效粘贴单切换到同字段集合的另一模板：只改
+// TemplateID（版式），字段值原样保留。模板未注册返回 slip.ErrInvalidTemplate，
+// 不存在返回 ErrNotFound，非有效返回 slip.ErrSwitchNotActive，字段集合
+// 不同返回 slip.ErrIncompatibleTemplate；切到同一模板幂等（不改 UpdatedAt）。
+func (s *Store) SwitchSlipTemplate(ctx context.Context, id, newTemplateID string) (slip.Slip, error) {
+	if _, ok := template.Get(newTemplateID); !ok {
+		return slip.Slip{}, fmt.Errorf("%w：%q", slip.ErrInvalidTemplate, newTemplateID)
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return slip.Slip{}, fmt.Errorf("开启事务：%w", err)
+	}
+	defer tx.Rollback()
+
+	row := tx.QueryRowContext(ctx, `SELECT `+slipColumns+` FROM slips WHERE id = ?`, id)
+	sl, err := scanSlip(row, id)
+	if err != nil {
+		return slip.Slip{}, err
+	}
+	if sl.Status != slip.StatusActive {
+		return slip.Slip{}, fmt.Errorf("%w（当前状态 %q）", slip.ErrSwitchNotActive, sl.Status)
+	}
+	if sl.TemplateID == newTemplateID {
+		return sl, nil
+	}
+	if !template.SameFieldSet(sl.TemplateID, newTemplateID) {
+		return slip.Slip{}, fmt.Errorf("%w：%s → %s（只能切到字段完全相同的模板）",
+			slip.ErrIncompatibleTemplate, sl.TemplateID, newTemplateID)
+	}
+	sl.TemplateID = newTemplateID
+	sl.UpdatedAt = s.now()
+
+	res, err := tx.ExecContext(ctx,
+		`UPDATE slips SET template_id = ?, updated_at = ? WHERE id = ?`,
+		sl.TemplateID, toMillis(sl.UpdatedAt), sl.ID)
+	if err != nil {
+		return slip.Slip{}, fmt.Errorf("切换模板：%w", err)
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return slip.Slip{}, fmt.Errorf("切换模板：%w", err)
+	} else if n != 1 {
+		return slip.Slip{}, fmt.Errorf("切换模板：预期更新 1 行，实际 %d 行（%s）", n, sl.ID)
 	}
 	if err := tx.Commit(); err != nil {
 		return slip.Slip{}, fmt.Errorf("提交事务：%w", err)
