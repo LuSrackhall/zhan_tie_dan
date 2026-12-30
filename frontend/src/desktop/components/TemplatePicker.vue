@@ -20,7 +20,7 @@ const emit = defineEmits<{
 const cards = computed(() =>
   props.templates.map((template) => ({
     template,
-    sketch: renderSlipSketch(template.id, template.fields, {}, props.color).svg,
+    sketch: renderSlipSketch(template.id, template.fields, {}, props.color, template.margins).svg,
   })),
 );
 </script>

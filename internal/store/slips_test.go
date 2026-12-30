@@ -657,3 +657,193 @@ func mutate(d slip.Draft, fn func(*slip.Draft)) slip.Draft {
 func errorIs(err, target error) bool {
 	return errors.Is(err, target)
 }
+
+// mustDraftFor 返回一张指定模板的合法草稿（字段按模板声明补齐）。
+func mustDraftFor(t *testing.T, templateID string, extra map[string]string) slip.Draft {
+	t.Helper()
+	d := mustDraft(t, "购买办公用品")
+	d.TemplateID = templateID
+	d.Extra = extra
+	return d
+}
+
+// TestSwitchSlipTemplateSuccess 覆盖同字段集合的模板切换：只改 template_id，
+// updated_at 前进，其余字段值与 extra 全等；简明↔标准三组搭档都成功。
+func TestSwitchSlipTemplateSuccess(t *testing.T) {
+	ctx := context.Background()
+	hwExtra := map[string]string{template.FieldWitness: "李四"}
+	payeeExtra := map[string]string{template.FieldWitness: "李四", template.FieldPayee: "王五"}
+
+	cases := []struct {
+		name     string
+		from, to string
+		extra    map[string]string
+	}{
+		{"hw 简明→标准", template.SimpleA4HW, template.StandardA4HW, hwExtra},
+		{"hw 标准→简明", template.StandardA4HW, template.SimpleA4HW, hwExtra},
+		{"rb 简明→标准", template.SimpleA4RB, template.StandardA4RB, nil},
+		{"payee 简明→标准", template.SimpleA4HWPayee, template.StandardA4HWPayee, payeeExtra},
+		{"payee 标准→简明", template.StandardA4RBPayee, template.SimpleA4RBPayee, map[string]string{template.FieldPayee: "王五"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			s := newTestStore(t)
+			later := testClock.Add(90 * time.Second)
+			setClock(s, testClock)
+			created, err := s.CreateSlip(ctx, mustDraftFor(t, c.from, c.extra))
+			if err != nil {
+				t.Fatalf("CreateSlip: %v", err)
+			}
+
+			setClock(s, later)
+			got, err := s.SwitchSlipTemplate(ctx, created.ID, c.to)
+			if err != nil {
+				t.Fatalf("SwitchSlipTemplate: %v", err)
+			}
+			if got.ID != created.ID || got.TemplateID != c.to {
+				t.Fatalf("切换结果 = %+v，期望 template_id=%s", got, c.to)
+			}
+			if want := later.UTC().Truncate(time.Millisecond); !got.UpdatedAt.Equal(want) {
+				t.Errorf("updated_at = %v，期望 %v", got.UpdatedAt, want)
+			}
+			if !got.UpdatedAt.After(created.UpdatedAt) {
+				t.Errorf("updated_at 应前进：before=%v after=%v", created.UpdatedAt, got.UpdatedAt)
+			}
+			if got.Summary != created.Summary || got.Handler != created.Handler || got.Source != created.Source ||
+				got.Status != slip.StatusActive || got.VoidedAt != nil {
+				t.Errorf("切换不应改动其它标量字段：created=%+v got=%+v", created, got)
+			}
+			if got.AmountCents == nil || created.AmountCents == nil || *got.AmountCents != *created.AmountCents {
+				t.Errorf("amount_cents 变了：%v → %v", created.AmountCents, got.AmountCents)
+			}
+			if got.SlipDate == nil || created.SlipDate == nil || !got.SlipDate.Equal(*created.SlipDate) {
+				t.Errorf("slip_date 变了：%v → %v", created.SlipDate, got.SlipDate)
+			}
+			if got.Attachments == nil || created.Attachments == nil || *got.Attachments != *created.Attachments {
+				t.Errorf("attachments 变了：%v → %v", created.Attachments, got.Attachments)
+			}
+			if !sameExtra(got.Extra, created.Extra) {
+				t.Errorf("extra 变了：%v → %v", created.Extra, got.Extra)
+			}
+
+			// 再读库，确认落库的是切换后的值。
+			stored, err := s.GetSlip(ctx, created.ID)
+			if err != nil {
+				t.Fatalf("GetSlip: %v", err)
+			}
+			if stored.TemplateID != c.to {
+				t.Errorf("落库 template_id = %s，期望 %s", stored.TemplateID, c.to)
+			}
+			if !sameExtra(stored.Extra, created.Extra) {
+				t.Errorf("落库 extra 变了：%v", stored.Extra)
+			}
+		})
+	}
+}
+
+// TestSwitchSlipTemplateRejections 覆盖拒绝路径：字段集合不同、已作废、
+// 未注册模板、不存在；失败后库内行保持不变。
+func TestSwitchSlipTemplateRejections(t *testing.T) {
+	ctx := context.Background()
+	hwExtra := map[string]string{template.FieldWitness: "李四"}
+
+	t.Run("字段集合不同", func(t *testing.T) {
+		s := newTestStore(t)
+		setClock(s, testClock)
+		created, err := s.CreateSlip(ctx, mustDraftFor(t, template.SimpleA4HW, hwExtra))
+		if err != nil {
+			t.Fatalf("CreateSlip: %v", err)
+		}
+		for _, target := range []string{template.StandardA4RB, template.SimpleA4HWPayee, template.SimpleA4RBPayee, template.StandardA4HWPayee} {
+			_, err := s.SwitchSlipTemplate(ctx, created.ID, target)
+			if !errors.Is(err, slip.ErrIncompatibleTemplate) {
+				t.Errorf("切换到 %s 错误 = %v，期望 ErrIncompatibleTemplate", target, err)
+			}
+		}
+		// 简明 hw 不能∑到标准 rb（同为 hw 之外的字段差异）。
+		if _, err := s.SwitchSlipTemplate(ctx, created.ID, template.StandardA4RB); !errors.Is(err, slip.ErrIncompatibleTemplate) {
+			t.Errorf("simple-a4-hw→standard-a4-rb 错误 = %v", err)
+		}
+		stored, err := s.GetSlip(ctx, created.ID)
+		if err != nil {
+			t.Fatalf("GetSlip: %v", err)
+		}
+		if stored.TemplateID != template.SimpleA4HW {
+			t.Errorf("失败后 template_id 被改动：%s", stored.TemplateID)
+		}
+	})
+
+	t.Run("已作废单", func(t *testing.T) {
+		s := newTestStore(t)
+		setClock(s, testClock)
+		created, err := s.CreateSlip(ctx, mustDraftFor(t, template.SimpleA4HW, hwExtra))
+		if err != nil {
+			t.Fatalf("CreateSlip: %v", err)
+		}
+		if _, err := s.VoidSlip(ctx, created.ID); err != nil {
+			t.Fatalf("VoidSlip: %v", err)
+		}
+		if _, err := s.SwitchSlipTemplate(ctx, created.ID, template.StandardA4HW); !errors.Is(err, slip.ErrSwitchNotActive) {
+			t.Errorf("作废单切换错误 = %v，期望 ErrSwitchNotActive", err)
+		}
+		stored, _ := s.GetSlip(ctx, created.ID)
+		if stored.TemplateID != template.SimpleA4HW || stored.Status != slip.StatusVoided {
+			t.Errorf("作废单被改动：%+v", stored)
+		}
+	})
+
+	t.Run("未注册模板", func(t *testing.T) {
+		s := newTestStore(t)
+		setClock(s, testClock)
+		created, err := s.CreateSlip(ctx, mustDraftFor(t, template.SimpleA4HW, hwExtra))
+		if err != nil {
+			t.Fatalf("CreateSlip: %v", err)
+		}
+		if _, err := s.SwitchSlipTemplate(ctx, created.ID, "no-such-template"); !errors.Is(err, slip.ErrInvalidTemplate) {
+			t.Errorf("未知模板错误 = %v，期望 ErrInvalidTemplate", err)
+		}
+	})
+
+	t.Run("单据不存在", func(t *testing.T) {
+		s := newTestStore(t)
+		setClock(s, testClock)
+		if _, err := s.SwitchSlipTemplate(ctx, "PS-20261204-9999", template.StandardA4HW); !errors.Is(err, ErrNotFound) {
+			t.Errorf("不存在单据错误 = %v，期望 ErrNotFound", err)
+		}
+	})
+}
+
+// TestSwitchSlipTemplateIdempotent 同模板切换是幂等空操作：返回原单、
+// 不改 updated_at、不写库。
+func TestSwitchSlipTemplateIdempotent(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+	setClock(s, testClock)
+	created, err := s.CreateSlip(ctx, mustDraftFor(t, template.SimpleA4HW, map[string]string{template.FieldWitness: "李四"}))
+	if err != nil {
+		t.Fatalf("CreateSlip: %v", err)
+	}
+	setClock(s, testClock.Add(time.Hour))
+	got, err := s.SwitchSlipTemplate(ctx, created.ID, template.SimpleA4HW)
+	if err != nil {
+		t.Fatalf("SwitchSlipTemplate: %v", err)
+	}
+	if !got.UpdatedAt.Equal(created.UpdatedAt) {
+		t.Errorf("同模板切换改动了 updated_at：%v → %v", created.UpdatedAt, got.UpdatedAt)
+	}
+	stored, err := s.GetSlip(ctx, created.ID)
+	if err != nil {
+		t.Fatalf("GetSlip: %v", err)
+	}
+	if !stored.UpdatedAt.Equal(created.UpdatedAt) {
+		t.Errorf("库内 updated_at 被改动：%v → %v", created.UpdatedAt, stored.UpdatedAt)
+	}
+}
+
+// sameExtra 比较两份专有字段：nil 与空 map 等价。
+func sameExtra(a, b map[string]string) bool {
+	if len(a) == 0 && len(b) == 0 {
+		return true
+	}
+	return reflect.DeepEqual(a, b)
+}

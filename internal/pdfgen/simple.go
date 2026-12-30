@@ -10,12 +10,10 @@ import (
 // 简明版（simple-a4-hw / simple-a4-rb）的版式常量（mm / pt）。版式按参考
 // 照片重做：左侧大幅粘贴区，右侧竖栏自上而下是费用名称/金额、领导审批，
 // 粘贴区下方是合计人民币（大写）底栏，表格外下方是签字区。两种签名变体
-// 共用同一套几何，签字区按模板是否声明 witness 决定栏数。
+// 共用同一套几何，签字区按模板是否声明 witness 决定栏数。表格外框（版心）
+// 由四边边距决定，默认边距的唯一真源是 template.DefaultMargins（现状几何：
+// marginX 12、formY 26、formH 154）。
 const (
-	simpleMarginX = 12.0
-	simpleFormY   = 26.0
-	simpleFormH   = 154.0
-
 	simpleSideW    = 62.0 // 右侧竖栏宽度
 	simpleFeeW     = 32.0 // 竖栏里费用名称列的宽度，其余是金额列
 	simpleHeadH    = 9.0  // 费用名称 / 金额 栏名行
@@ -24,11 +22,11 @@ const (
 	simpleUpperH   = 14.0 // 合计人民币（大写）底栏
 	simpleUpperPad = 3.0
 
-	simpleTitlePt       = 20.0
-	simpleTitleLS       = 3.0
-	simpleTitleBaseline = 192.0
-	simpleDateGap       = 5.5 // 日期基线在表格上边线之上多少
-	simpleHintLS        = 2.0
+	simpleTitlePt     = 20.0
+	simpleTitleLS     = 3.0
+	simpleTitleOffset = 12.0 // 标题基线在表格上边线之上多少（旧 192 − 180）
+	simpleDateGap     = 5.5  // 日期基线在表格上边线之上多少
+	simpleHintLS      = 2.0
 
 	// simpleDateLabelMaxW 是日期标签位的宽度（mm）：标签（含冒号）超出时截断为
 	// 省略号。labelPt 的全角字宽实测 3.88mm，最长合法覆盖（template.MaxLabelRunes
@@ -53,17 +51,28 @@ type simpleLayout struct {
 	Approval   Rect // 领导审批
 	Blank      Rect // 领导审批下方留白
 
-	DateBaseline float64
-	SignBaseline float64
-	HandlerSig   Rect // 经办人（报销人）签字栏位（基线见 SignBaseline）
-	WitnessSig   Rect // 证明人签字栏位
+	DateBaseline  float64
+	TitleBaseline float64
+	SignBaseline  float64
+	HandlerSig    Rect // 经办人（报销人）签字栏位（基线见 SignBaseline）
+	WitnessSig    Rect // 证明人签字栏位
 }
 
-// newSimpleLayout 计算简明版的版式几何。表格在纸面左右留 simpleMarginX，
-// 竖栏各格自表格上边线向下排：栏名行 → 数据格 → 领导审批（紧贴数据格）
-// → 留白。右侧竖栏没有合计行。
+// newSimpleLayout 计算简明版在默认边距下的版式几何（测试与默认路径用）。
 func newSimpleLayout() simpleLayout {
-	form := Rect{X: simpleMarginX, Y: simpleFormY, W: PageW - 2*simpleMarginX, H: simpleFormH}
+	return newSimpleLayoutWithMargins(template.Margins{})
+}
+
+// newSimpleLayoutWithMargins 计算简明版在给定四边边距下的版式几何。零值
+// Margins 表示使用简明版默认边距。表格外框（版心）距纸张四边
+// m.Left/m.Right/m.Top/m.Bottom，竖栏各格自表格上边线向下排：栏名行 →
+// 数据格 → 领导审批（紧贴数据格）→ 留白。标题/日期基线在表格上边线之上，
+// 签字基线在表格下边线之下，随表格边线联动。
+func newSimpleLayoutWithMargins(m template.Margins) simpleLayout {
+	if m.IsZero() {
+		m = template.DefaultMargins(template.SimpleA4HW)
+	}
+	form := Rect{X: m.Left, Y: m.Bottom, W: PageW - m.Left - m.Right, H: PageH - m.Top - m.Bottom}
 	sideX := form.Right() - simpleSideW
 	amountX := sideX + simpleFeeW
 
@@ -84,8 +93,9 @@ func newSimpleLayout() simpleLayout {
 		Approval:   row(approvalY, simpleLabelH),
 		Blank:      Rect{X: sideX, Y: form.Y, W: simpleSideW, H: approvalY - form.Y},
 
-		DateBaseline: form.Top() + simpleDateGap,
-		SignBaseline: form.Y - simpleSignGapY,
+		TitleBaseline: form.Top() + simpleTitleOffset,
+		DateBaseline:  form.Top() + simpleDateGap,
+		SignBaseline:  form.Y - simpleSignGapY,
 	}
 	lay.HandlerSig = Rect{X: form.X, Y: lay.SignBaseline, W: simpleSigW}
 	lay.WitnessSig = Rect{X: form.X + simpleSigW + simpleSigGapX, Y: lay.SignBaseline, W: simpleSigW}
@@ -104,7 +114,7 @@ func init() {
 func drawSimple(g *Generator, slip Slip) *canvas.Canvas {
 	c := canvas.New(PageW, PageH)
 	ctx := canvas.NewContext(c)
-	lay := newSimpleLayout()
+	lay := newSimpleLayoutWithMargins(slip.Margins)
 	tmpl, _ := template.Get(slip.TemplateID)
 	labels := resolvedLabels(slip.TemplateID, slip.Labels)
 
@@ -135,7 +145,7 @@ func (g *Generator) simpleFrame(ctx *canvas.Context, lay simpleLayout) {
 // 解析路径；标签过长时截断为省略号且不越出标签位。带收款方字段的模板在日期行
 // 左侧空白处印「<收款方标签>：<值>」（与日期同基线）。
 func (g *Generator) simpleHeader(ctx *canvas.Context, lay simpleLayout, tmpl template.Template, labels map[string]string, slip Slip) {
-	g.drawTitle(ctx, "原始凭证粘贴单", PageW/2, simpleTitleBaseline, simpleTitlePt, simpleTitleLS)
+	g.drawTitle(ctx, "原始凭证粘贴单", lay.Form.CenterX(), lay.TitleBaseline, simpleTitlePt, simpleTitleLS)
 	label := g.pre(labelPt, canvas.FontRegular)
 	// 日期空位的位置与改动前一致（右对齐于表格右缘）；标签右对齐印在空位左侧，
 	// 两者间距与 standard 版同为 sigGap。
@@ -145,7 +155,7 @@ func (g *Generator) simpleHeader(ctx *canvas.Context, lay simpleLayout, tmpl tem
 	if _, ok := template.Field(tmpl, template.FieldPayee); ok {
 		titleFace := g.pre(simpleTitlePt, canvas.FontBold).FontFace
 		titleW := spacedWidth(titleFace, "原始凭证粘贴单", simpleTitleLS)
-		maxW := PageW/2 - titleW/2 - sigGap - lay.Form.X
+		maxW := lay.Form.CenterX() - titleW/2 - sigGap - lay.Form.X
 		g.drawPayeeLine(ctx, lay.Form.X, lay.DateBaseline, maxW, labels[template.FieldPayee], slip.Extra[template.FieldPayee])
 	}
 }

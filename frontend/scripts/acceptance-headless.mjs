@@ -50,6 +50,16 @@
  *      http://zhan-tie-dan.local:<port>/m、X-Mobile-URLs 含 IP 候选，广播未运行
  *      mdns_active=false 时 mdns_error 非空且 X-Mobile-URL 回退 IP；
  *      手机填单页与数据安全页有 .mdns-toggle 开关；关 → mdns_active=false、X-Mobile-URL 回到原样）
+ *   19 同字段模板样式切换（API：simple-a4-hw → standard-a4-hw 200 且字段值/extra 不变、
+ *      切回成功、standard-a4-rb 409 incompatible_template、作废单 409 not_active；
+ *      UI：有效单行 .row-switch-btn → .switch-style-dialog（当前→目标模板名 + 字段内容不变），
+ *      取消/Esc/点遮罩无改动，确认后行 .template-tag 换新、成功提示、右侧预览 PDF 重新渲染；
+ *      作废单行无 .row-switch-btn）
+ *   20 每模板四边边距（API：GET /api/settings/template 的 margins/default_margins/margin_limits；
+ *      PUT /api/settings/template-margins 合法 200 生效且其它模板独立、越界 400 invalid_margins
+ *      中文原因、未知模板 400 invalid_template；UI：模板设置页 .margin-row 4 个输入、
+ *      卡片/空白预览 sketch 外框随边距变化、越界禁用保存、恢复默认回到 {12,12,30,26}、
+ *      保存合法值生效、新建表单示意同步）
  *
  * 页面异常（pageerror）并入判定：主流程 / 旧 API 模拟 / /m 三处都挂
  * page.on('pageerror')，全部汇总进最后一步「全程无页面异常」——任何一个来源
@@ -2441,6 +2451,470 @@ async function main() {
         }
 
         return `mdns 默认 false（mdns_active=false, mdns_error=""）；默认 X-Mobile-URL=${beforeUrl}；${modeSummary}；数据安全页与手机填单页均有 .mdns-toggle 开关；关 → mdns_active=false 且 X-Mobile-URL 回到原样`;
+      },
+    );
+
+    // 19 同字段模板样式切换（v0.7.13）。
+    await runStep(
+      {
+        action: "同字段模板样式切换",
+        expected:
+          "API：POST /api/slips 建 simple-a4-hw 单并带 switchable_templates=[standard-a4-hw]；PUT /api/slips/{id}/template {\"template_id\":\"standard-a4-hw\"} → 200，template_id/template_name/fields 换新，summary/handler/amount_cents/amount_upper/slip_date/attachments/extra.witness 逐项不变；切回 simple-a4-hw 成功；切 standard-a4-rb（字段集合不同）→ 409 incompatible_template；作废单切换 → 409 not_active。UI：有效单行有 .row-switch-btn「换样式」；点击弹 .switch-style-dialog（含单号、当前→目标模板名与「字段内容不变」）；取消 / Esc / 点遮罩均无改动；确认后行 .template-tag 变为目标模板名、出现成功提示、右侧预览 PDF 重新渲染（canvas 非白）；作废单行无 .row-switch-btn",
+        player: "main",
+        failurePage: () => page,
+      },
+      async (step) => {
+        const postSlip = async (templateId) => {
+          const resp = await fetch(`${base}/api/slips`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              summary: "验收演示-换样式测试单",
+              handler: DEMO.handler,
+              source: "desktop",
+              template_id: templateId,
+              amount_cents: 123456,
+              slip_date: todayISO(),
+              attachments: 2,
+              extra: { witness: "李四" },
+            }),
+          });
+          if (resp.status !== 201) {
+            throw new Error(`建单失败：HTTP ${resp.status} ${await resp.text()}`);
+          }
+          return resp.json();
+        };
+        const putTemplate = async (slipId, templateId) => {
+          const resp = await fetch(`${base}/api/slips/${slipId}/template`, {
+            method: "PUT",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ template_id: templateId }),
+          });
+          const body = await resp.json().catch(() => ({}));
+          return { status: resp.status, body };
+        };
+        const getSlip = async (slipId) => {
+          const resp = await fetch(`${base}/api/slips/${slipId}`);
+          if (!resp.ok) {
+            throw new Error(`GET slip ${slipId} 失败：HTTP ${resp.status}`);
+          }
+          return resp.json();
+        };
+
+        const sw = await postSlip("simple-a4-hw");
+        if (
+          !Array.isArray(sw.switchable_templates) ||
+          sw.switchable_templates.length !== 1 ||
+          sw.switchable_templates[0]?.id !== "standard-a4-hw"
+        ) {
+          throw new Error(`建单响应 switchable_templates 应恰为 standard-a4-hw：${JSON.stringify(sw.switchable_templates)}`);
+        }
+        const picked = (slipBody) => ({
+          summary: slipBody.summary,
+          handler: slipBody.handler,
+          amount_cents: slipBody.amount_cents,
+          amount_upper: slipBody.amount_upper,
+          slip_date: slipBody.slip_date,
+          attachments: slipBody.attachments,
+          witness: slipBody.extra?.witness,
+        });
+        const before = picked(sw);
+
+        const toStd = await putTemplate(sw.id, "standard-a4-hw");
+        if (
+          toStd.status !== 200 ||
+          toStd.body.template_id !== "standard-a4-hw" ||
+          toStd.body.template_name !== "标准粘贴单（经办人+证明人）"
+        ) {
+          throw new Error(`切换到 standard-a4-hw 失败：HTTP ${toStd.status} ${JSON.stringify(toStd.body)}`);
+        }
+        const after = picked(toStd.body);
+        for (const key of Object.keys(before)) {
+          if (JSON.stringify(after[key]) !== JSON.stringify(before[key])) {
+            throw new Error(`切换后字段 ${key} 变了：${JSON.stringify(before[key])} → ${JSON.stringify(after[key])}`);
+          }
+        }
+        const labelOf = (slipBody, key) => (slipBody.fields ?? []).find((f) => f.key === key)?.label ?? "";
+        if (
+          labelOf(toStd.body, "summary") !== "事由" ||
+          labelOf(toStd.body, "amount") !== "合计金额" ||
+          labelOf(toStd.body, "attachments") !== "单据及附件共"
+        ) {
+          throw new Error(`切换后 fields 未按标准模板标签返回：${JSON.stringify((toStd.body.fields ?? []).map((f) => [f.key, f.label]))}`);
+        }
+        if (toStd.body.switchable_templates?.[0]?.id !== "simple-a4-hw") {
+          throw new Error(`切换后 switchable_templates 应指向 simple-a4-hw：${JSON.stringify(toStd.body.switchable_templates)}`);
+        }
+
+        const back = await putTemplate(sw.id, "simple-a4-hw");
+        if (back.status !== 200 || back.body.template_id !== "simple-a4-hw") {
+          throw new Error(`切回 simple-a4-hw 失败：HTTP ${back.status} ${JSON.stringify(back.body)}`);
+        }
+        const incompatible = await putTemplate(sw.id, "standard-a4-rb");
+        if (incompatible.status !== 409 || incompatible.body.error !== "incompatible_template") {
+          throw new Error(
+            `切到字段不同的 standard-a4-rb 应 409 incompatible_template，实际 HTTP ${incompatible.status} ${JSON.stringify(incompatible.body)}`,
+          );
+        }
+
+        const voidSlip = await postSlip("simple-a4-hw");
+        const voidResp = await fetch(`${base}/api/slips/${voidSlip.id}/void`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+        });
+        if (voidResp.status !== 200) {
+          throw new Error(`作废测试单失败：HTTP ${voidResp.status} ${await voidResp.text()}`);
+        }
+        const notActive = await putTemplate(voidSlip.id, "standard-a4-hw");
+        if (notActive.status !== 409 || notActive.body.error !== "not_active") {
+          throw new Error(
+            `作废单切换应 409 not_active，实际 HTTP ${notActive.status} ${JSON.stringify(notActive.body)}`,
+          );
+        }
+
+        // UI 级：回列表，对有效单行做「换样式」全流程。
+        await page.locator(".app-nav button", { hasText: "粘贴单列表" }).click();
+        await page.locator(".list-panel").waitFor({ state: "visible", timeout: 10000 });
+        const row = page.locator(`.slip-row[data-slip-id="${sw.id}"]`);
+        await row.waitFor({ state: "visible", timeout: 10000 });
+        const switchBtn = row.locator(".row-switch-btn");
+        if ((await switchBtn.count()) !== 1) {
+          throw new Error("有效单行缺少 .row-switch-btn「换样式」按钮");
+        }
+        const initialTag = await row.locator(".template-tag").innerText();
+        if (!initialTag.includes("简明粘贴单")) {
+          throw new Error(`初始行模板标签不是简明粘贴单：${initialTag}`);
+        }
+        step.screenshots.push(
+          await capture(page, "有效单行出现「换样式」按钮", { selector: `.slip-row[data-slip-id="${sw.id}"]` }),
+        );
+
+        const dialog = page.locator(".switch-style-dialog");
+        const assertDialogCopy = async () => {
+          await dialog.waitFor({ state: "visible", timeout: 5000 });
+          const text = (await dialog.innerText()).replace(/\s+/g, " ");
+          for (const needle of [sw.id, "简明粘贴单（经办人+证明人）", "标准粘贴单（经办人+证明人）", "字段内容不变"]) {
+            if (!text.includes(needle)) {
+              throw new Error(`换样式确认弹层缺少「${needle}」：${text}`);
+            }
+          }
+        };
+
+        await switchBtn.click();
+        await assertDialogCopy();
+        step.screenshots.push(
+          await capture(page, "换样式二次确认弹层：当前 → 目标模板名 + 字段内容不变", {
+            selector: ".switch-style-dialog",
+          }),
+        );
+        await dialog.getByRole("button", { name: "取消" }).click();
+        await dialog.waitFor({ state: "hidden", timeout: 5000 });
+        await switchBtn.click();
+        await dialog.waitFor({ state: "visible", timeout: 5000 });
+        await page.keyboard.press("Escape");
+        await dialog.waitFor({ state: "hidden", timeout: 5000 });
+        await switchBtn.click();
+        await dialog.waitFor({ state: "visible", timeout: 5000 });
+        await page.locator(".switch-style-overlay").click({ position: { x: 5, y: 5 } });
+        await dialog.waitFor({ state: "hidden", timeout: 5000 });
+        if ((await getSlip(sw.id)).template_id !== "simple-a4-hw") {
+          throw new Error("取消 / Esc / 点遮罩改动了单据数据");
+        }
+        if ((await row.locator(".template-tag").innerText()) !== initialTag) {
+          throw new Error("取消 / Esc / 点遮罩后行模板标签发生了改动");
+        }
+
+        // 确认切换：行模板标签换新、成功提示、右侧预览 PDF 重新渲染。
+        await row.locator(".row-cell-summary").click();
+        const ratioBefore = await waitCanvasRendered(page, ".preview-pane canvas.pdf-page");
+        await switchBtn.click();
+        await assertDialogCopy();
+        await dialog.getByRole("button", { name: "确认切换" }).click();
+        await dialog.waitFor({ state: "hidden", timeout: 10000 });
+        await page.waitForFunction(
+          (id) => {
+            const el = document.querySelector(`.slip-row[data-slip-id="${id}"] .template-tag`);
+            return el && (el.textContent ?? "").includes("标准粘贴单（经办人+证明人）");
+          },
+          sw.id,
+          { timeout: 10000 },
+        );
+        const noticeText = await page.locator(".list-notice").innerText();
+        if (!noticeText.includes("切换为") || !noticeText.includes("标准粘贴单（经办人+证明人）")) {
+          throw new Error(`切换成功提示不符：${noticeText}`);
+        }
+        const switched = await getSlip(sw.id);
+        if (switched.template_id !== "standard-a4-hw" || switched.extra?.witness !== "李四") {
+          throw new Error(`切换后服务端数据不符：${JSON.stringify(switched)}`);
+        }
+        await row.locator(".row-cell-summary").click();
+        const ratioAfter = await waitCanvasRendered(page, ".preview-pane canvas.pdf-page");
+        const newTag = await row.locator(".template-tag").innerText();
+        if (!newTag.includes("标准粘贴单（经办人+证明人）")) {
+          throw new Error(`切换后行模板标签未更新：${newTag}`);
+        }
+        step.screenshots.push(
+          await capture(page, "确认切换后：行模板标签换新 + 成功提示 + 右侧预览为新版式", {
+            selector: ".list-panel",
+          }),
+        );
+
+        // 作废单行没有「换样式」按钮。
+        await page.locator(".filter-tab", { hasText: "已作废" }).click();
+        const voidRow = page.locator(`.slip-row[data-slip-id="${voidSlip.id}"]`);
+        await voidRow.waitFor({ state: "visible", timeout: 10000 });
+        if ((await voidRow.locator(".row-switch-btn").count()) !== 0) {
+          throw new Error("作废单行不应显示 .row-switch-btn");
+        }
+        step.screenshots.push(
+          await capture(page, "作废单行没有「换样式」按钮", { selector: `.slip-row[data-slip-id="${voidSlip.id}"]` }),
+        );
+        await page.locator(".filter-tab", { hasText: "有效" }).click();
+        await page.locator(".list-panel").waitFor({ state: "visible", timeout: 5000 });
+        await delay(200);
+
+        return `API：simple-a4-hw→standard-a4-hw 200（template_name/fields 换新，summary/handler/amount_cents/amount_upper/slip_date/attachments/extra.witness 不变，switchable_templates 指向 simple-a4-hw）；切回 200；standard-a4-rb 409 incompatible_template；作废单 409 not_active。UI：有效单 .row-switch-btn → .switch-style-dialog（单号 + 两模板名 + 字段内容不变）；取消/Esc/点遮罩无改动；确认后行 .template-tag 变为标准模板名、.list-notice 提示成功、预览 canvas 非白（切换前 ${ratioBefore.toFixed(3)} → 切换后 ${ratioAfter.toFixed(3)}）；作废单行无 .row-switch-btn`;
+      },
+    );
+
+    // 20 每模板四边边距（v0.7.13）。
+    await runStep(
+      {
+        action: "每模板四边边距",
+        expected:
+          "API：GET /api/settings/template 的 8 模板 margins = default_margins（simple-a4-hw top=30、standard-a4-hw top=36 等）且顶层 margin_limits 含 simple/standard 的 min/max/min_form_width/min_form_height；PUT /api/settings/template-margins simple-a4-hw {left:20,right:16,top:34,bottom:30} → 200 且返回 margins 等于提交值、default_margins 不变，GET 生效、其它模板仍默认；越界（top=10）→ 400 invalid_margins 中文原因；未知模板 → 400 invalid_template。UI：模板设置页选中 simple-a4-hw，.margin-row 4 个 number 输入当前值 20/16/34/30；卡片与空白预览 sketch 外框 x=20,y=34,宽 261,高 146；上边距填 10 → 错误文案且保存禁用；恢复默认 → margins 回 {12,12,30,26}、输入与 sketch 外框回现状（x=12,y=30,宽 273,高 154）；再填合法值点「保存边距」→ 200、出现成功提示、sketch 外框随新边距变化；新建表单右侧示意同步使用当前模板边距",
+        player: "main",
+        failurePage: () => page,
+      },
+      async (step) => {
+        const putMargins = async (templateId, margins) => {
+          const resp = await fetch(`${base}/api/settings/template-margins`, {
+            method: "PUT",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ template: templateId, margins }),
+          });
+          const body = await resp.json().catch(() => ({}));
+          return { status: resp.status, body };
+        };
+        const sameMargins = (a, b) =>
+          !!a && !!b && a.left === b.left && a.right === b.right && a.top === b.top && a.bottom === b.bottom;
+        const sameRect = (r, want) =>
+          !!r &&
+          Math.abs(r.x - want.x) < 0.01 &&
+          Math.abs(r.y - want.y) < 0.01 &&
+          Math.abs(r.width - want.width) < 0.01 &&
+          Math.abs(r.height - want.height) < 0.01;
+        const waitMargins = async (templateId, want, timeoutMs = 10000) => {
+          const deadline = Date.now() + timeoutMs;
+          let last = null;
+          while (Date.now() < deadline) {
+            const s = await fetchTemplateSettings(base);
+            last = s.templates.find((t) => t.id === templateId)?.margins ?? null;
+            if (sameMargins(last, want)) {
+              return;
+            }
+            await delay(120);
+          }
+          throw new Error(`${templateId} 的 margins 未在超时内变为 ${JSON.stringify(want)}（当前 ${JSON.stringify(last)}）`);
+        };
+        const custom = { left: 20, right: 16, top: 34, bottom: 30 };
+        const defaults = { left: 12, right: 12, top: 30, bottom: 26 };
+        const standardDefaults = { left: 12, right: 12, top: 36, bottom: 26 };
+
+        // API 级：默认值、margin_limits。
+        const s0 = await fetchTemplateSettings(base);
+        if (!Array.isArray(s0.templates) || s0.templates.length !== TEMPLATE_IDS.length) {
+          throw new Error(`templates 数应为 ${TEMPLATE_IDS.length}，实际 ${s0.templates?.length}`);
+        }
+        for (const tmpl of s0.templates) {
+          if (!sameMargins(tmpl.margins, tmpl.default_margins)) {
+            throw new Error(
+              `${tmpl.id} 的 margins 应等于 default_margins：${JSON.stringify(tmpl.margins)} vs ${JSON.stringify(tmpl.default_margins)}`,
+            );
+          }
+        }
+        const simpleTmpl0 = s0.templates.find((t) => t.id === "simple-a4-hw");
+        const standardTmpl0 = s0.templates.find((t) => t.id === "standard-a4-hw");
+        if (!sameMargins(simpleTmpl0?.margins, defaults) || !sameMargins(standardTmpl0?.margins, standardDefaults)) {
+          throw new Error(
+            `默认边距不符：simple=${JSON.stringify(simpleTmpl0?.margins)} standard=${JSON.stringify(standardTmpl0?.margins)}`,
+          );
+        }
+        const limS = s0.margin_limits?.simple;
+        const limT = s0.margin_limits?.standard;
+        if (
+          !limS ||
+          !limT ||
+          limS.min_form_width !== 200 ||
+          limS.min_form_height !== 60 ||
+          limT.min_form_width !== 220 ||
+          limT.min_form_height !== 60 ||
+          limS.min.top !== 22 ||
+          limT.min.top !== 30 ||
+          limS.max.left !== 60 ||
+          limT.max.left !== 50 ||
+          !sameMargins(limS.min, { left: 0, right: 0, top: 22, bottom: 12 }) ||
+          !sameMargins(limT.max, { left: 50, right: 50, top: 120, bottom: 120 })
+        ) {
+          throw new Error(`margin_limits 不符：${JSON.stringify(s0.margin_limits)}`);
+        }
+
+        const put = await putMargins("simple-a4-hw", custom);
+        if (put.status !== 200 || put.body.id !== "simple-a4-hw" || !sameMargins(put.body.margins, custom)) {
+          throw new Error(`PUT template-margins 应 200 且 margins 更新：HTTP ${put.status} ${JSON.stringify(put.body)}`);
+        }
+        if (!sameMargins(put.body.default_margins, defaults)) {
+          throw new Error(`default_margins 不应改变：${JSON.stringify(put.body.default_margins)}`);
+        }
+        const s1 = await fetchTemplateSettings(base);
+        const simple1 = s1.templates.find((t) => t.id === "simple-a4-hw");
+        const standard1 = s1.templates.find((t) => t.id === "standard-a4-hw");
+        const rb1 = s1.templates.find((t) => t.id === "simple-a4-rb");
+        if (!sameMargins(simple1?.margins, custom)) {
+          throw new Error(`GET 未生效：${JSON.stringify(simple1?.margins)}`);
+        }
+        if (!sameMargins(standard1?.margins, standardDefaults) || !sameMargins(rb1?.margins, defaults)) {
+          throw new Error("改 simple-a4-hw 影响了其它模板");
+        }
+        const badTop = await putMargins("simple-a4-hw", { left: 12, right: 12, top: 10, bottom: 26 });
+        if (badTop.status !== 400 || badTop.body.error !== "invalid_margins" || !String(badTop.body.detail ?? "").includes("上边距")) {
+          throw new Error(`越界边距应 400 invalid_margins（detail 含上边距）：HTTP ${badTop.status} ${JSON.stringify(badTop.body)}`);
+        }
+        const unknown = await putMargins("no-such-template", custom);
+        if (unknown.status !== 400 || unknown.body.error !== "invalid_template") {
+          throw new Error(`未知模板应 400 invalid_template：HTTP ${unknown.status} ${JSON.stringify(unknown.body)}`);
+        }
+
+        // UI 级：模板设置页选中 simple-a4-hw。
+        const originalCurrent = (await fetchTemplateSettings(base)).template;
+        await page.locator(".app-nav button", { hasText: "模板设置" }).click();
+        await page.locator(".template-picker").waitFor({ state: "visible", timeout: 10000 });
+        await page.locator('.template-card-body[data-template-id="simple-a4-hw"]').click();
+        await page.locator(".margin-settings").waitFor({ state: "visible", timeout: 5000 });
+        const inputs = page.locator(".margin-settings .margin-row input");
+        if ((await inputs.count()) !== 4) {
+          throw new Error(`.margin-row 应有 4 个输入，实际 ${await inputs.count()}`);
+        }
+        const readInputs = async () => {
+          const values = [];
+          for (let i = 0; i < 4; i += 1) {
+            values.push(Number(await inputs.nth(i).inputValue()));
+          }
+          return values;
+        };
+        const readSketchRect = (selector) =>
+          page.evaluate((sel) => {
+            const svg = document.querySelector(sel);
+            const r = svg?.querySelector("rect");
+            if (!r) {
+              return null;
+            }
+            return {
+              x: Number(r.getAttribute("x")),
+              y: Number(r.getAttribute("y")),
+              width: Number(r.getAttribute("width")),
+              height: Number(r.getAttribute("height")),
+            };
+          }, selector);
+        const cardSelector = '.template-card-body[data-template-id="simple-a4-hw"] .sketch';
+
+        const values = await readInputs();
+        if (JSON.stringify(values) !== JSON.stringify([20, 16, 34, 30])) {
+          throw new Error(`边距输入框当前值应为 20/16/34/30，实际 ${JSON.stringify(values)}`);
+        }
+        const wantCustomRect = { x: 20, y: 34, width: 261, height: 146 };
+        const cardRect = await readSketchRect(cardSelector);
+        if (!sameRect(cardRect, wantCustomRect)) {
+          throw new Error(`模板卡 sketch 外框应随边距变为 x=20,y=34,宽 261,高 146，实际 ${JSON.stringify(cardRect)}`);
+        }
+        await page.locator('.template-card-preview[data-template-id="simple-a4-hw"]').click();
+        await page.locator(".template-preview-dialog").waitFor({ state: "visible", timeout: 5000 });
+        const previewRect = await readSketchRect(".template-preview-paper .sketch");
+        if (!sameRect(previewRect, wantCustomRect)) {
+          throw new Error(`空白预览 sketch 外框应随边距变化，实际 ${JSON.stringify(previewRect)}`);
+        }
+        await page.locator(".template-preview-close").click();
+        await page.locator(".template-preview-dialog").waitFor({ state: "hidden", timeout: 5000 });
+        step.screenshots.push(
+          await capture(page, "模板设置：simple-a4-hw 边距 20/16/34/30，卡片 sketch 外框随边距变化", {
+            selector: ".settings-layout",
+          }),
+        );
+
+        // 越界输入：上边距 10 → 错误文案 + 保存禁用。
+        const topInput = page.locator('.margin-row input[aria-label="上边距（mm）"]');
+        await topInput.fill("10");
+        await page.locator(".margin-settings .field-error").first().waitFor({ state: "visible", timeout: 3000 });
+        const errText = await page.locator(".margin-settings .field-error").first().innerText();
+        if (!errText.includes("上边距")) {
+          throw new Error(`越界错误文案应提到上边距：${errText}`);
+        }
+        const saveBtn = page.locator(".margin-settings .btn-primary");
+        if (!(await saveBtn.isDisabled())) {
+          throw new Error("边距越界时「保存边距」应禁用");
+        }
+        step.screenshots.push(
+          await capture(page, "边距越界（上边距 10mm）：错误文案 + 保存禁用", { selector: ".margin-settings" }),
+        );
+
+        // 恢复默认 → 200，margins 回默认，输入与 sketch 外框回现状。
+        await page.locator(".margin-settings button", { hasText: "恢复默认" }).click();
+        await waitMargins("simple-a4-hw", defaults);
+        await delay(200);
+        const valuesDefault = await readInputs();
+        if (JSON.stringify(valuesDefault) !== JSON.stringify([12, 12, 30, 26])) {
+          throw new Error(`恢复默认后输入框应为 12/12/30/26，实际 ${JSON.stringify(valuesDefault)}`);
+        }
+        const cardRectDefault = await readSketchRect(cardSelector);
+        if (!sameRect(cardRectDefault, { x: 12, y: 30, width: 273, height: 154 })) {
+          throw new Error(`恢复默认后 sketch 外框应回到 x=12,y=30,宽 273,高 154，实际 ${JSON.stringify(cardRectDefault)}`);
+        }
+
+        // 再填合法值并用「保存边距」提交。
+        await inputs.nth(0).fill("20");
+        await inputs.nth(1).fill("16");
+        await inputs.nth(2).fill("34");
+        await inputs.nth(3).fill("30");
+        if (await saveBtn.isDisabled()) {
+          throw new Error("合法边距且已改动时「保存边距」应可点");
+        }
+        await saveBtn.click();
+        await waitMargins("simple-a4-hw", custom);
+        await delay(200);
+        const marginNotice = await page.locator(".settings-panel .list-notice").innerText();
+        if (!marginNotice.includes("边距已保存")) {
+          throw new Error(`保存边距后应出现成功提示：${marginNotice}`);
+        }
+        const cardRectSaved = await readSketchRect(cardSelector);
+        if (!sameRect(cardRectSaved, wantCustomRect)) {
+          throw new Error(`保存后 sketch 外框未随边距变化：${JSON.stringify(cardRectSaved)}`);
+        }
+        step.screenshots.push(
+          await capture(page, "保存合法边距后：成功提示 + 卡片 sketch 随新边距变化", { selector: ".margin-settings" }),
+        );
+
+        // 新建表单右侧示意同步使用当前模板（simple-a4-hw）的边距。
+        await setCurrentTemplate(base, "simple-a4-hw");
+        await page.reload({ waitUntil: "domcontentloaded" });
+        await page.locator(".list-panel").waitFor({ state: "visible", timeout: 20000 });
+        await page.locator(".list-toolbar").getByRole("button", { name: "新建粘贴单" }).click();
+        await page.locator(".slip-form").waitFor({ state: "visible", timeout: 10000 });
+        await page.locator(".form-preview .sketch").waitFor({ state: "visible", timeout: 10000 });
+        const formRect = await readSketchRect(".form-preview .sketch");
+        if (!sameRect(formRect, wantCustomRect)) {
+          throw new Error(`新建表单 sketch 外框应使用当前模板边距（x=20,y=34,宽 261,高 146），实际 ${JSON.stringify(formRect)}`);
+        }
+        step.screenshots.push(
+          await capture(page, "新建表单右侧示意 sketch 外框随当前模板边距变化", { selector: ".form-preview" }),
+        );
+
+        // 收尾：恢复默认边距、恢复原当前模板与列表页。
+        await putMargins("simple-a4-hw", defaults);
+        await setCurrentTemplate(base, originalCurrent);
+        await page.locator(".app-nav button", { hasText: "粘贴单列表" }).click();
+        await page.locator(".list-panel").waitFor({ state: "visible", timeout: 10000 });
+
+        return `API：8 模板 margins=default_margins（simple top=30、standard top=36）；margin_limits simple/standard 正确；PUT simple-a4-hw {20,16,34,30} → 200 生效且其它模板不变；越界 top=10 → 400 invalid_margins（含「上边距」）；未知模板 400 invalid_template。UI：.margin-row 4 输入=20/16/34/30；卡片与空白预览 sketch 外框 x=20,y=34,w=261,h=146；上边距 10 →「${errText}」且保存禁用；恢复默认 → 输入 12/12/30/26、外框 x=12,y=30,w=273,h=154；再点保存 →「${marginNotice}」生效；新建表单示意外框同步；已恢复默认边距与原当前模板 ${originalCurrent}`;
       },
     );
 

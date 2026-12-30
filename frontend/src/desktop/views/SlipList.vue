@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { ApiError, checkHealth, listSlips, subscribeSlipEvents, voidSlip, type Slip } from "../api";
+import { ApiError, checkHealth, listSlips, subscribeSlipEvents, switchSlipTemplate, voidSlip, type Slip } from "../api";
 import { amountDisplay } from "../format";
 import PreviewPane from "../components/PreviewPane.vue";
 import SlipRow from "../components/SlipRow.vue";
@@ -46,6 +46,9 @@ const listEl = ref<HTMLUListElement | null>(null);
 // confirmingId / voidingId 分开：前者是作废二次确认的行，后者是正在提交的行。
 const confirmingId = ref("");
 const voidingId = ref("");
+// switchTarget 是「换样式」二次确认弹窗对应的单；switching 表示正在提交切换。
+const switchTarget = ref<Slip | null>(null);
+const switching = ref(false);
 const notice = ref("");
 const actionError = ref("");
 
@@ -297,7 +300,56 @@ async function confirmVoid(slip: Slip): Promise<void> {
   }
 }
 
+function askSwitch(slip: Slip): void {
+  if (switching.value) {
+    return;
+  }
+  notice.value = "";
+  actionError.value = "";
+  switchTarget.value = slip;
+}
+
+function cancelSwitch(): void {
+  if (switching.value) {
+    return;
+  }
+  switchTarget.value = null;
+}
+
+async function confirmSwitch(): Promise<void> {
+  const slip = switchTarget.value;
+  if (!slip || switching.value) {
+    return;
+  }
+  const target = slip.switchable_templates[0];
+  if (!target) {
+    switchTarget.value = null;
+    return;
+  }
+  switching.value = true;
+  actionError.value = "";
+  try {
+    const updated = await switchSlipTemplate(slip.id, target.id);
+    notice.value = `已将 ${updated.id} 切换为「${updated.template_name}」；字段内容不变，预览与打印按新样式渲染。`;
+    switchTarget.value = null;
+    await load();
+  } catch (err) {
+    actionError.value = err instanceof ApiError ? err.message : "切换样式失败，请稍后重试";
+    switchTarget.value = null;
+    await load();
+  } finally {
+    switching.value = false;
+  }
+}
+
+function onSwitchKeydown(event: KeyboardEvent): void {
+  if (event.key === "Escape" && switchTarget.value !== null) {
+    cancelSwitch();
+  }
+}
+
 onMounted(() => {
+  window.addEventListener("keydown", onSwitchKeydown, true);
   media = window.matchMedia(NARROW_QUERY);
   narrow.value = media.matches;
   media.addEventListener("change", onMediaChange);
@@ -309,6 +361,7 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  window.removeEventListener("keydown", onSwitchKeydown, true);
   media?.removeEventListener("change", onMediaChange);
   media = null;
   if (refreshTimer !== null) {
@@ -460,6 +513,7 @@ onBeforeUnmount(() => {
               @ask-void="askVoid"
               @cancel-void="cancelVoid"
               @confirm-void="confirmVoid"
+              @ask-switch="askSwitch"
             />
           </ul>
         </div>
@@ -470,6 +524,32 @@ onBeforeUnmount(() => {
         <p class="state-title">选择一张粘贴单</p>
         <p>选中左侧的单据，这里显示它的纸张预览与关键信息。</p>
       </aside>
+    </div>
+
+    <div v-if="switchTarget" class="template-preview-overlay switch-style-overlay" @click.self="cancelSwitch">
+      <section
+        class="template-preview-dialog switch-style-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label="切换模板样式"
+      >
+        <header class="switch-style-head">
+          <h3>切换模板样式</h3>
+          <p class="switch-style-id mono">{{ switchTarget.id }}</p>
+        </header>
+        <p class="switch-style-change">
+          <span class="switch-style-from">{{ switchTarget.template_name || switchTarget.template_id }}</span>
+          <span class="switch-style-arrow" aria-hidden="true">→</span>
+          <span class="switch-style-to">{{ switchTarget.switchable_templates[0]?.name ?? "" }}</span>
+        </p>
+        <p class="switch-style-note">字段内容不变：只改版式（模板 ID），已填字段值原样保留。</p>
+        <div class="form-actions switch-style-actions">
+          <button type="button" class="btn btn-primary" :disabled="switching" @click="confirmSwitch">
+            {{ switching ? "正在切换…" : "确认切换" }}
+          </button>
+          <button type="button" class="btn" :disabled="switching" @click="cancelSwitch">取消</button>
+        </div>
+      </section>
     </div>
   </section>
 </template>

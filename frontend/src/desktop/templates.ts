@@ -8,6 +8,8 @@ import {
   setPrintColor,
   setTemplate,
   setTemplateLabels,
+  setTemplateMargins,
+  type Margins,
   type TemplateInfo,
   type TemplateSettings,
 } from "./api";
@@ -41,6 +43,23 @@ async function saveLabels(id: string, labels: Record<string, string>): Promise<v
   busy.value = true;
   try {
     const updated = await setTemplateLabels(id, labels);
+    const currentSettings = settings.value;
+    if (currentSettings) {
+      settings.value = {
+        ...currentSettings,
+        templates: currentSettings.templates.map((item) => (item.id === updated.id ? updated : item)),
+      };
+    }
+  } finally {
+    busy.value = false;
+  }
+}
+
+/** 保存某模板的四边边距；成功后把返回的模板替换进共享状态。 */
+async function saveMargins(id: string, margins: Margins): Promise<void> {
+  busy.value = true;
+  try {
+    const updated = await setTemplateMargins(id, margins);
     const currentSettings = settings.value;
     if (currentSettings) {
       settings.value = {
@@ -95,6 +114,7 @@ export function useTemplateSettings() {
     refresh,
     switchTemplate,
     saveLabels,
+    saveMargins,
     saveColor,
   };
 }

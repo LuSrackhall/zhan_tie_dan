@@ -16,6 +16,7 @@ const emit = defineEmits<{
   (e: "ask-void", slip: Slip): void;
   (e: "cancel-void"): void;
   (e: "confirm-void", slip: Slip): void;
+  (e: "ask-switch", slip: Slip): void;
 }>();
 </script>
 
@@ -81,6 +82,14 @@ const emit = defineEmits<{
           @click="emit('ask-void', slip)"
         >
           作废
+        </button>
+        <button
+          v-if="slip.status === 'active' && slip.switchable_templates.length > 0"
+          type="button"
+          class="btn btn-small row-switch-btn"
+          @click="emit('ask-switch', slip)"
+        >
+          换样式
         </button>
         <button type="button" class="btn btn-small row-open-btn" @click="emit('open', slip)">
           {{ slip.status === "voided" ? "查看" : "打开" }}

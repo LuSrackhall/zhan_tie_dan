@@ -172,9 +172,10 @@ export function usePdfPages(slip: Ref<Slip | null>, container: Ref<HTMLElement |
     }, 250);
   }
 
-  // 按单据 ID 监听：列表刷新后同一张单据会换成新对象，但 PDF 不变，不必重取。
+  // 按单据 ID / 模板 / 更新时间监听：列表刷新会换新对象，同 id 但模板切换或
+  // 边距变化（updated_at 前进）后 PDF 内容会变，必须重新拉取。
   watch(
-    () => slip.value?.id,
+    () => [slip.value?.id, slip.value?.template_id, slip.value?.updated_at],
     () => {
       void load();
     },

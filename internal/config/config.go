@@ -166,6 +166,18 @@ type Print struct {
 	Color string
 	// Labels 是按模板保存的标签覆盖表：模板 ID → 字段 key → 标签。
 	Labels map[string]map[string]string
+	// Margins 是按模板保存的四边边距覆盖（mm）：模板 ID → 四边边距；
+	// 未出现的模板由 template.DefaultMargins 提供现状默认值。
+	Margins map[string]template.Margins
+}
+
+// fileMargins 是 config.json 中 print.margins 的单条磁盘格式；指针字段
+// 用于区分「缺省」与 0。任一边缺省视为该条不完整，加载时跳过回落默认。
+type fileMargins struct {
+	Left   *float64 `json:"left"`
+	Right  *float64 `json:"right"`
+	Top    *float64 `json:"top"`
+	Bottom *float64 `json:"bottom"`
 }
 
 // fileConfig 是 config.json 的磁盘格式；指针字段用于区分「未配置」与零值。
@@ -178,13 +190,14 @@ type fileConfig struct {
 		Template *string                      `json:"template"`
 		Color    *string                      `json:"color"`
 		Labels   map[string]map[string]string `json:"labels"`
+		Margins  map[string]fileMargins       `json:"margins"`
 		Style    *string                      `json:"style"`
 	} `json:"print"`
 }
 
 // defaultFile 是首次运行时写入的默认配置。
 const defaultFile = `{
-  "//": "http.port：本机 HTTP 服务端口（桌面界面、API 与手机入口共用），修改后重启应用生效；http.mdns：是否用 mDNS 主机名（zhan-tie-dan.local）生成手机入口地址，默认 false，每个工作目录独立；print.template：当前模板（simple-a4-hw 简明粘贴单（经办人+证明人） | simple-a4-rb 简明粘贴单（报销人） | standard-a4-hw 标准粘贴单（经办人+证明人） | standard-a4-rb 标准粘贴单（报销人） | simple-a4-hw-payee 简明粘贴单（经办人+证明人+收款方） | simple-a4-rb-payee 简明粘贴单（报销人+收款方） | standard-a4-hw-payee 标准粘贴单（经办人+证明人+收款方） | standard-a4-rb-payee 标准粘贴单（报销人+收款方）），桌面端切换后自动写回；print.color：预印墨色（#RRGGBB，默认 #3F7F6E）；print.labels：按模板保存的字段标签覆盖。",
+  "//": "http.port：本机 HTTP 服务端口（桌面界面、API 与手机入口共用），修改后重启应用生效；http.mdns：是否用 mDNS 主机名（zhan-tie-dan.local）生成手机入口地址，默认 false，每个工作目录独立；print.template：当前模板（simple-a4-hw 简明粘贴单（经办人+证明人） | simple-a4-rb 简明粘贴单（报销人） | standard-a4-hw 标准粘贴单（经办人+证明人） | standard-a4-rb 标准粘贴单（报销人） | simple-a4-hw-payee 简明粘贴单（经办人+证明人+收款方） | simple-a4-rb-payee 简明粘贴单（报销人+收款方） | standard-a4-hw-payee 标准粘贴单（经办人+证明人+收款方） | standard-a4-rb-payee 标准粘贴单（报销人+收款方）），桌面端切换后自动写回；print.color：预印墨色（#RRGGBB，默认 #3F7F6E）；print.labels：按模板保存的字段标签覆盖；print.margins：按模板保存的四边边距（mm，left/right/top/bottom，表格外框距纸张四边；缺省用现状默认值，恢复默认即删除该条）。",
   "http": {
     "port": 6680,
     "mdns": false
@@ -230,6 +243,7 @@ func loadConfigFrom(dir, source string) (Config, error) {
 	color := DefaultPrintColor
 	mdns := false
 	var labels map[string]map[string]string
+	var margins map[string]template.Margins
 	data, err := os.ReadFile(path)
 	switch {
 	case err == nil:
@@ -250,6 +264,7 @@ func loadConfigFrom(dir, source string) (Config, error) {
 			color = values.color
 		}
 		labels = values.labels
+		margins = values.margins
 	case errors.Is(err, os.ErrNotExist):
 		if err := writeDefaultFile(dir, path); err != nil {
 			return Config{}, err
@@ -268,7 +283,7 @@ func loadConfigFrom(dir, source string) (Config, error) {
 
 	return Config{
 		HTTP:          HTTP{Port: port, MDNS: mdns},
-		Print:         Print{Template: current, Color: color, Labels: labels},
+		Print:         Print{Template: current, Color: color, Labels: labels, Margins: margins},
 		DataDir:       dir,
 		DataDirSource: source,
 		FilePath:      path,
@@ -282,6 +297,7 @@ type fileValues struct {
 	template string
 	color    string
 	labels   map[string]map[string]string
+	margins  map[string]template.Margins
 }
 
 // parseFile 解析 config.json 内容并按 Load 的规则校验与迁移。
@@ -330,6 +346,11 @@ func parseFile(data []byte, path string) (fileValues, error) {
 		return fileValues{}, fmt.Errorf("配置文件 %s 中 print.labels %w", path, labelErr)
 	}
 	out.labels = labels
+	margins, marginErr := normalizeMargins(fc.Print.Margins)
+	if marginErr != nil {
+		return fileValues{}, fmt.Errorf("配置文件 %s 中 print.margins %w", path, marginErr)
+	}
+	out.margins = margins
 	return out, nil
 }
 
@@ -415,6 +436,33 @@ func normalizeLabels(raw map[string]map[string]string) (map[string]map[string]st
 		if len(clean) > 0 {
 			out[id] = clean
 		}
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
+}
+
+// normalizeMargins 校验并复制磁盘上的边距表。未知模板键直接报错（同
+// normalizeLabels 口径）；任一边缺省或值不合法（越界/非有限数/版心过小）
+// 时只跳过该条并回退默认边距，避免一处笔误让整个程序起不来。
+func normalizeMargins(raw map[string]fileMargins) (map[string]template.Margins, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	out := make(map[string]template.Margins, len(raw))
+	for id, fm := range raw {
+		if !template.Valid(id) {
+			return nil, fmt.Errorf("包含未知模板 %q 的边距设置", id)
+		}
+		if fm.Left == nil || fm.Right == nil || fm.Top == nil || fm.Bottom == nil {
+			continue
+		}
+		m := template.Margins{Left: *fm.Left, Right: *fm.Right, Top: *fm.Top, Bottom: *fm.Bottom}
+		if template.ValidateMargins(id, m) != nil {
+			continue
+		}
+		out[id] = m
 	}
 	if len(out) == 0 {
 		return nil, nil

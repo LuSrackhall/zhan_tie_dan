@@ -24,6 +24,7 @@ import (
 	"github.com/tdewolff/canvas/renderers/pdf"
 
 	"github.com/LuSrackhall/zhan_tie_dan/internal/rmb"
+	"github.com/LuSrackhall/zhan_tie_dan/internal/template"
 )
 
 // ErrUnknownTemplate 表示粘贴单绑定的模板没有注册绘制器。渲染绝不静默
@@ -51,6 +52,9 @@ type Slip struct {
 	// Labels 是该模板的标签覆盖（已解析），由调用方从 config 注入；
 	// 绘制器取标签时用「覆盖优先，否则模板默认」。
 	Labels map[string]string
+	// Margins 是该模板的四边边距（版心距纸张四边，mm）；零值表示使用该
+	// 模板的默认边距（template.DefaultMargins）。
+	Margins template.Margins
 }
 
 // Options 控制字体解析与预印墨色。

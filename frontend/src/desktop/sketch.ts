@@ -75,6 +75,19 @@ export interface SketchValues {
   attachments?: number | null;
 }
 
+/** 四边边距（mm）：表格外框（版心）距纸张四边的距离；与 template.Margins 一致。 */
+export interface Margins {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+/** 简明版默认边距，与 Go template.DefaultMargins（simple）一致：现状几何。 */
+export const SIMPLE_DEFAULT_MARGINS: Margins = { left: 12, right: 12, top: 30, bottom: 26 };
+/** 标准版默认边距，与 Go template.DefaultMargins（standard）一致：现状几何。 */
+export const STANDARD_DEFAULT_MARGINS: Margins = { left: 12, right: 12, top: 36, bottom: 26 };
+
 export interface SketchLabels {
   date: string;
   summary: string;
@@ -433,8 +446,8 @@ function drawCellLabel(svg: Svg, text: string, r: Rect, spacing: number, baselin
   svg.pre(fitLine(text, maxW, size, ls), centerX(r), baseline, { center: true, spacing: ls, size });
 }
 
-function drawTitle(svg: Svg, baseline: number): void {
-  svg.pre("原始凭证粘贴单", PAGE_W / 2, baseline, {
+function drawTitle(svg: Svg, centerX: number, baseline: number): void {
+  svg.pre("原始凭证粘贴单", centerX, baseline, {
     center: true,
     size: 20 * MM_PER_PT,
     spacing: 3,
@@ -444,9 +457,6 @@ function drawTitle(svg: Svg, baseline: number): void {
 // ---------- 简明版：simple-a4-hw / simple-a4-rb（与 simple.go 的常量一一对应） ----------
 
 const SIMPLE = {
-  marginX: 12,
-  formY: 26,
-  formH: 154,
   sideW: 62,
   feeW: 32,
   headH: 9,
@@ -454,7 +464,7 @@ const SIMPLE = {
   labelH: 13,
   upperH: 14,
   upperPad: 3,
-  titleBaseline: 192,
+  titleOffset: 12,
   dateGap: 5.5,
   hintPt: 14,
   hintSubPt: 9,
@@ -470,9 +480,10 @@ function drawSimple(
   unit: string,
   hasWitness: boolean,
   hasPayee: boolean,
+  m: Margins,
 ): boolean {
   const c = SIMPLE;
-  const form = rect(c.marginX, c.formY, PAGE_W - 2 * c.marginX, c.formH);
+  const form = rect(m.left, m.bottom, PAGE_W - m.left - m.right, PAGE_H - m.top - m.bottom);
   const sideX = right(form) - c.sideW;
   const amountX = sideX + c.feeW;
   const headY = top(form) - c.headH;
@@ -495,7 +506,7 @@ function drawSimple(
   svg.line(sideX, approval.y, right(form), approval.y, LIGHT);
   svg.line(amount.x, fee.y, amount.x, top(form), LIGHT);
 
-  drawTitle(svg, c.titleBaseline);
+  drawTitle(svg, centerX(form), top(form) + c.titleOffset);
   // 日期空位右对齐于表格右缘；标签右对齐印在空位左侧（对应 simpleHeader）。
   const dateBaseline = top(form) + c.dateGap;
   const slotsX = right(form) - dateSlotsWidth();
@@ -503,7 +514,7 @@ function drawSimple(
   drawDateSlots(svg, slotsX, dateBaseline, v.date);
   if (hasPayee) {
     const titleW = textWidth("原始凭证粘贴单", 20 * MM_PER_PT, 3);
-    drawPayeeLine(svg, form.x, dateBaseline, PAGE_W / 2 - titleW / 2 - SIG_GAP - form.x, labels.payee, v.payee ?? "");
+    drawPayeeLine(svg, form.x, dateBaseline, centerX(form) - titleW / 2 - SIG_GAP - form.x, labels.payee, v.payee ?? "");
   }
 
   // 粘贴区提示：两行整体在粘贴区居中（对应 stackBaselines）。
@@ -552,17 +563,14 @@ function drawSimple(
 // ---------- 标准版：standard-a4-hw / standard-a4-rb（与 standard.go 的常量一一对应） ----------
 
 const STANDARD = {
-  marginX: 12,
-  formY: 26,
-  formH: 148,
   labelW: 30,
   totalW: 62,
   reasonH: 16,
   amountH: 20,
   unitPt: 12,
   digitPt: 12,
-  titleBaseline: 194.5,
-  subBaseline: 187.5,
+  titleOffset: 20.5,
+  subOffset: 13.5,
   subPt: 8,
   dateGap: 6.5,
   signGapY: 9,
@@ -627,9 +635,10 @@ function drawStandard(
   unit: string,
   hasWitness: boolean,
   hasPayee: boolean,
+  m: Margins,
 ): boolean {
   const c = STANDARD;
-  const form = rect(c.marginX, c.formY, PAGE_W - 2 * c.marginX, c.formH);
+  const form = rect(m.left, m.bottom, PAGE_W - m.left - m.right, PAGE_H - m.top - m.bottom);
   const reasonY = form.y + c.amountH;
   const pasteY = reasonY + c.reasonH;
   const cellsX = form.x + c.labelW;
@@ -650,8 +659,8 @@ function drawStandard(
   svg.line(right(amountLabel), form.y, right(amountLabel), reasonLabel.y, LIGHT);
   svg.line(total.x, form.y, total.x, reasonLabel.y, LIGHT);
 
-  drawTitle(svg, c.titleBaseline);
-  svg.pre("PASTE THE ORIGINAL RECEIPT", PAGE_W / 2, c.subBaseline, {
+  drawTitle(svg, centerX(form), top(form) + c.titleOffset);
+  svg.pre("PASTE THE ORIGINAL RECEIPT", centerX(form), top(form) + c.subOffset, {
     center: true,
     size: c.subPt * MM_PER_PT,
     spacing: 0.5,
@@ -743,14 +752,16 @@ export interface SketchResult {
 
 /**
  * 画出某模板的整页示意。fields 是该模板的字段定义（标签已应用覆盖）；
- * values 为空时对应位置留白，与服务端「缺值留空」一致。color 是预印色
- * （#RRGGBB），缺省用默认绿兜底。
+ * values 为空时对应位置留白，与服务端「缺值留白」一致。color 是预印色
+ * （#RRGGBB），缺省用默认绿兜底。margins 是该模板的四边边距（mm），
+ * 缺省用对应版式的默认边距（现状几何）。
  */
 export function renderSlipSketch(
   templateId: string,
   fields: FieldDef[],
   values: SketchValues,
   color: string = DEFAULT_PRE,
+  margins?: Margins,
 ): SketchResult {
   const labelOf = (key: string, fallback: string): string =>
     fields.find((f) => f.key === key)?.label ?? fallback;
@@ -768,9 +779,11 @@ export function renderSlipSketch(
   const hasWitness = fields.some((f) => f.key === "witness");
   const hasPayee = fields.some((f) => f.key === "payee");
 
+  const standard = templateId.startsWith("standard-a4-");
+  const m = margins ?? (standard ? STANDARD_DEFAULT_MARGINS : SIMPLE_DEFAULT_MARGINS);
   const svg = new Svg(color);
-  const truncated = templateId.startsWith("standard-a4-")
-    ? drawStandard(svg, labels, values, unit, hasWitness, hasPayee)
-    : drawSimple(svg, labels, values, unit, hasWitness, hasPayee);
+  const truncated = standard
+    ? drawStandard(svg, labels, values, unit, hasWitness, hasPayee, m)
+    : drawSimple(svg, labels, values, unit, hasWitness, hasPayee, m);
   return { svg: svg.toString(), truncated };
 }

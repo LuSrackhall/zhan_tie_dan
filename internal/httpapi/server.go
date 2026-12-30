@@ -248,11 +248,13 @@ func New(opts Options) *Server {
 	// 粘贴单变更事件流（SSE），桌面列表据此实时刷新。
 	mux.Handle("GET /api/slips/events", s.adminOnly(http.HandlerFunc(s.handleSlipEvents)))
 	mux.Handle("POST /api/slips/{id}/void", s.adminOnly(http.HandlerFunc(s.handleVoidSlip)))
+	mux.Handle("PUT /api/slips/{id}/template", s.adminOnly(http.HandlerFunc(s.handleSwitchSlipTemplate)))
 	mux.Handle("POST /api/slips/{id}/print", s.adminOnly(http.HandlerFunc(s.handlePrintSlip)))
 	mux.Handle("POST /api/slips/{id}/save", s.adminOnly(http.HandlerFunc(s.handleSaveSlip)))
 	mux.Handle("GET /api/settings/template", s.adminOnly(http.HandlerFunc(s.handleGetTemplateSetting)))
 	mux.Handle("PUT /api/settings/template", s.adminOnly(http.HandlerFunc(s.handleSetTemplateSetting)))
 	mux.Handle("PUT /api/settings/template-labels", s.adminOnly(http.HandlerFunc(s.handleSetTemplateLabels)))
+	mux.Handle("PUT /api/settings/template-margins", s.adminOnly(http.HandlerFunc(s.handleSetTemplateMargins)))
 	mux.Handle("PUT /api/settings/print-color", s.adminOnly(http.HandlerFunc(s.handleSetPrintColor)))
 	mux.Handle("GET /api/settings/network", s.adminOnly(http.HandlerFunc(s.handleGetNetworkSetting)))
 	mux.Handle("PUT /api/settings/network", s.adminOnly(http.HandlerFunc(s.handleSetNetworkSetting)))

@@ -93,6 +93,7 @@ const sketch = computed(() =>
       attachments: attachmentsCount.value,
     },
     color.value,
+    current.value?.margins,
   ),
 );
 

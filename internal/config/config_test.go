@@ -823,3 +823,101 @@ func TestDefaultDataDirHasData(t *testing.T) {
 		t.Fatal("default data should be detected after writing zhan-tie-dan.db")
 	}
 }
+
+// TestLoadWithoutMarginsLeavesNil 旧 config.json 无 print.margins 时零迁移：
+// cfg.Print.Margins 为 nil，默认边距由 template.DefaultMargins 提供。
+func TestLoadWithoutMarginsLeavesNil(t *testing.T) {
+	dir := t.TempDir()
+	writeConfig(t, dir, `{"print":{"template":"simple-a4-hw"}}`)
+	cfg, err := loadIn(t, dir)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Print.Margins != nil {
+		t.Fatalf("print.margins = %v，期望 nil", cfg.Print.Margins)
+	}
+}
+
+// TestLoadReadsMargins 合法的 print.margins 条目按模板 ID 读入。
+func TestLoadReadsMargins(t *testing.T) {
+	dir := t.TempDir()
+	writeConfig(t, dir, `{"print":{"margins":{
+		"simple-a4-hw":{"left":20,"right":16,"top":34,"bottom":30},
+		"standard-a4-rb":{"left":8,"right":20,"top":40,"bottom":36}
+	}}}`)
+	cfg, err := loadIn(t, dir)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	want := map[string]template.Margins{
+		"simple-a4-hw":   {Left: 20, Right: 16, Top: 34, Bottom: 30},
+		"standard-a4-rb": {Left: 8, Right: 20, Top: 40, Bottom: 36},
+	}
+	if !reflect.DeepEqual(cfg.Print.Margins, want) {
+		t.Fatalf("print.margins = %v，期望 %v", cfg.Print.Margins, want)
+	}
+}
+
+// TestLoadDropsInvalidMargins 任一边缺省、越界或组合过小的条目被忽略并回落
+// 默认；其它合法条目保留；全部不合法则为 nil。
+func TestLoadDropsInvalidMargins(t *testing.T) {
+	dir := t.TempDir()
+	writeConfig(t, dir, `{"print":{"margins":{
+		"simple-a4-hw":{"left":20,"right":16,"top":34,"bottom":30},
+		"simple-a4-rb":{"left":10,"right":10,"top":30},
+		"simple-a4-hw-payee":{"left":60,"right":60,"top":30,"bottom":26},
+		"standard-a4-hw":{"left":12,"right":12,"top":10,"bottom":26},
+		"standard-a4-rb":{"left":8,"right":20,"top":40,"bottom":36}
+	}}}`)
+	cfg, err := loadIn(t, dir)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	want := map[string]template.Margins{
+		"simple-a4-hw":   {Left: 20, Right: 16, Top: 34, Bottom: 30},
+		"standard-a4-rb": {Left: 8, Right: 20, Top: 40, Bottom: 36},
+	}
+	if !reflect.DeepEqual(cfg.Print.Margins, want) {
+		t.Fatalf("print.margins = %v，期望 %v", cfg.Print.Margins, want)
+	}
+
+	dir2 := t.TempDir()
+	writeConfig(t, dir2, `{"print":{"margins":{"simple-a4-hw":{"left":12,"right":12,"top":10,"bottom":26}}}}`)
+	cfg2, err := loadIn(t, dir2)
+	if err != nil {
+		t.Fatalf("Load(all invalid): %v", err)
+	}
+	if cfg2.Print.Margins != nil {
+		t.Fatalf("全部非法时 print.margins = %v，期望 nil", cfg2.Print.Margins)
+	}
+}
+
+// TestLoadRejectsUnknownMarginTemplate print.margins 的未知模板键是配置
+// 错误，必须报错（同 print.labels 口径）。
+func TestLoadRejectsUnknownMarginTemplate(t *testing.T) {
+	dir := t.TempDir()
+	writeConfig(t, dir, `{"print":{"margins":{"no-such-template":{"left":12,"right":12,"top":30,"bottom":26}}}}`)
+	if _, err := loadIn(t, dir); err == nil {
+		t.Fatal("未知模板的 print.margins 应报错")
+	}
+}
+
+// TestValidateFileMargins ValidateFile 与 Load 同口径：未知模板键报错，
+// 非法数值条目被忽略（仍通过）。
+func TestValidateFileMargins(t *testing.T) {
+	dir := t.TempDir()
+	valid := filepath.Join(dir, "valid.json")
+	if err := os.WriteFile(valid, []byte(`{"print":{"margins":{"simple-a4-hw":{"left":999,"right":12,"top":30,"bottom":26}}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateFile(valid); err != nil {
+		t.Fatalf("非法数值条目应被忽略，ValidateFile: %v", err)
+	}
+	invalid := filepath.Join(dir, "invalid.json")
+	if err := os.WriteFile(invalid, []byte(`{"print":{"margins":{"no-such-template":{"left":12,"right":12,"top":30,"bottom":26}}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateFile(invalid); err == nil {
+		t.Fatal("ValidateFile should reject unknown template in print.margins")
+	}
+}

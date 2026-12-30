@@ -475,8 +475,9 @@ func TestSimpleLayoutGeometry(t *testing.T) {
 	g := testGenerator(t)
 	lay := newSimpleLayout()
 
-	if lay.Form.W != PageW-2*simpleMarginX || lay.Form.H != simpleFormH {
-		t.Errorf("表格外框 = %+v，期望宽 %.1f 高 %.1f", lay.Form, PageW-2*simpleMarginX, simpleFormH)
+	simpleDefaults := template.DefaultMargins(template.SimpleA4HW)
+	if lay.Form.W != PageW-simpleDefaults.Left-simpleDefaults.Right || lay.Form.H != PageH-simpleDefaults.Top-simpleDefaults.Bottom {
+		t.Errorf("表格外框 = %+v，期望宽 %.1f 高 %.1f", lay.Form, PageW-simpleDefaults.Left-simpleDefaults.Right, PageH-simpleDefaults.Top-simpleDefaults.Bottom)
 	}
 	if lay.Form.X < 10 || PageW-lay.Form.Right() < 10 {
 		t.Errorf("表格左右留白不足：%+v", lay.Form)
@@ -758,7 +759,8 @@ func TestStandardLayoutGeometry(t *testing.T) {
 	for _, sigCount := range []int{3, 4} {
 		lay := newStandardLayout(sigCount)
 
-		if lay.Form.W != PageW-2*standardMarginX || lay.Form.H != standardFormH {
+		standardDefaults := template.DefaultMargins(template.StandardA4HW)
+		if lay.Form.W != PageW-standardDefaults.Left-standardDefaults.Right || lay.Form.H != PageH-standardDefaults.Top-standardDefaults.Bottom {
 			t.Errorf("%d 栏：表格外框 = %+v", sigCount, lay.Form)
 		}
 		if lay.Paste.W != lay.Form.W || lay.Paste.H < 90 || lay.Paste.Top() != lay.Form.Top() {

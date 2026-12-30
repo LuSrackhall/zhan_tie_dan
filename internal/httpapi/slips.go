@@ -33,27 +33,35 @@ type fieldJSON struct {
 	Unit     string `json:"unit,omitempty"`
 }
 
+// switchableTemplateJSON 是一个可切换目标模板（同字段集合的搭档）。
+type switchableTemplateJSON struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
 // slipJSON 是粘贴单的 API 表示。金额未填（旧数据）时 amount_cents 与
 // amount_upper 省略；日期未填时 slip_date 省略；附件数未填时 attachments
 // 为 null。fields 是该单绑定模板的字段定义（标签已应用覆盖）。
+// switchable_templates 是有效单可切换的同字段模板（作废单恒为空数组）。
 type slipJSON struct {
-	ID           string            `json:"id"`
-	TemplateID   string            `json:"template_id"`
-	TemplateName string            `json:"template_name"`
-	Summary      string            `json:"summary"`
-	Handler      string            `json:"handler"`
-	Source       string            `json:"source"`
-	Status       string            `json:"status"`
-	CreatedAt    time.Time         `json:"created_at"`
-	UpdatedAt    time.Time         `json:"updated_at"`
-	VoidedAt     *time.Time        `json:"voided_at"`
-	AmountCents  *int64            `json:"amount_cents,omitempty"`
-	AmountUpper  string            `json:"amount_upper,omitempty"`
-	SlipDate     string            `json:"slip_date,omitempty"`
-	Attachments  *int              `json:"attachments"`
-	Extra        map[string]string `json:"extra"`
-	Fields       []fieldJSON       `json:"fields"`
-	PDFURL       string            `json:"pdf_url"`
+	ID                  string                   `json:"id"`
+	TemplateID          string                   `json:"template_id"`
+	TemplateName        string                   `json:"template_name"`
+	Summary             string                   `json:"summary"`
+	Handler             string                   `json:"handler"`
+	Source              string                   `json:"source"`
+	Status              string                   `json:"status"`
+	CreatedAt           time.Time                `json:"created_at"`
+	UpdatedAt           time.Time                `json:"updated_at"`
+	VoidedAt            *time.Time               `json:"voided_at"`
+	AmountCents         *int64                   `json:"amount_cents,omitempty"`
+	AmountUpper         string                   `json:"amount_upper,omitempty"`
+	SlipDate            string                   `json:"slip_date,omitempty"`
+	Attachments         *int                     `json:"attachments"`
+	Extra               map[string]string        `json:"extra"`
+	Fields              []fieldJSON              `json:"fields"`
+	SwitchableTemplates []switchableTemplateJSON `json:"switchable_templates"`
+	PDFURL              string                   `json:"pdf_url"`
 }
 
 // fieldsJSON 把模板字段定义转成 API 表示，并应用标签覆盖。
@@ -81,22 +89,28 @@ func (s *Server) newSlipJSON(sl slip.Slip) slipJSON {
 	// 统一 UTC + 毫秒精度：create 直接返回内存时间，读路径经库内 Unix 毫秒
 	// 往返，不归一化会导致同一记录在不同接口出现不同的时区/精度表示。
 	out := slipJSON{
-		ID:          sl.ID,
-		TemplateID:  sl.TemplateID,
-		Summary:     sl.Summary,
-		Handler:     sl.Handler,
-		Source:      string(sl.Source),
-		Status:      string(sl.Status),
-		CreatedAt:   sl.CreatedAt.UTC().Truncate(time.Millisecond),
-		UpdatedAt:   sl.UpdatedAt.UTC().Truncate(time.Millisecond),
-		Attachments: sl.Attachments,
-		Extra:       sl.Extra,
-		Fields:      []fieldJSON{},
-		PDFURL:      "/api/slips/" + sl.ID + "/pdf",
+		ID:                  sl.ID,
+		TemplateID:          sl.TemplateID,
+		Summary:             sl.Summary,
+		Handler:             sl.Handler,
+		Source:              string(sl.Source),
+		Status:              string(sl.Status),
+		CreatedAt:           sl.CreatedAt.UTC().Truncate(time.Millisecond),
+		UpdatedAt:           sl.UpdatedAt.UTC().Truncate(time.Millisecond),
+		Attachments:         sl.Attachments,
+		Extra:               sl.Extra,
+		Fields:              []fieldJSON{},
+		SwitchableTemplates: []switchableTemplateJSON{},
+		PDFURL:              "/api/slips/" + sl.ID + "/pdf",
 	}
 	if known {
 		out.TemplateName = tmpl.Name
 		out.Fields = fieldsJSON(tmpl, overrides)
+		if sl.Status == slip.StatusActive {
+			for _, t := range template.Switchable(sl.TemplateID) {
+				out.SwitchableTemplates = append(out.SwitchableTemplates, switchableTemplateJSON{ID: t.ID, Name: t.Name})
+			}
+		}
 	}
 	if out.Extra == nil {
 		out.Extra = map[string]string{}
@@ -270,6 +284,7 @@ func (s *Server) loadSlipPDF(w http.ResponseWriter, r *http.Request) (sl slip.Sl
 		Attachments: sl.Attachments,
 		Extra:       sl.Extra,
 		Labels:      s.settings.Labels(sl.TemplateID),
+		Margins:     s.settings.Margins(sl.TemplateID),
 	})
 	if err != nil {
 		s.logger.Error("渲染粘贴单 PDF 失败", "id", sl.ID, "template", sl.TemplateID, "error", err)
@@ -295,6 +310,37 @@ func (s *Server) handleVoidSlip(w http.ResponseWriter, r *http.Request) {
 	}
 	s.slipEvents.publish(slipEventVoided, sl.ID)
 	writeJSON(w, http.StatusOK, s.newSlipJSON(sl))
+}
+
+// switchSlipTemplateRequest 是 PUT /api/slips/{id}/template 的请求体。
+type switchSlipTemplateRequest struct {
+	TemplateID string `json:"template_id"`
+}
+
+// handleSwitchSlipTemplate 把有效粘贴单切换到同字段集合的另一模板：
+// 只改版式，字段值（含 extra）原样保留。成功返回更新后的粘贴单 JSON
+// 并发布 template_changed 事件。管理类接口：仅本机可访问。
+func (s *Server) handleSwitchSlipTemplate(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r)
+	if !ok {
+		return
+	}
+	var req switchSlipTemplateRequest
+	if !decodeJSONBody(w, r, &req) {
+		return
+	}
+	newTemplateID := strings.TrimSpace(req.TemplateID)
+	if newTemplateID == "" {
+		writeError(w, http.StatusBadRequest, "invalid_template", "模板必须是 "+validTemplatesText())
+		return
+	}
+	updated, err := s.store.SwitchSlipTemplate(r.Context(), id, newTemplateID)
+	if err != nil {
+		s.writeSlipError(w, err)
+		return
+	}
+	s.slipEvents.publish(slipEventTemplateChanged, updated.ID)
+	writeJSON(w, http.StatusOK, s.newSlipJSON(updated))
 }
 
 // pathID 提取并校验路径中的粘贴单 ID；不合法时写好 400 响应并返回 false。
@@ -368,6 +414,10 @@ func (s *Server) writeSlipError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusNotFound, "not_found", err.Error())
 	case errors.Is(err, slip.ErrNotActive):
 		writeError(w, http.StatusConflict, "not_active", err.Error())
+	case errors.Is(err, slip.ErrSwitchNotActive):
+		writeError(w, http.StatusConflict, "not_active", err.Error())
+	case errors.Is(err, slip.ErrIncompatibleTemplate):
+		writeError(w, http.StatusConflict, "incompatible_template", err.Error())
 	default:
 		s.logger.Error("粘贴单接口失败", "error", err)
 		writeError(w, http.StatusInternalServerError, "internal", "服务内部错误")

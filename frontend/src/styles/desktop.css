@@ -685,7 +685,7 @@ body,
 
 /* 数据表外壳：表头与行共用同一套列宽（--list-columns）。 */
 .list-table {
-  --list-columns: 84px minmax(100px, 2fr) 112px 64px minmax(72px, 1fr) 56px 150px;
+  --list-columns: 76px minmax(84px, 2fr) 112px 60px minmax(66px, 1fr) 56px 184px;
   flex: 1;
   min-height: 0;
   min-width: 0;
@@ -959,18 +959,24 @@ body,
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 5px;
+  gap: 4px;
   overflow: visible;
   white-space: nowrap;
+}
+
+.row-cell-actions .btn-small {
+  min-height: 24px;
+  padding: 3px 6px;
+  font-size: 0.72rem;
 }
 
 .row-chevron {
   flex: none;
   display: inline-flex;
   align-items: baseline;
-  gap: 2px;
+  gap: 1px;
   color: var(--accent);
-  font-size: 0.76rem;
+  font-size: 0.72rem;
   font-weight: 600;
   letter-spacing: 0.04em;
   white-space: nowrap;
@@ -982,12 +988,18 @@ body,
 
 .row-chevron-arrow {
   font-family: var(--font-sans);
-  font-size: 1rem;
+  font-size: 0.9rem;
   line-height: 1;
   transform: translateY(1px);
 }
 
 .row-open-btn {
+  color: var(--accent);
+  border-color: rgb(31 92 74 / 30%);
+  background: #ffffff;
+}
+
+.row-switch-btn {
   color: var(--accent);
   border-color: rgb(31 92 74 / 30%);
   background: #ffffff;
@@ -1515,6 +1527,60 @@ body,
   line-height: 1.4;
 }
 
+/* 列表「换样式」二次确认弹层：单号 + 当前 → 目标模板 + 字段内容不变说明。 */
+.switch-style-dialog {
+  width: min(520px, 94vw);
+  gap: 10px;
+}
+
+.switch-style-head h3 {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-weight: 700;
+  font-size: 1.05rem;
+  letter-spacing: 0.04em;
+  color: var(--ink);
+}
+
+.switch-style-id {
+  margin: 2px 0 0;
+  color: var(--ink-muted);
+  font-size: 0.8rem;
+}
+
+.switch-style-change {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.switch-style-from {
+  color: var(--ink-muted);
+}
+
+.switch-style-arrow {
+  color: var(--accent);
+}
+
+.switch-style-to {
+  color: var(--ink);
+}
+
+.switch-style-note {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: 0.82rem;
+  line-height: 1.5;
+}
+
+.switch-style-actions {
+  margin-top: 4px;
+}
+
 .label-settings-head {
   margin-bottom: 10px;
 }
@@ -1581,6 +1647,33 @@ body,
 }
 
 .label-settings .form-actions {
+  margin-top: 12px;
+}
+
+/* 模板设置：每模板四边边距（4 个数字输入 + 保存/恢复默认）。 */
+.margin-rows {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 20px;
+}
+
+.margin-row {
+  display: grid;
+  grid-template-columns: minmax(64px, auto) minmax(0, 280px);
+  gap: 8px;
+  align-items: center;
+}
+
+.margin-row-name {
+  font-weight: 600;
+  font-size: 0.84rem;
+}
+
+.margin-combo-error {
+  margin-top: 8px;
+}
+
+.margin-settings .form-actions {
   margin-top: 12px;
 }
 
@@ -2226,7 +2319,8 @@ body,
   }
 
   .template-picker,
-  .label-rows {
+  .label-rows,
+  .margin-rows {
     grid-template-columns: minmax(0, 1fr);
   }
 
@@ -2238,7 +2332,8 @@ body,
     width: min(100%, 300px);
   }
 
-  .label-row {
+  .label-row,
+  .margin-row {
     grid-template-columns: minmax(0, 1fr);
   }
 
