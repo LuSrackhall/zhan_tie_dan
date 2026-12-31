@@ -23,7 +23,7 @@ import (
 
 // BaseURL 是云端跳转 Worker 的固定域名（部署 Worker 后填写实际域名）。
 // 所有云端跳转链接都集中从这里拼装。
-const BaseURL = "https://zhan-tie-dan-redirect.workers.dev"
+const BaseURL = "https://zhan-tie-dan-redirect.lusrackhall.workers.dev"
 
 // baseURL 是 NewReporter 的 Worker 基地址（测试可替换；生产恒为 BaseURL）。
 var baseURL = BaseURL
