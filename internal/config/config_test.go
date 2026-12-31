@@ -936,3 +936,35 @@ func TestValidateFileMargins(t *testing.T) {
 		t.Fatal("ValidateFile should reject unknown template in print.margins")
 	}
 }
+
+// TestLoadCloudRedirectFields 覆盖 http.cloud_redirect / http.cloud_token 的
+// 读取：缺省默认 false/空；合法 token 正常加载。
+func TestLoadCloudRedirectFields(t *testing.T) {
+	dir := t.TempDir()
+	writeConfig(t, dir, `{"http":{"port":6680,"cloud_redirect":true,"cloud_token":"abcdefghijklmnopqrstuvwxyz"}}`)
+	cfg, err := loadIn(t, dir)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if !cfg.HTTP.CloudRedirect || cfg.HTTP.CloudToken != "abcdefghijklmnopqrstuvwxyz" {
+		t.Fatalf("cloud fields = %v/%q", cfg.HTTP.CloudRedirect, cfg.HTTP.CloudToken)
+	}
+
+	dir2 := t.TempDir()
+	cfg2, err := loadIn(t, dir2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg2.HTTP.CloudRedirect || cfg2.HTTP.CloudToken != "" {
+		t.Fatalf("默认 cloud fields = %v/%q", cfg2.HTTP.CloudRedirect, cfg2.HTTP.CloudToken)
+	}
+}
+
+// TestLoadCloudTokenInvalid 覆盖非法 http.cloud_token：加载报错。
+func TestLoadCloudTokenInvalid(t *testing.T) {
+	dir := t.TempDir()
+	writeConfig(t, dir, `{"http":{"port":6680,"cloud_token":"NOT-A-TOKEN"}}`)
+	if _, err := loadIn(t, dir); err == nil {
+		t.Fatal("非法 http.cloud_token 应报错")
+	}
+}

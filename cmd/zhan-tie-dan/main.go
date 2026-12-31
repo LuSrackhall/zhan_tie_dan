@@ -22,6 +22,7 @@ import (
 
 	"github.com/LuSrackhall/zhan_tie_dan/internal/app"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/appicon"
+	"github.com/LuSrackhall/zhan_tie_dan/internal/cloudredir"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/config"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/datafs"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/desktop"
@@ -110,18 +111,23 @@ func runHeadless(dataDir string) error {
 		return err
 	}
 	effectivePort := ln.Addr().(*net.TCPAddr).Port
+	cloudSvc := cloudredir.NewService(a.Settings, func() int { return effectivePort })
+	cloudSvc.Apply()
+	defer cloudSvc.Stop()
 	server := httpapi.New(httpapi.Options{
-		Logger:         a.Logger,
-		Config:         a.Config,
-		Store:          a.Store,
-		PDF:            a.PDF,
-		Settings:       a.Settings,
-		Desktop:        desk,
-		ConfiguredPort: configuredPort,
-		EffectivePort:  effectivePort,
-		PortSource:     config.PortSource(),
-		PortConflict:   portConflict,
-		DataDirID:      dataDirID,
+		Logger:                  a.Logger,
+		Config:                  a.Config,
+		Store:                   a.Store,
+		PDF:                     a.PDF,
+		Settings:                a.Settings,
+		Desktop:                 desk,
+		ConfiguredPort:          configuredPort,
+		EffectivePort:           effectivePort,
+		PortSource:              config.PortSource(),
+		PortConflict:            portConflict,
+		DataDirID:               dataDirID,
+		OnNetworkSettingChanged: cloudSvc.Apply,
+		CloudRedirectError:      cloudSvc.LastError,
 	})
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

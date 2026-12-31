@@ -245,6 +245,12 @@ export interface NetworkSettings {
   port_source: PortSource;
   /** 配置端口与生效端口不一致时为 true，需「重启此工作目录业务服务」生效。 */
   restart_required: boolean;
+  /** 是否使用云端跳转二维码（每工作目录独立，默认 false）。 */
+  cloud_redirect: boolean;
+  /** 开启时的固定跳转链接 https://<worker>/r/<token>（仅开启时返回）。 */
+  cloud_redirect_url?: string;
+  /** 最近一次云端上报的错误文本（空或缺失表示正常）。 */
+  cloud_redirect_error?: string;
 }
 
 /** 读取端口设置（GET /api/settings/network，管理类接口，仅本机可用）。 */
@@ -258,6 +264,15 @@ export function setNetworkPort(port: number): Promise<NetworkSettings> {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ port }),
+  });
+}
+
+/** 保存「使用云端跳转二维码」开关（PUT /api/settings/network，保存即生效）。 */
+export function setNetworkCloudRedirect(cloudRedirect: boolean): Promise<NetworkSettings> {
+  return requestJSON("/api/settings/network", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ cloud_redirect: cloudRedirect }),
   });
 }
 

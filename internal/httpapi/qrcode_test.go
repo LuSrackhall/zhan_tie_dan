@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/LuSrackhall/zhan_tie_dan/internal/cloudredir"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/netinfo"
 )
 
@@ -112,5 +113,56 @@ func TestQRCodePortConflict(t *testing.T) {
 				t.Fatalf("Content-Type = %q, want JSON error", ct)
 			}
 		})
+	}
+}
+
+// TestQRCodeCloudRedirect 覆盖开启云端跳转二维码：X-Mobile-URL 为固定链接
+// https://<worker>/r/<token>，X-Mobile-URLs 首位该 URL 且后面仍列 IP 候选；
+// 关闭后与原 IP URL 完全一致。
+func TestQRCodeCloudRedirect(t *testing.T) {
+	env := newTestEnv(t)
+	if err := env.srv.settings.SetCloudRedirect(true); err != nil {
+		t.Fatalf("SetCloudRedirect(true): %v", err)
+	}
+	want := cloudredir.URL(env.srv.settings.CloudToken())
+	rec := env.do(newRequest(http.MethodGet, "/api/qrcode.png", "", loopbackAddr))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("X-Mobile-URL"); got != want {
+		t.Fatalf("X-Mobile-URL = %q, want %q", got, want)
+	}
+	if got, wantURLs := rec.Header().Get("X-Mobile-URLs"), want+",http://192.168.1.5:6680/m"; got != wantURLs {
+		t.Fatalf("X-Mobile-URLs = %q, want %q", got, wantURLs)
+	}
+
+	if err := env.srv.settings.SetCloudRedirect(false); err != nil {
+		t.Fatalf("SetCloudRedirect(false): %v", err)
+	}
+	rec = env.do(newRequest(http.MethodGet, "/api/qrcode.png", "", loopbackAddr))
+	if got := rec.Header().Get("X-Mobile-URL"); got != "http://192.168.1.5:6680/m" {
+		t.Fatalf("关闭后 X-Mobile-URL = %q, want 原 IP URL", got)
+	}
+	if got := rec.Header().Get("X-Mobile-URLs"); got != "" {
+		t.Fatalf("关闭后 X-Mobile-URLs = %q, want empty", got)
+	}
+}
+
+// TestQRCodeCloudRedirectNoLAN 覆盖云端跳转开启时无 LAN IP 仍返回 200
+// （二维码内容仍是固定云端链接，不因本机无局域网地址而失败）。
+func TestQRCodeCloudRedirectNoLAN(t *testing.T) {
+	env := newTestEnv(t, func(o *Options) {
+		o.LANIP = func() (net.IP, error) { return nil, netinfo.ErrNoLAN }
+		o.LANIPs = func() ([]net.IP, error) { return nil, netinfo.ErrNoLAN }
+	})
+	if err := env.srv.settings.SetCloudRedirect(true); err != nil {
+		t.Fatal(err)
+	}
+	rec := env.do(newRequest(http.MethodGet, "/api/qrcode.png", "", loopbackAddr))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("X-Mobile-URL"); got != cloudredir.URL(env.srv.settings.CloudToken()) {
+		t.Fatalf("X-Mobile-URL = %q", got)
 	}
 }

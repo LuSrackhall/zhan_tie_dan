@@ -1,0 +1,10 @@
+{
+  "name": "zhan-tie-dan-redirect-worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "云端跳转二维码 Cloudflare Worker：token → 当前 LAN 地址 302 跳转",
+  "scripts": {
+    "test": "node --test test/index.test.js"
+  }
+}

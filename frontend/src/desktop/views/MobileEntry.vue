@@ -35,20 +35,26 @@ const {
   network,
   loadError: networkLoadError,
   saving: savingPort,
+  cloudSaving,
   notice: networkNotice,
   error: networkError,
   envLocked,
   refresh: refreshNetwork,
   save: saveNetworkPort,
+  saveCloudRedirect,
 } = useNetworkSettings();
 const portInput = ref("");
 const showPortEditor = ref(false);
 
-watch(network, (value) => {
-  if (value !== null) {
-    portInput.value = String(value.port);
-  }
-});
+// 只监听端口值本身，避免 10 秒轮询刷新对象时覆盖用户正在输入的端口。
+watch(
+  () => network.value?.port,
+  (port) => {
+    if (port !== undefined) {
+      portInput.value = String(port);
+    }
+  },
+);
 
 const conflictMessage = computed(() => {
   const st = appInfo.value?.service_state;
@@ -174,6 +180,18 @@ async function savePort(): Promise<void> {
   }
 }
 
+async function toggleCloudRedirect(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement;
+  const saved = await saveCloudRedirect(input.checked);
+  if (saved) {
+    void loadQr();
+    void loadAppInfo();
+    void refreshNetwork();
+  } else {
+    input.checked = network.value?.cloud_redirect ?? false;
+  }
+}
+
 async function restartService(): Promise<void> {
   const path = appInfo.value?.service_state?.path ?? "";
   if (path === "") {
@@ -211,7 +229,10 @@ function printPoster(): void {
 onMounted(() => {
   refreshAll();
   // 手机访问后无需手动刷新页面，状态每 10 秒自动更新。
-  statusTimer = window.setInterval(() => void loadMobileStatus(), 10_000);
+  statusTimer = window.setInterval(() => {
+    void loadMobileStatus();
+    void refreshNetwork();
+  }, 10_000);
 });
 
 onBeforeUnmount(() => {
@@ -307,6 +328,25 @@ onBeforeUnmount(() => {
         </div>
         <p v-if="networkNotice !== ''" class="network-restart-hint">{{ networkNotice }}</p>
         <p v-if="networkError !== ''" class="form-error">{{ networkError }}</p>
+        <div class="cloud-redirect-block">
+          <label class="cloud-redirect-toggle">
+            <input
+              type="checkbox"
+              class="cloud-redirect-input"
+              :checked="network?.cloud_redirect ?? false"
+              :disabled="network === null || cloudSaving"
+              @change="toggleCloudRedirect"
+            />
+            <span>使用云端跳转二维码</span>
+          </label>
+          <p class="field-tip">电脑需联网；手机与电脑需同一 Wi-Fi</p>
+          <p v-if="network?.cloud_redirect && network?.cloud_redirect_url" class="field-tip cloud-redirect-url">
+            {{ network.cloud_redirect_url }}
+          </p>
+          <p v-if="network?.cloud_redirect && network?.cloud_redirect_error" class="form-error cloud-redirect-error">
+            {{ network.cloud_redirect_error }}
+          </p>
+        </div>
       </div>
 
       <div v-if="state === 'loading'" class="status">正在生成二维码…</div>

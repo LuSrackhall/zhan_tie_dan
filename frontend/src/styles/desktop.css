@@ -2160,6 +2160,34 @@ body,
   margin-top: 8px;
 }
 
+.cloud-redirect-block {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line);
+}
+
+.cloud-redirect-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.85rem;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.cloud-redirect-input {
+  accent-color: var(--accent);
+}
+
+.cloud-redirect-block .field-tip {
+  margin: 4px 0 0;
+}
+
+.cloud-redirect-url {
+  font-family: var(--font-mono);
+  word-break: break-all;
+}
+
 /* 手机扫码海报页端口信息 */
 
 .poster-port-block {

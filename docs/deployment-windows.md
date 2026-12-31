@@ -175,6 +175,11 @@ winget install --id Microsoft.EdgeWebView2Runtime
 - **多网卡/多地址**：电脑有多个局域网地址（有线 + Wi-Fi + VPN）时，桌面端会提示多个候选地址，
   请确认手机所在网段与首选地址一致；扫码打不开时先试列表中的其他地址。
 - **IP 变化**：重启应用，或在二维码卡片上点「刷新二维码」，即按当前 IP 重新生成。
+- **云端跳转二维码（v0.7.15）**：手机扫码页或「数据安全 → 网络设置」的「使用云端跳转二维码」
+  开关（每工作目录独立，默认关）开启后，二维码为固定链接 `https://<worker>/r/<token>`
+  （Cloudflare Worker 302 到当前 `http://<ip>:<port>/m`）；App 在启动 / LAN IP 变化 / 端口变化时
+  上报当前 LAN 地址（30 分钟心跳）。电脑需联网；上报失败界面有状态提示。Worker 部署见
+  `cloud/redirect-worker/README.md`。
 - **找不到局域网 IP**（未联网/只有回环地址）时，二维码接口返回 503 `lan_unavailable`，
   桌面端显示明确提示；连接局域网后刷新即可。
 
@@ -261,6 +266,8 @@ winget install --id Microsoft.EdgeWebView2Runtime
 
   修改后需「重启此工作目录业务服务」生效；也可在应用「数据安全 → 网络设置」或手机填单海报页修改
   （保存前会提示已打印的二维码海报将失效，保存后点「重启此工作目录业务服务」）。
+  开启「使用云端跳转二维码」后 http 段还会保存 `cloud_redirect`（bool）与 `cloud_token`（string，
+  首次开启时自动生成，26 位小写 base32；每工作目录独立）。
 - 环境变量（优先级高于配置文件）：`ZTD_HTTP_PORT`（端口）、`ZTD_DATA_DIR`（数据目录）。
   `ZTD_HTTP_PORT` 生效时界面显示来源为环境变量，端口只读、不可在界面修改。
 - 管理类接口只接受本机回环访问；手机端只能使用填单/预览相关接口。

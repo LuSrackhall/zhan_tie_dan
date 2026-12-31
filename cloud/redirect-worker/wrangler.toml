@@ -1,0 +1,10 @@
+name = "zhan-tie-dan-redirect"
+main = "src/index.js"
+compatibility_date = "2025-01-01"
+workers_dev = true
+
+# KV namespace：token → {ip, port, updated_at}
+# 部署前用 `wrangler kv namespace create REDIRECT_KV` 创建，把返回的 id 填到下面。
+[[kv_namespaces]]
+binding = "REDIRECT_KV"
+id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
