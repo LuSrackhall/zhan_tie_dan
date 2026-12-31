@@ -65,11 +65,15 @@ const {
 const portInput = ref("");
 
 // 网络设置是共享状态：保存成功后把输入框同步为新的配置端口。
-watch(network, (value) => {
-  if (value !== null) {
-    portInput.value = String(value.port);
-  }
-});
+// 只监听端口值本身，避免 10 秒轮询刷新对象时覆盖用户正在输入的端口。
+watch(
+  () => network.value?.port,
+  (port) => {
+    if (port !== undefined) {
+      portInput.value = String(port);
+    }
+  },
+);
 
 let copiedTimer: number | undefined;
 

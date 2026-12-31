@@ -46,11 +46,15 @@ const {
 const portInput = ref("");
 const showPortEditor = ref(false);
 
-watch(network, (value) => {
-  if (value !== null) {
-    portInput.value = String(value.port);
-  }
-});
+// 只监听端口值本身，避免 10 秒轮询刷新对象时覆盖用户正在输入的端口。
+watch(
+  () => network.value?.port,
+  (port) => {
+    if (port !== undefined) {
+      portInput.value = String(port);
+    }
+  },
+);
 
 const conflictMessage = computed(() => {
   const st = appInfo.value?.service_state;

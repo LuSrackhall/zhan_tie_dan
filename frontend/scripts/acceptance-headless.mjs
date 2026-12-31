@@ -2913,6 +2913,19 @@ async function main() {
           }),
         );
 
+        // 轮询同步期间不得重置用户正在编辑的端口；无上报错误时不显示错误提示。
+        const portInput = page.locator(".data-safety .network-port-input");
+        const typedPort = String(effectivePort === 6680 ? 6681 : 6680);
+        await portInput.fill(typedPort);
+        await page.waitForTimeout(11000);
+        if ((await portInput.inputValue()) !== typedPort) {
+          throw new Error(`轮询后端口输入框被重置：期望 ${typedPort}，实际 ${await portInput.inputValue()}`);
+        }
+        await portInput.fill(String(effectivePort));
+        if ((await page.locator(".data-safety .cloud-redirect-error").count()) !== 0) {
+          throw new Error("cloud_redirect 开启但无上报错误时不应显示 .cloud-redirect-error");
+        }
+
         await page.locator(".app-nav button", { hasText: "粘贴单列表" }).click();
         await page.locator(".list-panel").waitFor({ state: "visible", timeout: 10000 });
         await page.locator(".list-toolbar").getByRole("button", { name: "手机填单" }).click();
