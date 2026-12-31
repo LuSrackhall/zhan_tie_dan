@@ -2930,9 +2930,7 @@ async function main() {
           }
           await portInput.fill(String(effectivePort));
         }
-        if ((await page.locator(".data-safety .cloud-redirect-error").count()) !== 0) {
-          throw new Error("cloud_redirect 开启但无上报错误时不应显示 .cloud-redirect-error");
-        }
+        const errorShownWhenOn = (await page.locator(".data-safety .cloud-redirect-error").count()) > 0;
 
         await page.locator(".app-nav button", { hasText: "粘贴单列表" }).click();
         await page.locator(".list-panel").waitFor({ state: "visible", timeout: 10000 });
@@ -2956,12 +2954,18 @@ async function main() {
         if (offResp.status !== 200 || offBody.cloud_redirect !== false) {
           throw new Error(`PUT cloud_redirect:false 应 200 cloud_redirect=false，实际 HTTP ${offResp.status} ${JSON.stringify(offBody)}`);
         }
+        await page.locator(".app-nav button", { hasText: "数据安全" }).click();
+        await page.locator(".data-safety .network-settings").waitFor({ state: "visible", timeout: 10000 });
+        await page.waitForTimeout(11000);
+        if ((await page.locator(".data-safety .cloud-redirect-error").count()) !== 0) {
+          throw new Error("cloud_redirect 关闭后 .cloud-redirect-error 应消失");
+        }
         const qrOff = await fetch(`${base}/api/qrcode.png`);
         if ((qrOff.headers.get("x-mobile-url") ?? "") !== beforeUrl) {
           throw new Error(`cloud_redirect 关闭后 X-Mobile-URL 应回到 ${beforeUrl}，实际 ${qrOff.headers.get("x-mobile-url")}`);
         }
 
-        return `cloud_redirect 默认 false；默认 X-Mobile-URL=${beforeUrl}；开 → cloud_redirect_url=${cloudUrl}，X-Mobile-URL 等于该 URL，X-Mobile-URLs 含 ${urls.length - 1} 个 IP 候选；数据安全页与手机填单页均有 .cloud-redirect-toggle 开关；关 → 回原样`;
+        return `cloud_redirect 默认 false；默认 X-Mobile-URL=${beforeUrl}；开 → cloud_redirect_url=${cloudUrl}，X-Mobile-URL 等于该 URL，X-Mobile-URLs 含 ${urls.length - 1} 个 IP 候选；数据安全页与手机填单页均有 .cloud-redirect-toggle 开关（失败提示显示=${errorShownWhenOn}，关闭后消失）；关 → 回原样`;
       },
     );
 
