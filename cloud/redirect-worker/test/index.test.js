@@ -77,6 +77,20 @@ test("非法 token / ip / port / JSON → 400", async () => {
   assert.equal((await worker.fetch(badJson, env)).status, 400);
 });
 
+test("KV 非法记录 → 404 说明页且无 Location", async () => {
+  for (const record of [
+    { ip: "8.8.8.8", port: 80 },
+    { ip: "evil.example", port: 80 },
+    { ip: "192.168.1.5", port: 0 },
+  ]) {
+    const env = envWithKV();
+    await env.REDIRECT_KV.put("t:" + TOKEN, JSON.stringify(record));
+    const res = await worker.fetch(new Request(`https://worker.test/r/${TOKEN}`), env);
+    assert.equal(res.status, 404, JSON.stringify(record));
+    assert.equal(res.headers.get("location"), null, JSON.stringify(record));
+  }
+});
+
 test("未知/过期 token → 404 说明页", async () => {
   const env = envWithKV();
   const res = await worker.fetch(new Request(`https://worker.test/r/${TOKEN}`), env);

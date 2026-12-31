@@ -416,11 +416,14 @@ async function confirmImport(): Promise<void> {
   }
 }
 
+const cloudStatusTimer = window.setInterval(() => void refreshNetwork(), 10_000);
+
 onMounted(() => {
   void load();
 });
 
 onBeforeUnmount(() => {
+  window.clearInterval(cloudStatusTimer);
   if (copiedTimer !== undefined) {
     window.clearTimeout(copiedTimer);
   }
@@ -672,7 +675,7 @@ onBeforeUnmount(() => {
               <p v-if="network?.cloud_redirect && network?.cloud_redirect_url" class="field-tip cloud-redirect-url">
                 {{ network.cloud_redirect_url }}
               </p>
-              <p v-if="network?.cloud_redirect_error" class="form-error cloud-redirect-error">
+              <p v-if="network?.cloud_redirect && network?.cloud_redirect_error" class="form-error cloud-redirect-error">
                 {{ network.cloud_redirect_error }}
               </p>
             </div>

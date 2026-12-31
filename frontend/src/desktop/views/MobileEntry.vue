@@ -225,7 +225,10 @@ function printPoster(): void {
 onMounted(() => {
   refreshAll();
   // 手机访问后无需手动刷新页面，状态每 10 秒自动更新。
-  statusTimer = window.setInterval(() => void loadMobileStatus(), 10_000);
+  statusTimer = window.setInterval(() => {
+    void loadMobileStatus();
+    void refreshNetwork();
+  }, 10_000);
 });
 
 onBeforeUnmount(() => {
@@ -336,7 +339,7 @@ onBeforeUnmount(() => {
           <p v-if="network?.cloud_redirect && network?.cloud_redirect_url" class="field-tip cloud-redirect-url">
             {{ network.cloud_redirect_url }}
           </p>
-          <p v-if="network?.cloud_redirect_error" class="form-error cloud-redirect-error">
+          <p v-if="network?.cloud_redirect && network?.cloud_redirect_error" class="form-error cloud-redirect-error">
             {{ network.cloud_redirect_error }}
           </p>
         </div>
