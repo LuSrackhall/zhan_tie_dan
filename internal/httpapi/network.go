@@ -11,38 +11,42 @@ import (
 // networkSettingJSON 是 GET/PUT /api/settings/network 的响应体：
 // port 是配置端口（保存后立即反映新值），effective_port 是当前实际监听端口，
 // restart_required 表示配置端口与生效端口不一致（需重启应用），cloud_redirect
-// 是「云端跳转二维码」开关（每工作目录独立），cloud_redirect_url 仅在开启时
-// 返回，cloud_redirect_error 是最近一次云端上报的错误文本（空表示正常）。
+// 是「云端跳转二维码」开关（每工作目录独立），cloud_redirect_base_url 是
+// 用户自建云端跳转 Worker 的基地址（未配置为空），cloud_redirect_url 仅在
+// 开启时返回，cloud_redirect_error 是最近一次云端上报的错误文本（空表示正常）。
 type networkSettingJSON struct {
-	Port               int    `json:"port"`
-	EffectivePort      int    `json:"effective_port"`
-	PortSource         string `json:"port_source"`
-	RestartRequired    bool   `json:"restart_required"`
-	CloudRedirect      bool   `json:"cloud_redirect"`
-	CloudRedirectURL   string `json:"cloud_redirect_url,omitempty"`
-	CloudRedirectError string `json:"cloud_redirect_error,omitempty"`
+	Port                 int    `json:"port"`
+	EffectivePort        int    `json:"effective_port"`
+	PortSource           string `json:"port_source"`
+	RestartRequired      bool   `json:"restart_required"`
+	CloudRedirect        bool   `json:"cloud_redirect"`
+	CloudRedirectBaseURL string `json:"cloud_redirect_base_url"`
+	CloudRedirectURL     string `json:"cloud_redirect_url,omitempty"`
+	CloudRedirectError   string `json:"cloud_redirect_error,omitempty"`
 }
 
-// setNetworkPortRequest 是 PUT /api/settings/network 的请求体：port 与
-// cloud_redirect 均可选（至少一个），缺省字段不动。
+// setNetworkPortRequest 是 PUT /api/settings/network 的请求体：port、
+// cloud_redirect 与 cloud_redirect_base_url 均可选（至少一个），缺省字段不动。
 type setNetworkPortRequest struct {
-	Port          *int  `json:"port"`
-	CloudRedirect *bool `json:"cloud_redirect"`
+	Port                 *int    `json:"port"`
+	CloudRedirect        *bool   `json:"cloud_redirect"`
+	CloudRedirectBaseURL *string `json:"cloud_redirect_base_url"`
 }
 
 // networkSetting 组装当前网络设置响应。
 func (s *Server) networkSetting() networkSettingJSON {
 	port := s.settings.Port()
 	out := networkSettingJSON{
-		Port:            port,
-		EffectivePort:   s.effectivePort,
-		PortSource:      s.portSource,
-		RestartRequired: s.portSource == config.PortSourceConfig && port != s.effectivePort,
-		CloudRedirect:   s.settings.CloudRedirect(),
+		Port:                 port,
+		EffectivePort:        s.effectivePort,
+		PortSource:           s.portSource,
+		RestartRequired:      s.portSource == config.PortSourceConfig && port != s.effectivePort,
+		CloudRedirect:        s.settings.CloudRedirect(),
+		CloudRedirectBaseURL: s.settings.CloudRedirectBaseURL(),
 	}
 	if out.CloudRedirect {
-		if token := s.settings.CloudToken(); token != "" {
-			out.CloudRedirectURL = cloudredir.URL(token)
+		if token := s.settings.CloudToken(); token != "" && out.CloudRedirectBaseURL != "" {
+			out.CloudRedirectURL = cloudredir.URL(out.CloudRedirectBaseURL, token)
 		}
 		if s.cloudRedirectError != nil {
 			out.CloudRedirectError = s.cloudRedirectError()
@@ -67,8 +71,8 @@ func (s *Server) handleSetNetworkSetting(w http.ResponseWriter, r *http.Request)
 	if !decodeJSONBody(w, r, &req) {
 		return
 	}
-	if req.Port == nil && req.CloudRedirect == nil {
-		writeError(w, http.StatusBadRequest, "invalid_request", "请求需包含 port 或 cloud_redirect")
+	if req.Port == nil && req.CloudRedirect == nil && req.CloudRedirectBaseURL == nil {
+		writeError(w, http.StatusBadRequest, "invalid_request", "请求需包含 port、cloud_redirect 或 cloud_redirect_base_url")
 		return
 	}
 	if req.Port != nil {
@@ -96,8 +100,23 @@ func (s *Server) handleSetNetworkSetting(w http.ResponseWriter, r *http.Request)
 			return
 		}
 	}
+	if req.CloudRedirectBaseURL != nil {
+		if err := s.settings.SetCloudRedirectBaseURL(*req.CloudRedirectBaseURL); err != nil {
+			if errors.Is(err, cloudredir.ErrInvalidBaseURL) {
+				writeError(w, http.StatusBadRequest, "invalid_cloud_redirect_base_url", err.Error())
+				return
+			}
+			s.logger.Error("保存云端跳转服务地址失败", "error", err)
+			writeError(w, http.StatusInternalServerError, "settings_save_failed", "保存云端跳转服务地址失败")
+			return
+		}
+	}
 	if req.CloudRedirect != nil {
 		if err := s.settings.SetCloudRedirect(*req.CloudRedirect); err != nil {
+			if errors.Is(err, config.ErrCloudRedirectBaseURLRequired) {
+				writeError(w, http.StatusBadRequest, "cloud_redirect_base_url_required", err.Error())
+				return
+			}
 			s.logger.Error("保存云端跳转设置失败", "error", err)
 			writeError(w, http.StatusInternalServerError, "settings_save_failed", "保存云端跳转设置失败")
 			return

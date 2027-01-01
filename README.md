@@ -28,6 +28,8 @@
   开关（每工作目录独立，默认关）开启后，二维码为固定链接 `https://<worker>/r/<token>`，
   App 在启动 / LAN IP 变化 / 端口变化时上报当前 LAN 地址并心跳保活，Worker 302 到
   `http://<ip>:<port>/m`；电脑需联网，上报失败有状态提示；关闭时与原 IP URL 完全一致；
+  **使用时需先在「云端跳转服务地址」填你自己部署的 Cloudflare Worker 域名**
+  （`http.cloud_redirect_base_url`，默认空；不填不能开启，见 `cloud/redirect-worker/README.md`）；
 - 数据安全：桌面端可查看数据目录占用与单据数，导出/导入明文备份包，并更换数据
   目录（多套数据各用各的，导入与更换均重启后生效）；
 - 存储：SQLite 本地数据库，PDF 按记录实时重新生成。
@@ -209,7 +211,11 @@ macOS 的 `.app` 包内为 `~/Library/Application Support/ZhanTieDan/data`，其
 ### 云端跳转二维码（v0.7.15）
 
 - 每工作目录独立开关：手机扫码页 / 数据安全 → 网络设置的 `.cloud-redirect-toggle`
-  「使用云端跳转二维码」（默认关）。
+  「使用云端跳转二维码」（默认关）。开启前必须先填「云端跳转服务地址」
+  （`.cloud-redirect-base-url-input`，`http.cloud_redirect_base_url`，如 `https://ztd.example.com`）；
+  不填时 `PUT cloud_redirect:true` 返回 400 `cloud_redirect_base_url_required`。
+- 服务地址由用户自建 Cloudflare Worker 后填入（`cloud/redirect-worker/README.md`）：
+  `GET /api/settings/network` 返回 `cloud_redirect_base_url`。
 - 开启后 `GET /api/settings/network` 返回 `cloud_redirect: true` 与
   `cloud_redirect_url: https://<worker>/r/<token>`（token 26 位小写 base32，持久化在
   `config.json` 的 `http.cloud_token`）；`X-Mobile-URL` 即该 URL，`X-Mobile-URLs`

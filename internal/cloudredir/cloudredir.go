@@ -9,10 +9,12 @@ import (
 	"crypto/rand"
 	"encoding/base32"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strings"
 	"sync"
@@ -21,12 +23,27 @@ import (
 	"github.com/LuSrackhall/zhan_tie_dan/internal/netinfo"
 )
 
-// BaseURL 是云端跳转 Worker 的固定域名（部署 Worker 后填写实际域名）。
-// 所有云端跳转链接都集中从这里拼装。
-const BaseURL = "https://zhan-tie-dan-redirect.lusrackhall.workers.dev"
+// ErrInvalidBaseURL 表示云端跳转服务地址不合法。
+var ErrInvalidBaseURL = errors.New("云端跳转服务地址不合法")
 
-// baseURL 是 NewReporter 的 Worker 基地址（测试可替换；生产恒为 BaseURL）。
-var baseURL = BaseURL
+// NormalizeBaseURL 规范化并校验云端跳转 Worker 的基地址（用户自建 Worker 的
+// 域名，如 https://ztd.example.com）。允许省略协议（自动补 https://）；
+// 只接受 https://<host>[:port]，不允许带路径、查询或片段。
+func NormalizeBaseURL(raw string) (string, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", fmt.Errorf("%w：不能为空", ErrInvalidBaseURL)
+	}
+	if !strings.Contains(s, "://") {
+		s = "https://" + s
+	}
+	u, err := url.Parse(s)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil ||
+		(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
+		return "", fmt.Errorf("%w：%q（应形如 https://ztd.example.com）", ErrInvalidBaseURL, raw)
+	}
+	return "https://" + u.Host, nil
+}
 
 // token 是 16 字节随机数的 26 位小写 base32 编码。
 var tokenPattern = regexp.MustCompile(`^[a-z2-7]{26}$`)
@@ -45,9 +62,9 @@ func ValidToken(token string) bool {
 	return tokenPattern.MatchString(token)
 }
 
-// URL 返回 token 对应的固定跳转链接 https://<worker>/r/<token>。
-func URL(token string) string {
-	return BaseURL + "/r/" + token
+// URL 返回 token 对应的固定跳转链接 <baseURL>/r/<token>。
+func URL(baseURL, token string) string {
+	return strings.TrimRight(baseURL, "/") + "/r/" + token
 }
 
 // Reporter 向 Worker 上报当前 LAN 地址，并记录最近一次上报的结果。
@@ -61,8 +78,8 @@ type Reporter struct {
 	lastSuccess time.Time
 }
 
-// NewReporter 构造 token 对应的 Reporter（5 秒超时）。
-func NewReporter(token string) *Reporter {
+// NewReporter 构造 baseURL 与 token 对应的 Reporter（5 秒超时）。
+func NewReporter(baseURL, token string) *Reporter {
 	return &Reporter{
 		token:   token,
 		baseURL: baseURL,
@@ -204,6 +221,7 @@ func (l *Loop) Run(ctx context.Context) {
 type SettingsSource interface {
 	CloudRedirect() bool
 	CloudToken() string
+	CloudRedirectBaseURL() string
 }
 
 // Service 管理一个工作目录的云端跳转上报生命周期：按当前设置启动/停止
@@ -235,7 +253,11 @@ func (s *Service) Apply() {
 	if token == "" {
 		return
 	}
-	reporter := NewReporter(token)
+	baseURL := strings.TrimSpace(s.settings.CloudRedirectBaseURL())
+	if baseURL == "" {
+		return
+	}
+	reporter := NewReporter(baseURL, token)
 	ctx, cancel := context.WithCancel(context.Background())
 	s.reporter = reporter
 	s.cancel = cancel

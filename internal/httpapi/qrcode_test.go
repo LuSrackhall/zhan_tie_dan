@@ -121,10 +121,13 @@ func TestQRCodePortConflict(t *testing.T) {
 // 关闭后与原 IP URL 完全一致。
 func TestQRCodeCloudRedirect(t *testing.T) {
 	env := newTestEnv(t)
+	if err := env.srv.settings.SetCloudRedirectBaseURL("https://ztd.example.com"); err != nil {
+		t.Fatalf("SetCloudRedirectBaseURL: %v", err)
+	}
 	if err := env.srv.settings.SetCloudRedirect(true); err != nil {
 		t.Fatalf("SetCloudRedirect(true): %v", err)
 	}
-	want := cloudredir.URL(env.srv.settings.CloudToken())
+	want := cloudredir.URL("https://ztd.example.com", env.srv.settings.CloudToken())
 	rec := env.do(newRequest(http.MethodGet, "/api/qrcode.png", "", loopbackAddr))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
@@ -155,6 +158,9 @@ func TestQRCodeCloudRedirectNoLAN(t *testing.T) {
 		o.LANIP = func() (net.IP, error) { return nil, netinfo.ErrNoLAN }
 		o.LANIPs = func() ([]net.IP, error) { return nil, netinfo.ErrNoLAN }
 	})
+	if err := env.srv.settings.SetCloudRedirectBaseURL("https://ztd.example.com"); err != nil {
+		t.Fatal(err)
+	}
 	if err := env.srv.settings.SetCloudRedirect(true); err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +168,7 @@ func TestQRCodeCloudRedirectNoLAN(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
-	if got := rec.Header().Get("X-Mobile-URL"); got != cloudredir.URL(env.srv.settings.CloudToken()) {
+	if got := rec.Header().Get("X-Mobile-URL"); got != cloudredir.URL("https://ztd.example.com", env.srv.settings.CloudToken()) {
 		t.Fatalf("X-Mobile-URL = %q", got)
 	}
 }

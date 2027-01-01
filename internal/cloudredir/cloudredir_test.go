@@ -40,17 +40,29 @@ func TestNewToken(t *testing.T) {
 
 func TestURL(t *testing.T) {
 	token := strings.Repeat("a", 26)
-	if got, want := URL(token), BaseURL+"/r/"+token; got != want {
+	if got, want := URL("https://ztd.example.com", token), "https://ztd.example.com/r/"+token; got != want {
 		t.Fatalf("URL = %q, want %q", got, want)
+	}
+	if got, want := URL("https://ztd.example.com/", token), "https://ztd.example.com/r/"+token; got != want {
+		t.Fatalf("URL（尾斜杠）= %q, want %q", got, want)
 	}
 }
 
-// useBaseURL 把包级 baseURL 临时指向测试服务器。
-func useBaseURL(t *testing.T, url string) {
-	t.Helper()
-	old := baseURL
-	baseURL = url
-	t.Cleanup(func() { baseURL = old })
+func TestNormalizeBaseURL(t *testing.T) {
+	for _, raw := range []string{"https://ztd.example.com", "https://ztd.example.com/", " ztd.example.com ", "HTTPS://ztd.example.com"} {
+		got, err := NormalizeBaseURL(raw)
+		if err != nil {
+			t.Fatalf("NormalizeBaseURL(%q): %v", raw, err)
+		}
+		if got != "https://ztd.example.com" {
+			t.Fatalf("NormalizeBaseURL(%q) = %q", raw, got)
+		}
+	}
+	for _, raw := range []string{"", "http://ztd.example.com", "https://ztd.example.com/path", "https://ztd.example.com?x=1", "https://", "https://user:pw@ztd.example.com", "ftp://ztd.example.com"} {
+		if _, err := NormalizeBaseURL(raw); err == nil {
+			t.Fatalf("NormalizeBaseURL(%q) 应报错", raw)
+		}
+	}
 }
 
 func TestReporterReport(t *testing.T) {
@@ -67,9 +79,8 @@ func TestReporterReport(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer srv.Close()
-	useBaseURL(t, srv.URL)
 
-	r := NewReporter(token)
+	r := NewReporter(srv.URL, token)
 	if err := r.Report("192.168.1.5", 6680); err != nil {
 		t.Fatalf("Report: %v", err)
 	}
@@ -99,9 +110,8 @@ func TestReporterErrorThenRecover(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer srv.Close()
-	useBaseURL(t, srv.URL)
 
-	r := NewReporter(token)
+	r := NewReporter(srv.URL, token)
 	if err := r.Report("192.168.1.5", 6680); err == nil {
 		t.Fatal("HTTP 500 应返回错误")
 	}
@@ -128,14 +138,13 @@ func TestLoopReportsOnStartAndChange(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer srv.Close()
-	useBaseURL(t, srv.URL)
 
 	var ip atomic.Value
 	ip.Store("192.168.1.5")
 	port := atomic.Int32{}
 	port.Store(6680)
 
-	loop := NewLoop(NewReporter(token), func() int { return int(port.Load()) })
+	loop := NewLoop(NewReporter(srv.URL, token), func() int { return int(port.Load()) })
 	loop.interval = 5 * time.Millisecond
 	loop.heartbeat = time.Hour
 	loop.lanIPv4s = func() ([]net.IP, error) { return []net.IP{net.ParseIP(ip.Load().(string))}, nil }
@@ -176,10 +185,12 @@ func TestLoopReportsOnStartAndChange(t *testing.T) {
 type stubCloudSettings struct {
 	on    bool
 	token string
+	base  string
 }
 
-func (s *stubCloudSettings) CloudRedirect() bool { return s.on }
-func (s *stubCloudSettings) CloudToken() string  { return s.token }
+func (s *stubCloudSettings) CloudRedirect() bool          { return s.on }
+func (s *stubCloudSettings) CloudToken() string           { return s.token }
+func (s *stubCloudSettings) CloudRedirectBaseURL() string { return s.base }
 
 func TestServiceApplyStartsAndStops(t *testing.T) {
 	token, _ := NewToken()
@@ -189,9 +200,8 @@ func TestServiceApplyStartsAndStops(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	defer srv.Close()
-	useBaseURL(t, srv.URL)
 
-	settings := &stubCloudSettings{on: true, token: token}
+	settings := &stubCloudSettings{on: true, token: token, base: srv.URL}
 	svc := NewService(settings, func() int { return 6680 })
 	svc.Apply()
 	deadline := time.Now().Add(2 * time.Second)

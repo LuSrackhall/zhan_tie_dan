@@ -382,12 +382,12 @@ python3 -I scripts/package-acceptance.py --tag v0.0.0 \
 
 | 编号 | 步骤 | 预期结果 | 实测结果 |
 |---|---|---|---|
-| W-1 | 默认状态打开手机扫码页与数据安全 → 网络设置 | 「使用云端跳转二维码」开关（`.cloud-redirect-toggle`）默认不勾选；`GET /api/settings/network` 的 `cloud_redirect` 为 false 且无 `cloud_redirect_url`；`X-Mobile-URL` 与 v0.7.14 完全一致（`http://<lan-ip>:<port>/m`） | |
-| W-2 | 打开「使用云端跳转二维码」开关 | 保存成功：`cloud_redirect=true`、`cloud_redirect_url=https://<worker>/r/<token>`（token 26 位小写 base32，持久化到 `config.json` 的 `http.cloud_token`，重启不丢）；`GET /api/qrcode.png` 的 `X-Mobile-URL` 等于该 URL，`X-Mobile-URLs` 首位该 URL、后面仍列 IP 候选；关闭后回到原 IP URL | |
+| W-1 | 默认状态打开手机扫码页与数据安全 → 网络设置 | 「使用云端跳转二维码」开关（`.cloud-redirect-toggle`）默认不勾选；`GET /api/settings/network` 的 `cloud_redirect` 为 false、`cloud_redirect_base_url` 为空且无 `cloud_redirect_url`；`X-Mobile-URL` 与 v0.7.14 完全一致（`http://<lan-ip>:<port>/m`） | |
+| W-2 | 填「云端跳转服务地址」并打开「使用云端跳转二维码」开关 | 未填地址时 `PUT cloud_redirect:true` → 400 `cloud_redirect_base_url_required`；填 `.cloud-redirect-base-url-input`（如 `https://ztd.example.com`，`http.cloud_redirect_base_url`）保存成功；再开启：`cloud_redirect=true`、`cloud_redirect_url=https://<worker>/r/<token>`（token 26 位小写 base32，持久化到 `config.json` 的 `http.cloud_token`，重启不丢）；`GET /api/qrcode.png` 的 `X-Mobile-URL` 等于该 URL，`X-Mobile-URLs` 首位该 URL、后面仍列 IP 候选；关闭后回到原 IP URL | |
 | W-3 | 多工作目录/多机构 | 每工作目录各自的 token 随机独立（各目录开关互不影响），同内网 IP 不冲突 | |
 | W-4 | App 上报生命周期 | 启动、LAN IP 变化、端口变化时立即 `POST /report/<token>` `{ip,port}`；心跳每 30 分钟；上报失败有 `cloud_redirect_error` 状态提示且不影响主流程 | |
 | W-5 | Worker 契约（`cd cloud/redirect-worker && npm test`） | `POST /report/<token>` 204 写入（KV TTL 7 天）；`GET /r/<token>` 302 → `http://<ip>:<port>/m`（`Cache-Control: no-store`）；未知/过期 token 404 说明页；非法 token/非私有 IPv4/非法端口 400；`GET /healthz` 200 ok | |
-| W-6 | 验证命令 | `go vet ./... && go test ./... && go build ./...`、`cd frontend && npm run build`、`npm run smoke:headless`、`node scripts/acceptance-headless.mjs --browser=chromium`（第 20 步）、`cd cloud/redirect-worker && npm test` 全绿 | |
+| W-6 | 验证命令 | `go vet ./... && go test ./... && go build ./...`、`cd frontend && npm run build`、`npm run smoke:headless`、`node scripts/acceptance-headless.mjs --browser=chromium`（第 21 步）、`cd cloud/redirect-worker && npm test` 全绿 | |
 
 ## 结果汇总
 

@@ -157,6 +157,9 @@ type HTTP struct {
 	CloudRedirect bool
 	// CloudToken 是云端跳转二维码的随机 token（首次开启时生成，26 位小写 base32）。
 	CloudToken string
+	// CloudRedirectBaseURL 是云端跳转 Worker 的基地址（用户自建 Worker 的域名，
+	// 如 https://ztd.example.com；默认空，未配置时不能开启云端跳转）。
+	CloudRedirectBaseURL string
 }
 
 // Print 描述打印相关设置。
@@ -186,9 +189,10 @@ type fileMargins struct {
 // fileConfig 是 config.json 的磁盘格式；指针字段用于区分「未配置」与零值。
 type fileConfig struct {
 	HTTP struct {
-		Port          *int    `json:"port"`
-		CloudRedirect *bool   `json:"cloud_redirect"`
-		CloudToken    *string `json:"cloud_token"`
+		Port                 *int    `json:"port"`
+		CloudRedirect        *bool   `json:"cloud_redirect"`
+		CloudToken           *string `json:"cloud_token"`
+		CloudRedirectBaseURL *string `json:"cloud_redirect_base_url"`
 	} `json:"http"`
 	Print struct {
 		Template *string                      `json:"template"`
@@ -201,7 +205,7 @@ type fileConfig struct {
 
 // defaultFile 是首次运行时写入的默认配置。
 const defaultFile = `{
-  "//": "http.port：本机 HTTP 服务端口（桌面界面、API 与手机入口共用），修改后重启应用生效；http.cloud_redirect：是否使用云端跳转二维码（默认 false，每个工作目录独立）；http.cloud_token：云端跳转二维码的随机 token（首次开启时自动生成）；print.template：当前模板（simple-a4-hw 简明粘贴单（经办人+证明人） | simple-a4-rb 简明粘贴单（报销人） | standard-a4-hw 标准粘贴单（经办人+证明人） | standard-a4-rb 标准粘贴单（报销人） | simple-a4-hw-payee 简明粘贴单（经办人+证明人+收款方） | simple-a4-rb-payee 简明粘贴单（报销人+收款方） | standard-a4-hw-payee 标准粘贴单（经办人+证明人+收款方） | standard-a4-rb-payee 标准粘贴单（报销人+收款方）），桌面端切换后自动写回；print.color：预印墨色（#RRGGBB，默认 #3F7F6E）；print.labels：按模板保存的字段标签覆盖；print.margins：按模板保存的四边边距（mm，left/right/top/bottom，表格外框距纸张四边；缺省用现状默认值，恢复默认即删除该条）。",
+  "//": "http.port：本机 HTTP 服务端口（桌面界面、API 与手机入口共用），修改后重启应用生效；http.cloud_redirect：是否使用云端跳转二维码（默认 false，每个工作目录独立）；http.cloud_token：云端跳转二维码的随机 token（首次开启时自动生成）；http.cloud_redirect_base_url：云端跳转 Worker 的基地址（用户自建 Worker 的域名，如 https://ztd.example.com，留空则不能开启云端跳转）；print.template：当前模板（simple-a4-hw 简明粘贴单（经办人+证明人） | simple-a4-rb 简明粘贴单（报销人） | standard-a4-hw 标准粘贴单（经办人+证明人） | standard-a4-rb 标准粘贴单（报销人） | simple-a4-hw-payee 简明粘贴单（经办人+证明人+收款方） | simple-a4-rb-payee 简明粘贴单（报销人+收款方） | standard-a4-hw-payee 标准粘贴单（经办人+证明人+收款方） | standard-a4-rb-payee 标准粘贴单（报销人+收款方）），桌面端切换后自动写回；print.color：预印墨色（#RRGGBB，默认 #3F7F6E）；print.labels：按模板保存的字段标签覆盖；print.margins：按模板保存的四边边距（mm，left/right/top/bottom，表格外框距纸张四边；缺省用现状默认值，恢复默认即删除该条）。",
   "http": {
     "port": 6680,
     "cloud_redirect": false
@@ -247,6 +251,7 @@ func loadConfigFrom(dir, source string) (Config, error) {
 	color := DefaultPrintColor
 	cloudRedirect := false
 	cloudToken := ""
+	cloudRedirectBaseURL := ""
 	var labels map[string]map[string]string
 	var margins map[string]template.Margins
 	data, err := os.ReadFile(path)
@@ -263,6 +268,7 @@ func loadConfigFrom(dir, source string) (Config, error) {
 			cloudRedirect = *values.cloudRedirect
 		}
 		cloudToken = values.cloudToken
+		cloudRedirectBaseURL = values.cloudRedirectBaseURL
 		if values.template != "" {
 			current = values.template
 		}
@@ -288,7 +294,7 @@ func loadConfigFrom(dir, source string) (Config, error) {
 	}
 
 	return Config{
-		HTTP:          HTTP{Port: port, CloudRedirect: cloudRedirect, CloudToken: cloudToken},
+		HTTP:          HTTP{Port: port, CloudRedirect: cloudRedirect, CloudToken: cloudToken, CloudRedirectBaseURL: cloudRedirectBaseURL},
 		Print:         Print{Template: current, Color: color, Labels: labels, Margins: margins},
 		DataDir:       dir,
 		DataDirSource: source,
@@ -298,13 +304,14 @@ func loadConfigFrom(dir, source string) (Config, error) {
 
 // fileValues 是 config.json 解析后的覆盖值；零值表示该字段未配置。
 type fileValues struct {
-	port          *int
-	cloudRedirect *bool
-	cloudToken    string
-	template      string
-	color         string
-	labels        map[string]map[string]string
-	margins       map[string]template.Margins
+	port                 *int
+	cloudRedirect        *bool
+	cloudToken           string
+	cloudRedirectBaseURL string
+	template             string
+	color                string
+	labels               map[string]map[string]string
+	margins              map[string]template.Margins
 }
 
 // parseFile 解析 config.json 内容并按 Load 的规则校验与迁移。
@@ -330,6 +337,17 @@ func parseFile(data []byte, path string) (fileValues, error) {
 			return fileValues{}, fmt.Errorf("配置文件 %s 中 http.cloud_token 不是有效 token：%q", path, *fc.HTTP.CloudToken)
 		}
 		out.cloudToken = token
+	}
+	if fc.HTTP.CloudRedirectBaseURL != nil {
+		raw := strings.TrimSpace(*fc.HTTP.CloudRedirectBaseURL)
+		if raw != "" {
+			normalized, err := cloudredir.NormalizeBaseURL(raw)
+			if err != nil {
+				return fileValues{}, fmt.Errorf("配置文件 %s 中 http.cloud_redirect_base_url %w", path, err)
+			}
+			raw = normalized
+		}
+		out.cloudRedirectBaseURL = raw
 	}
 	switch {
 	case fc.Print.Template != nil:

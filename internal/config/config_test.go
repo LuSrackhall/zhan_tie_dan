@@ -960,6 +960,33 @@ func TestLoadCloudRedirectFields(t *testing.T) {
 	}
 }
 
+// TestLoadCloudRedirectBaseURLFields 覆盖 http.cloud_redirect_base_url 的读取：
+// 缺省为空；裸域名自动补 https 并规范化；非法地址加载报错。
+func TestLoadCloudRedirectBaseURLFields(t *testing.T) {
+	dir := t.TempDir()
+	writeConfig(t, dir, `{"http":{"port":6680,"cloud_redirect_base_url":"ztd.example.com/"}}`)
+	cfg, err := loadIn(t, dir)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.HTTP.CloudRedirectBaseURL != "https://ztd.example.com" {
+		t.Fatalf("cloud_redirect_base_url = %q", cfg.HTTP.CloudRedirectBaseURL)
+	}
+	dir2 := t.TempDir()
+	cfg2, err := loadIn(t, dir2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg2.HTTP.CloudRedirectBaseURL != "" {
+		t.Fatalf("默认 cloud_redirect_base_url = %q, want empty", cfg2.HTTP.CloudRedirectBaseURL)
+	}
+	dir3 := t.TempDir()
+	writeConfig(t, dir3, `{"http":{"port":6680,"cloud_redirect_base_url":"http://ztd.example.com"}}`)
+	if _, err := loadIn(t, dir3); err == nil {
+		t.Fatal("非法 http.cloud_redirect_base_url 应报错")
+	}
+}
+
 // TestLoadCloudTokenInvalid 覆盖非法 http.cloud_token：加载报错。
 func TestLoadCloudTokenInvalid(t *testing.T) {
 	dir := t.TempDir()
