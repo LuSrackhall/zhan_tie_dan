@@ -2984,8 +2984,23 @@ async function main() {
         if (offResp.status !== 200 || offBody.cloud_redirect !== false) {
           throw new Error(`PUT cloud_redirect:false 应 200 cloud_redirect=false，实际 HTTP ${offResp.status} ${JSON.stringify(offBody)}`);
         }
+        // F-1 回归：重进数据安全页后输入框仍回显已保存的服务地址（即使同值轮询也不清空）。
         await page.locator(".app-nav button", { hasText: "数据安全" }).click();
         await page.locator(".data-safety .network-settings").waitFor({ state: "visible", timeout: 10000 });
+        await page.waitForFunction(
+          () => document.querySelector(".data-safety .cloud-redirect-base-url-input")?.value === "https://ztd.example.com",
+          undefined,
+          { timeout: 5000 },
+        );
+        await page.locator(".app-nav button", { hasText: "粘贴单列表" }).click();
+        await page.locator(".list-panel").waitFor({ state: "visible", timeout: 10000 });
+        await page.locator(".app-nav button", { hasText: "数据安全" }).click();
+        await page.locator(".data-safety .network-settings").waitFor({ state: "visible", timeout: 10000 });
+        await page.waitForFunction(
+          () => document.querySelector(".data-safety .cloud-redirect-base-url-input")?.value === "https://ztd.example.com",
+          undefined,
+          { timeout: 5000 },
+        );
         await page.waitForTimeout(11000);
         if ((await page.locator(".data-safety .cloud-redirect-error").count()) !== 0) {
           throw new Error("cloud_redirect 关闭后 .cloud-redirect-error 应消失");

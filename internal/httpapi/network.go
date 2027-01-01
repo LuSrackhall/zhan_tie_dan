@@ -2,7 +2,9 @@ package httpapi
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/LuSrackhall/zhan_tie_dan/internal/cloudredir"
 	"github.com/LuSrackhall/zhan_tie_dan/internal/config"
@@ -75,7 +77,13 @@ func (s *Server) handleSetNetworkSetting(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusBadRequest, "invalid_request", "请求需包含 port、cloud_redirect 或 cloud_redirect_base_url")
 		return
 	}
+	// 先对全部字段做无副作用预校验，避免 port 已写盘而后续字段 400 返回。
 	if req.Port != nil {
+		if *req.Port < config.MinHTTPPort || *req.Port > config.MaxHTTPPort {
+			writeError(w, http.StatusBadRequest, "invalid_port",
+				fmt.Sprintf("端口不合法：%d（应为 %d–%d）", *req.Port, config.MinHTTPPort, config.MaxHTTPPort))
+			return
+		}
 		if s.portSource == config.PortSourceEnv {
 			writeError(w, http.StatusConflict, "env_override",
 				"端口由环境变量 ZTD_HTTP_PORT 指定，界面不可修改")
@@ -90,6 +98,25 @@ func (s *Server) handleSetNetworkSetting(w http.ResponseWriter, r *http.Request)
 				}
 			}
 		}
+	}
+	if req.CloudRedirectBaseURL != nil && strings.TrimSpace(*req.CloudRedirectBaseURL) != "" {
+		if _, err := cloudredir.NormalizeBaseURL(*req.CloudRedirectBaseURL); err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_cloud_redirect_base_url", err.Error())
+			return
+		}
+	}
+	if req.CloudRedirect != nil && *req.CloudRedirect {
+		effectiveBase := s.settings.CloudRedirectBaseURL()
+		if req.CloudRedirectBaseURL != nil {
+			effectiveBase = strings.TrimSpace(*req.CloudRedirectBaseURL)
+		}
+		if effectiveBase == "" {
+			writeError(w, http.StatusBadRequest, "cloud_redirect_base_url_required",
+				"未配置云端跳转服务地址：请先填写云端跳转服务地址（你的 Cloudflare Worker 域名）")
+			return
+		}
+	}
+	if req.Port != nil {
 		if err := s.settings.SetPort(*req.Port); err != nil {
 			if errors.Is(err, config.ErrInvalidPort) {
 				writeError(w, http.StatusBadRequest, "invalid_port", err.Error())

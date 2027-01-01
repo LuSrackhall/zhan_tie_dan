@@ -75,6 +75,7 @@ watch(
       portInput.value = String(port);
     }
   },
+  { immediate: true },
 );
 watch(
   () => network.value?.cloud_redirect_base_url,
@@ -83,6 +84,7 @@ watch(
       cloudBaseURLInput.value = value;
     }
   },
+  { immediate: true },
 );
 
 let copiedTimer: number | undefined;

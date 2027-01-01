@@ -124,7 +124,8 @@ func (s *Settings) CloudRedirectBaseURL() string {
 
 // SetCloudRedirectBaseURL 规范化并持久化云端跳转 Worker 的基地址：先原子
 // 写回 config.json 的 http.cloud_redirect_base_url，成功后才更新内存值。
-// 空串表示清除该配置。
+// 空串表示清除该配置；若此时云端跳转开关处于开启状态，同时把开关置为
+// false，避免留下「已开启但无地址」的不一致状态。
 func (s *Settings) SetCloudRedirectBaseURL(raw string) error {
 	normalized := ""
 	if strings.TrimSpace(raw) != "" {
@@ -136,10 +137,18 @@ func (s *Settings) SetCloudRedirectBaseURL(raw string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err := s.persistLockedWithCloud(s.template, s.labels, s.margins, s.color, nil, nil, nil, &normalized); err != nil {
+	var disable *bool
+	if normalized == "" && s.cloudRedirect {
+		off := false
+		disable = &off
+	}
+	if err := s.persistLockedWithCloud(s.template, s.labels, s.margins, s.color, nil, disable, nil, &normalized); err != nil {
 		return err
 	}
 	s.cloudRedirectBaseURL = normalized
+	if disable != nil {
+		s.cloudRedirect = false
+	}
 	return nil
 }
 
