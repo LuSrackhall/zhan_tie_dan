@@ -2849,7 +2849,7 @@ async function main() {
       {
         action: "云端跳转二维码",
         expected:
-          "GET /api/settings/network 的 cloud_redirect 默认 false；默认 GET /api/qrcode.png 的 X-Mobile-URL 仍为 http://<lan-ip>:<port>/m；PUT /api/settings/network {\"cloud_redirect\":true} → 200 cloud_redirect=true 且 cloud_redirect_url=https://<worker>/r/<token>，X-Mobile-URL 等于该 URL、X-Mobile-URLs 首位该 URL 且含 IP 候选；数据安全页与手机填单页均有 .cloud-redirect-toggle 开关；PUT {\"cloud_redirect\":false} → X-Mobile-URL 回到原样",
+          "GET /api/settings/network 的 cloud_redirect 默认 false、cloud_redirect_base_url 默认空；未填服务地址时 PUT cloud_redirect:true → 400 cloud_redirect_base_url_required；PUT cloud_redirect_base_url=https://ztd.example.com → 200；默认 GET /api/qrcode.png 的 X-Mobile-URL 仍为 http://<lan-ip>:<port>/m；PUT /api/settings/network {\"cloud_redirect\":true} → 200 cloud_redirect=true 且 cloud_redirect_url=https://ztd.example.com/r/<token>，X-Mobile-URL 等于该 URL、X-Mobile-URLs 首位该 URL 且含 IP 候选；数据安全页有 .cloud-redirect-base-url-input 与 .cloud-redirect-toggle，手机填单页有 .cloud-redirect-toggle；PUT {\"cloud_redirect\":false} → X-Mobile-URL 回到原样",
         player: "main",
         failurePage: () => page,
       },
@@ -2863,6 +2863,28 @@ async function main() {
           throw new Error(`GET /api/settings/network 的 cloud_redirect 默认应为 false，实际 ${JSON.stringify(network.cloud_redirect)}`);
         }
         const effectivePort = network.effective_port;
+        if (network.cloud_redirect_base_url !== "") {
+          throw new Error(`GET /api/settings/network 的 cloud_redirect_base_url 默认应为空，实际 ${JSON.stringify(network.cloud_redirect_base_url)}`);
+        }
+
+        const noBaseResp = await fetch(`${base}/api/settings/network`, {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ cloud_redirect: true }),
+        });
+        const noBaseBody = await noBaseResp.json().catch(() => ({}));
+        if (noBaseResp.status !== 400 || noBaseBody.error !== "cloud_redirect_base_url_required") {
+          throw new Error(`未填服务地址时 PUT cloud_redirect:true 应 400 cloud_redirect_base_url_required，实际 HTTP ${noBaseResp.status} ${JSON.stringify(noBaseBody)}`);
+        }
+        const baseResp = await fetch(`${base}/api/settings/network`, {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ cloud_redirect_base_url: "https://ztd.example.com" }),
+        });
+        const baseBody = await baseResp.json().catch(() => ({}));
+        if (baseResp.status !== 200 || baseBody.cloud_redirect_base_url !== "https://ztd.example.com") {
+          throw new Error(`PUT cloud_redirect_base_url 应 200 并回显，实际 HTTP ${baseResp.status} ${JSON.stringify(baseBody)}`);
+        }
 
         const qrBefore = await fetch(`${base}/api/qrcode.png`);
         if (qrBefore.status !== 200) {
@@ -2907,6 +2929,14 @@ async function main() {
         if ((await page.locator(".data-safety .cloud-redirect-input").count()) !== 1) {
           throw new Error("数据安全页缺少 .cloud-redirect-input 开关");
         }
+        if ((await page.locator(".data-safety .cloud-redirect-base-url-input").count()) !== 1) {
+          throw new Error("数据安全页缺少 .cloud-redirect-base-url-input 输入框");
+        }
+        await page.waitForFunction(
+          () => document.querySelector(".data-safety .cloud-redirect-base-url-input")?.value === "https://ztd.example.com",
+          undefined,
+          { timeout: 5000 },
+        );
         step.screenshots.push(
           await capture(page, "数据安全页网络设置：云端跳转二维码开关（已开启）", {
             selector: ".data-safety .network-settings",
@@ -2954,8 +2984,23 @@ async function main() {
         if (offResp.status !== 200 || offBody.cloud_redirect !== false) {
           throw new Error(`PUT cloud_redirect:false 应 200 cloud_redirect=false，实际 HTTP ${offResp.status} ${JSON.stringify(offBody)}`);
         }
+        // F-1 回归：重进数据安全页后输入框仍回显已保存的服务地址（即使同值轮询也不清空）。
         await page.locator(".app-nav button", { hasText: "数据安全" }).click();
         await page.locator(".data-safety .network-settings").waitFor({ state: "visible", timeout: 10000 });
+        await page.waitForFunction(
+          () => document.querySelector(".data-safety .cloud-redirect-base-url-input")?.value === "https://ztd.example.com",
+          undefined,
+          { timeout: 5000 },
+        );
+        await page.locator(".app-nav button", { hasText: "粘贴单列表" }).click();
+        await page.locator(".list-panel").waitFor({ state: "visible", timeout: 10000 });
+        await page.locator(".app-nav button", { hasText: "数据安全" }).click();
+        await page.locator(".data-safety .network-settings").waitFor({ state: "visible", timeout: 10000 });
+        await page.waitForFunction(
+          () => document.querySelector(".data-safety .cloud-redirect-base-url-input")?.value === "https://ztd.example.com",
+          undefined,
+          { timeout: 5000 },
+        );
         await page.waitForTimeout(11000);
         if ((await page.locator(".data-safety .cloud-redirect-error").count()) !== 0) {
           throw new Error("cloud_redirect 关闭后 .cloud-redirect-error 应消失");
@@ -2964,8 +3009,17 @@ async function main() {
         if ((qrOff.headers.get("x-mobile-url") ?? "") !== beforeUrl) {
           throw new Error(`cloud_redirect 关闭后 X-Mobile-URL 应回到 ${beforeUrl}，实际 ${qrOff.headers.get("x-mobile-url")}`);
         }
+        const clearResp = await fetch(`${base}/api/settings/network`, {
+          method: "PUT",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ cloud_redirect_base_url: "" }),
+        });
+        const clearBody = await clearResp.json().catch(() => ({}));
+        if (clearResp.status !== 200 || clearBody.cloud_redirect_base_url !== "") {
+          throw new Error(`清空 cloud_redirect_base_url 应 200 且为空，实际 HTTP ${clearResp.status} ${JSON.stringify(clearBody)}`);
+        }
 
-        return `cloud_redirect 默认 false；默认 X-Mobile-URL=${beforeUrl}；开 → cloud_redirect_url=${cloudUrl}，X-Mobile-URL 等于该 URL，X-Mobile-URLs 含 ${urls.length - 1} 个 IP 候选；数据安全页与手机填单页均有 .cloud-redirect-toggle 开关（失败提示显示=${errorShownWhenOn}，关闭后消失）；关 → 回原样`;
+        return `cloud_redirect 默认 false、cloud_redirect_base_url 默认空（未填时开启被 400 拒）；设置 cloud_redirect_base_url=https://ztd.example.com 后开 → cloud_redirect_url=${cloudUrl}，X-Mobile-URL 等于该 URL，X-Mobile-URLs 含 ${urls.length - 1} 个 IP 候选；数据安全页有 .cloud-redirect-base-url-input 与 .cloud-redirect-toggle，手机填单页有 .cloud-redirect-toggle（失败提示显示=${errorShownWhenOn}，关闭后消失）；关 → 回原样`;
       },
     );
 

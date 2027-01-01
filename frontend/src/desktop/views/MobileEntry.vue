@@ -54,6 +54,7 @@ watch(
       portInput.value = String(port);
     }
   },
+  { immediate: true },
 );
 
 const conflictMessage = computed(() => {

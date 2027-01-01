@@ -458,7 +458,7 @@ func TestManagerCloudRedirectServiceLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, config.FileName),
-		[]byte(fmt.Sprintf(`{"http":{"port":%d,"cloud_redirect":true,"cloud_token":"%s"}}`, port, token)), 0o600); err != nil {
+		[]byte(fmt.Sprintf(`{"http":{"port":%d,"cloud_redirect":true,"cloud_token":"%s","cloud_redirect_base_url":"https://ztd.example.com"}}`, port, token)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := config.AddDataDirBinding(dir, "甲"); err != nil {

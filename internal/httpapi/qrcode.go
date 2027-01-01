@@ -65,7 +65,9 @@ func (s *Server) handleQRCode(w http.ResponseWriter, r *http.Request) {
 	url := ""
 	if s.settings.CloudRedirect() {
 		if token := s.settings.CloudToken(); token != "" {
-			url = cloudredir.URL(token)
+			if base := s.settings.CloudRedirectBaseURL(); base != "" {
+				url = cloudredir.URL(base, token)
+			}
 		}
 	}
 	if url == "" {

@@ -1,9 +1,9 @@
 # zhan-tie-dan-redirect（云端跳转二维码 Worker）
 
-「凭证助手」的云端跳转二维码公共服务：保存 `token → 当前 LAN 地址` 的映射，
-手机扫固定链接 `https://<worker>/r/<token>` → 302 到电脑当前的
-`http://<ip>:<port>/m`。所有用户/机构共用同一实例；每工作目录一个随机 token，
-多机构天然不冲突。**业务数据不经过 Worker，只做 302 跳转。**
+「凭证助手」的云端跳转二维码 Worker：保存 `token → 当前 LAN 地址` 的映射，
+手机扫固定链接 `https://<你的域名>/r/<token>` → 302 到电脑当前的
+`http://<ip>:<port>/m`。**每套部署独立使用**（自己部署、自己在 App 里填域名）；
+每工作目录一个随机 token。**业务数据不经过 Worker，只做 302 跳转。**
 
 ## API 契约
 
@@ -16,7 +16,7 @@
 KV 记录 TTL 7 天（604800 秒）；App 启动、LAN IP 变化、端口变化时立即上报，并有
 30 分钟心跳保活。
 
-## 部署（由项目方执行，需要 Cloudflare 账号）
+## 部署（想用的人自己执行，需要 Cloudflare 账号）
 
 ```bash
 cd cloud/redirect-worker
@@ -26,8 +26,12 @@ npx wrangler kv namespace create REDIRECT_KV
 npx wrangler deploy
 ```
 
-部署成功后记录 `https://zhan-tie-dan-redirect.<你的子域>.workers.dev` 域名，
-填到 App 的 `internal/cloudredir/cloudredir.go` 的 `BaseURL` 常量（代码集中一处）。
+部署成功后，把这个 Worker 的完整网址填到 App 的「数据安全 → 网络设置 → 云端跳转服务地址」
+（即 config.json 的 `http.cloud_redirect_base_url`）。
+
+注意：`*.workers.dev` 域名在中国大陆常被 DNS 污染、无法直连。请给 Worker 绑定自己的
+自定义域（Cloudflare 后台 → 该 Worker → 设置 → 域和路由 → 添加自定义域），再把
+`https://<自定义域名>` 填进 App。
 
 本地开发/验证（不需要账号）：
 

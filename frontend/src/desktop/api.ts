@@ -247,6 +247,8 @@ export interface NetworkSettings {
   restart_required: boolean;
   /** 是否使用云端跳转二维码（每工作目录独立，默认 false）。 */
   cloud_redirect: boolean;
+  /** 云端跳转 Worker 的基地址（用户自建 Worker 的域名，未配置为空串）。 */
+  cloud_redirect_base_url: string;
   /** 开启时的固定跳转链接 https://<worker>/r/<token>（仅开启时返回）。 */
   cloud_redirect_url?: string;
   /** 最近一次云端上报的错误文本（空或缺失表示正常）。 */
@@ -273,6 +275,15 @@ export function setNetworkCloudRedirect(cloudRedirect: boolean): Promise<Network
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ cloud_redirect: cloudRedirect }),
+  });
+}
+
+/** 保存云端跳转服务地址（用户自建 Cloudflare Worker 的域名，PUT /api/settings/network）。 */
+export function setNetworkCloudRedirectBaseURL(baseURL: string): Promise<NetworkSettings> {
+  return requestJSON("/api/settings/network", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ cloud_redirect_base_url: baseURL }),
   });
 }
 

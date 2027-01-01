@@ -61,8 +61,10 @@ const {
   refresh: refreshNetwork,
   save: saveNetworkPort,
   saveCloudRedirect,
+  saveCloudRedirectBaseURL,
 } = useNetworkSettings();
 const portInput = ref("");
+const cloudBaseURLInput = ref("");
 
 // 网络设置是共享状态：保存成功后把输入框同步为新的配置端口。
 // 只监听端口值本身，避免 10 秒轮询刷新对象时覆盖用户正在输入的端口。
@@ -73,6 +75,16 @@ watch(
       portInput.value = String(port);
     }
   },
+  { immediate: true },
+);
+watch(
+  () => network.value?.cloud_redirect_base_url,
+  (value) => {
+    if (value !== undefined) {
+      cloudBaseURLInput.value = value;
+    }
+  },
+  { immediate: true },
 );
 
 let copiedTimer: number | undefined;
@@ -310,6 +322,10 @@ async function toggleCloudRedirect(event: Event): Promise<void> {
   if (!saved) {
     input.checked = network.value?.cloud_redirect ?? false;
   }
+}
+
+async function saveCloudBaseURL(): Promise<void> {
+  await saveCloudRedirectBaseURL(cloudBaseURLInput.value);
 }
 
 async function copyDataDir(): Promise<void> {
@@ -665,6 +681,27 @@ onBeforeUnmount(() => {
             <p v-if="networkNotice !== ''" class="network-restart-hint">{{ networkNotice }}</p>
             <p v-if="networkError !== ''" class="form-error network-port-error">{{ networkError }}</p>
             <div class="cloud-redirect-block">
+              <label class="cloud-redirect-base-url-field">
+                <span>云端跳转服务地址（自建 Cloudflare Worker 的域名）</span>
+                <input
+                  v-model="cloudBaseURLInput"
+                  class="cloud-redirect-base-url-input"
+                  type="text"
+                  placeholder="https://ztd.example.com"
+                  :disabled="network === null || cloudSaving"
+                />
+              </label>
+              <button
+                type="button"
+                class="btn btn-small cloud-redirect-base-url-save"
+                :disabled="network === null || cloudSaving"
+                @click="saveCloudBaseURL"
+              >
+                保存服务地址
+              </button>
+              <p class="field-tip">
+                需先填写你自己的 Cloudflare Worker 域名（见 cloud/redirect-worker/README.md）；留空则无法开启云端跳转。
+              </p>
               <label class="cloud-redirect-toggle">
                 <input
                   type="checkbox"

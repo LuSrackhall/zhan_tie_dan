@@ -781,6 +781,12 @@ func TestSettingsSetCloudRedirect(t *testing.T) {
 	if s.CloudRedirect() || s.CloudToken() != "" {
 		t.Fatal("默认 cloud_redirect 应为 false 且无 token")
 	}
+	if err := s.SetCloudRedirect(true); !errors.Is(err, ErrCloudRedirectBaseURLRequired) {
+		t.Fatalf("未配置服务地址时 SetCloudRedirect(true) = %v，期望 ErrCloudRedirectBaseURLRequired", err)
+	}
+	if err := s.SetCloudRedirectBaseURL("https://ztd.example.com"); err != nil {
+		t.Fatalf("SetCloudRedirectBaseURL: %v", err)
+	}
 	if err := s.SetCloudRedirect(true); err != nil {
 		t.Fatalf("SetCloudRedirect(true): %v", err)
 	}

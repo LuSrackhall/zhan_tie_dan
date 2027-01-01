@@ -27,6 +27,8 @@ var (
 	ErrInvalidMargins = template.ErrInvalidMargins
 	// ErrInvalidPort 表示 HTTP 端口不在允许范围（1024–65535）。
 	ErrInvalidPort = errors.New("端口不合法")
+	// ErrCloudRedirectBaseURLRequired 表示开启云端跳转前未填写云端跳转服务地址。
+	ErrCloudRedirectBaseURLRequired = errors.New("未配置云端跳转服务地址")
 	// ErrNoConfigPath 表示未配置 config.json 路径，无法持久化。
 	ErrNoConfigPath = errors.New("未配置 config.json 路径")
 )
@@ -34,15 +36,16 @@ var (
 // Settings 是并发安全的运行时设置存储。互斥锁串行化「读文件-改字段-原子
 // 替换」的写回流程：并发请求不会写出半截文件，也不会互相覆盖对方的修改。
 type Settings struct {
-	mu            sync.Mutex
-	port          int                          // 配置文件缺失时重建用的 HTTP 端口
-	cloudRedirect bool                         // 是否使用云端跳转二维码
-	cloudToken    string                       // 云端跳转二维码的随机 token
-	template      string                       // 当前模板
-	color         string                       // 预印墨色（#RRGGBB）
-	labels        map[string]map[string]string // 模板 ID → 字段 key → 标签覆盖
-	margins       map[string]template.Margins  // 模板 ID → 四边边距覆盖（mm）
-	path          string                       // config.json 路径（Config.FilePath）
+	mu                   sync.Mutex
+	port                 int                          // 配置文件缺失时重建用的 HTTP 端口
+	cloudRedirect        bool                         // 是否使用云端跳转二维码
+	cloudToken           string                       // 云端跳转二维码的随机 token
+	cloudRedirectBaseURL string                       // 云端跳转 Worker 的基地址（用户自建域名）
+	template             string                       // 当前模板
+	color                string                       // 预印墨色（#RRGGBB）
+	labels               map[string]map[string]string // 模板 ID → 字段 key → 标签覆盖
+	margins              map[string]template.Margins  // 模板 ID → 四边边距覆盖（mm）
+	path                 string                       // config.json 路径（Config.FilePath）
 }
 
 // NewSettings 从加载好的 Config 构建设置存储；模板非法时回退默认模板，
@@ -74,7 +77,7 @@ func NewSettings(cfg Config) *Settings {
 		}
 		margins[id] = m
 	}
-	return &Settings{port: cfg.HTTP.Port, cloudRedirect: cfg.HTTP.CloudRedirect, cloudToken: cfg.HTTP.CloudToken, template: current, color: color, labels: labels, margins: margins, path: cfg.FilePath}
+	return &Settings{port: cfg.HTTP.Port, cloudRedirect: cfg.HTTP.CloudRedirect, cloudToken: cfg.HTTP.CloudToken, cloudRedirectBaseURL: cfg.HTTP.CloudRedirectBaseURL, template: current, color: color, labels: labels, margins: margins, path: cfg.FilePath}
 }
 
 // Template 返回当前模板 ID。
@@ -112,12 +115,53 @@ func (s *Settings) CloudToken() string {
 	return s.cloudToken
 }
 
+// CloudRedirectBaseURL 返回云端跳转 Worker 的基地址（未配置时为空串）。
+func (s *Settings) CloudRedirectBaseURL() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cloudRedirectBaseURL
+}
+
+// SetCloudRedirectBaseURL 规范化并持久化云端跳转 Worker 的基地址：先原子
+// 写回 config.json 的 http.cloud_redirect_base_url，成功后才更新内存值。
+// 空串表示清除该配置；若此时云端跳转开关处于开启状态，同时把开关置为
+// false，避免留下「已开启但无地址」的不一致状态。
+func (s *Settings) SetCloudRedirectBaseURL(raw string) error {
+	normalized := ""
+	if strings.TrimSpace(raw) != "" {
+		var err error
+		normalized, err = cloudredir.NormalizeBaseURL(raw)
+		if err != nil {
+			return err
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var disable *bool
+	if normalized == "" && s.cloudRedirect {
+		off := false
+		disable = &off
+	}
+	if err := s.persistLockedWithCloud(s.template, s.labels, s.margins, s.color, nil, disable, nil, &normalized); err != nil {
+		return err
+	}
+	s.cloudRedirectBaseURL = normalized
+	if disable != nil {
+		s.cloudRedirect = false
+	}
+	return nil
+}
+
 // SetCloudRedirect 持久化「云端跳转二维码」开关：开启时若还没有 token，则
 // 先生成 26 位小写 base32 随机 token 并一起写回。先原子写回 config.json，
-// 成功后才更新内存值；写回失败时设置保持不变。
+// 成功后才更新内存值；写回失败时设置保持不变。开启前必须已配置云端跳转
+// 服务地址（cloud_redirect_base_url）。
 func (s *Settings) SetCloudRedirect(enabled bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if enabled && strings.TrimSpace(s.cloudRedirectBaseURL) == "" {
+		return fmt.Errorf("%w：请先填写云端跳转服务地址（你的 Cloudflare Worker 域名）", ErrCloudRedirectBaseURLRequired)
+	}
 	token := s.cloudToken
 	if enabled && token == "" {
 		generated, err := cloudredir.NewToken()
@@ -126,7 +170,7 @@ func (s *Settings) SetCloudRedirect(enabled bool) error {
 		}
 		token = generated
 	}
-	if err := s.persistLockedWithCloud(s.template, s.labels, s.margins, s.color, nil, &enabled, &token); err != nil {
+	if err := s.persistLockedWithCloud(s.template, s.labels, s.margins, s.color, nil, &enabled, &token, nil); err != nil {
 		return err
 	}
 	s.cloudRedirect = enabled
@@ -145,7 +189,7 @@ func (s *Settings) EnsureCloudToken() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := s.persistLockedWithCloud(s.template, s.labels, s.margins, s.color, nil, nil, &token); err != nil {
+	if err := s.persistLockedWithCloud(s.template, s.labels, s.margins, s.color, nil, nil, &token, nil); err != nil {
 		return "", err
 	}
 	s.cloudToken = token
@@ -298,13 +342,15 @@ func (s *Settings) persistLocked(current string, labels map[string]map[string]st
 // persistLockedWithPort 与 persistLocked 相同；port 非空时强制更新
 // doc["http"]["port"]（SetPort 专用），否则保留文件中的端口。
 func (s *Settings) persistLockedWithPort(current string, labels map[string]map[string]string, margins map[string]template.Margins, color string, port *int) error {
-	return s.persistLockedWithCloud(current, labels, margins, color, port, nil, nil)
+	return s.persistLockedWithCloud(current, labels, margins, color, port, nil, nil, nil)
 }
 
 // persistLockedWithCloud 与 persistLockedWithPort 相同；cloudRedirect 非空时
 // 强制更新 doc["http"]["cloud_redirect"]，cloudToken 非空时强制更新
-// doc["http"]["cloud_token"]（SetCloudRedirect / EnsureCloudToken 专用）。
-func (s *Settings) persistLockedWithCloud(current string, labels map[string]map[string]string, margins map[string]template.Margins, color string, port *int, cloudRedirect *bool, cloudToken *string) error {
+// doc["http"]["cloud_token"]（SetCloudRedirect / EnsureCloudToken 专用），
+// cloudBaseURL 非空时强制更新 doc["http"]["cloud_redirect_base_url"]
+// （SetCloudRedirectBaseURL 专用；空串表示删除该字段）。
+func (s *Settings) persistLockedWithCloud(current string, labels map[string]map[string]string, margins map[string]template.Margins, color string, port *int, cloudRedirect *bool, cloudToken *string, cloudRedirectBaseURL *string) error {
 	if s.path == "" {
 		return fmt.Errorf("%w，无法保存设置", ErrNoConfigPath)
 	}
@@ -333,6 +379,13 @@ func (s *Settings) persistLockedWithCloud(current string, labels map[string]map[
 	}
 	if cloudToken != nil {
 		http["cloud_token"] = *cloudToken
+	}
+	if cloudRedirectBaseURL != nil {
+		if *cloudRedirectBaseURL == "" {
+			delete(http, "cloud_redirect_base_url")
+		} else {
+			http["cloud_redirect_base_url"] = *cloudRedirectBaseURL
+		}
 	}
 	doc["http"] = http
 	print, ok := doc["print"].(map[string]any)

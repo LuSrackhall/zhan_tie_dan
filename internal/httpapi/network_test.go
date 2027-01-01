@@ -133,7 +133,17 @@ func TestNetworkSettingPutCloudRedirect(t *testing.T) {
 	if got := decodeNetworkSetting(t, rec.Body.Bytes()); got.CloudRedirect {
 		t.Fatal("GET 默认 cloud_redirect 应为 false")
 	}
+	if got := decodeNetworkSetting(t, rec.Body.Bytes()); got.CloudRedirectBaseURL != "" {
+		t.Fatal("GET 默认 cloud_redirect_base_url 应为空")
+	}
 
+	rec = env.do(newJSONPut("/api/settings/network", `{"cloud_redirect_base_url":"https://ztd.example.com"}`, loopbackAddr))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT cloud_redirect_base_url status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if got := decodeNetworkSetting(t, rec.Body.Bytes()); got.CloudRedirectBaseURL != "https://ztd.example.com" {
+		t.Fatalf("cloud_redirect_base_url = %q", got.CloudRedirectBaseURL)
+	}
 	rec = env.do(newJSONPut("/api/settings/network", `{"cloud_redirect":true}`, loopbackAddr))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
@@ -170,10 +180,60 @@ func TestNetworkSettingPutCloudRedirect(t *testing.T) {
 	}
 }
 
+// TestNetworkSettingPutCloudRedirectNeedsBaseURL 覆盖：未填云端跳转服务地址
+// 时 PUT cloud_redirect:true 被 400 拒绝；非法地址 400；裸域名自动补 https。
+func TestNetworkSettingPutCloudRedirectNeedsBaseURL(t *testing.T) {
+	env := newTestEnv(t)
+	rec := env.do(newJSONPut("/api/settings/network", `{"cloud_redirect":true}`, loopbackAddr))
+	wantError(t, rec, http.StatusBadRequest, "cloud_redirect_base_url_required")
+
+	rec = env.do(newJSONPut("/api/settings/network", `{"cloud_redirect_base_url":"http://ztd.example.com"}`, loopbackAddr))
+	wantError(t, rec, http.StatusBadRequest, "invalid_cloud_redirect_base_url")
+
+	rec = env.do(newJSONPut("/api/settings/network", `{"cloud_redirect_base_url":"ztd.example.com"}`, loopbackAddr))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("裸域名应 200，实际 %d %s", rec.Code, rec.Body.String())
+	}
+	if got := decodeNetworkSetting(t, rec.Body.Bytes()); got.CloudRedirectBaseURL != "https://ztd.example.com" {
+		t.Fatalf("cloud_redirect_base_url = %q, want 规范化 https://ztd.example.com", got.CloudRedirectBaseURL)
+	}
+	rec = env.do(newJSONPut("/api/settings/network", `{"cloud_redirect":true}`, loopbackAddr))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("配置地址后 cloud_redirect:true 应 200，实际 %d %s", rec.Code, rec.Body.String())
+	}
+	if got := decodeNetworkSetting(t, rec.Body.Bytes()); got.CloudRedirectURL != "https://ztd.example.com/r/"+env.srv.settings.CloudToken() {
+		t.Fatalf("cloud_redirect_url = %q", got.CloudRedirectURL)
+	}
+	// 开启时清空地址 → 200 且开关自动关闭。
+	rec = env.do(newJSONPut("/api/settings/network", `{"cloud_redirect_base_url":""}`, loopbackAddr))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("开启时清空地址应 200，实际 %d %s", rec.Code, rec.Body.String())
+	}
+	got := decodeNetworkSetting(t, rec.Body.Bytes())
+	if got.CloudRedirect || got.CloudRedirectBaseURL != "" || got.CloudRedirectURL != "" {
+		t.Fatalf("清空地址后状态应关闭且无 URL：%+v", got)
+	}
+	// 多字段 PUT 校验失败不得部分写盘 port。
+	before := env.srv.settings.Port()
+	rec = env.do(newJSONPut("/api/settings/network", `{"port":6789,"cloud_redirect_base_url":"http://bad"}`, loopbackAddr))
+	wantError(t, rec, http.StatusBadRequest, "invalid_cloud_redirect_base_url")
+	if gotPort := env.srv.settings.Port(); gotPort != before {
+		t.Fatalf("失败的多字段 PUT 不应改动端口：got %d want %d", gotPort, before)
+	}
+	rec = env.do(newJSONPut("/api/settings/network", `{"port":6789,"cloud_redirect":true}`, loopbackAddr))
+	wantError(t, rec, http.StatusBadRequest, "cloud_redirect_base_url_required")
+	if gotPort := env.srv.settings.Port(); gotPort != before {
+		t.Fatalf("失败的多字段 PUT 不应改动端口：got %d want %d", gotPort, before)
+	}
+}
+
 // TestNetworkSettingPutCloudRedirectOnlyEnvOverrideAllowed 覆盖 env 只锁端口：
 // 只改 cloud_redirect 的请求在 ZTD_HTTP_PORT 覆盖下仍成功；带 port 的仍 409。
 func TestNetworkSettingPutCloudRedirectOnlyEnvOverrideAllowed(t *testing.T) {
 	env := newTestEnv(t, func(o *Options) { o.PortSource = "env" })
+	if err := env.srv.settings.SetCloudRedirectBaseURL("https://ztd.example.com"); err != nil {
+		t.Fatal(err)
+	}
 	rec := env.do(newJSONPut("/api/settings/network", `{"cloud_redirect":true}`, loopbackAddr))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("只改 cloud_redirect 应 200，实际 %d %s", rec.Code, rec.Body.String())
@@ -189,6 +249,9 @@ func TestNetworkSettingPutCloudRedirectOnlyEnvOverrideAllowed(t *testing.T) {
 func TestNetworkSettingPutCallsOnNetworkSettingChanged(t *testing.T) {
 	calls := 0
 	env := newTestEnv(t, func(o *Options) { o.OnNetworkSettingChanged = func() { calls++ } })
+	if err := env.srv.settings.SetCloudRedirectBaseURL("https://ztd.example.com"); err != nil {
+		t.Fatal(err)
+	}
 	rec := env.do(newJSONPut("/api/settings/network", `{"cloud_redirect":true}`, loopbackAddr))
 	if rec.Code != http.StatusOK || calls != 1 {
 		t.Fatalf("cloud_redirect 保存后回调 calls=%d, status=%d", calls, rec.Code)
@@ -205,6 +268,9 @@ func TestNetworkSettingCloudRedirectError(t *testing.T) {
 	env := newTestEnv(t, func(o *Options) {
 		o.CloudRedirectError = func() string { return "云端上报失败：HTTP 500" }
 	})
+	if err := env.srv.settings.SetCloudRedirectBaseURL("https://ztd.example.com"); err != nil {
+		t.Fatal(err)
+	}
 	rec := env.do(newJSONPut("/api/settings/network", `{"cloud_redirect":true}`, loopbackAddr))
 	got := decodeNetworkSetting(t, rec.Body.Bytes())
 	if got.CloudRedirectError != "云端上报失败：HTTP 500" {

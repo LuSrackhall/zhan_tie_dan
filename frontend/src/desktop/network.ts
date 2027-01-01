@@ -6,6 +6,7 @@ import {
   ApiError,
   getNetworkSettings,
   setNetworkCloudRedirect,
+  setNetworkCloudRedirectBaseURL,
   setNetworkPort,
   type NetworkSettings,
 } from "./api";
@@ -110,6 +111,33 @@ async function saveCloudRedirect(enabled: boolean): Promise<boolean> {
   }
 }
 
+/**
+ * 保存「云端跳转服务地址」（用户自建 Cloudflare Worker 的域名）；保存即生效。
+ * 返回 true 表示保存成功；请求失败时返回 false。
+ */
+async function saveCloudRedirectBaseURL(baseURL: string): Promise<boolean> {
+  if (network.value === null || cloudSaving.value) {
+    return false;
+  }
+  error.value = "";
+  notice.value = "";
+  cloudSaving.value = true;
+  try {
+    const updated = await setNetworkCloudRedirectBaseURL(baseURL.trim());
+    network.value = updated;
+    notice.value =
+      updated.cloud_redirect_base_url === ""
+        ? "已清空云端跳转服务地址。"
+        : `已保存云端跳转服务地址：${updated.cloud_redirect_base_url}`;
+    return true;
+  } catch (err) {
+    error.value = networkErrorMessage(err, "保存云端跳转服务地址失败，请稍后重试");
+    return false;
+  } finally {
+    cloudSaving.value = false;
+  }
+}
+
 export function useNetworkSettings() {
   return {
     network,
@@ -122,5 +150,6 @@ export function useNetworkSettings() {
     refresh,
     save,
     saveCloudRedirect,
+    saveCloudRedirectBaseURL,
   };
 }
